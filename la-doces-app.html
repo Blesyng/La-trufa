@@ -751,12 +751,13 @@
 <div id="login-modal" class="modal-backdrop" style="display: none;">
     <div class="modal-content">
         <h2>🔒 Acesso Restrito</h2>
-        <p>Digite a senha para acessar o sistema.</p>
+        <p>Identifique-se para acessar o sistema.</p>
         <div class="form-grupo">
+            <input type="text" id="login-username" placeholder="Usuário" style="margin-bottom: 10px;">
             <input type="password" id="login-password" placeholder="Senha" onkeypress="if(event.key==='Enter') realizarLogin()">
         </div>
         <button onclick="realizarLogin()" id="btn-login">Entrar</button>
-        <p id="login-erro" style="color: var(--cor-erro); font-size: 0.85rem; margin-top: 1rem; display: none;">Senha incorreta!</p>
+        <p id="login-erro" style="color: var(--cor-erro); font-size: 0.85rem; margin-top: 1rem; display: none;">Usuário ou senha incorretos!</p>
     </div>
 </div>
 
@@ -794,8 +795,13 @@
                 <span class="tab-icon">🚀</span>
                 <span class="tab-label">Ferramentas</span>
             </button>
+            <button class="tab-button" id="tab-saas" style="display: none;" onclick="switchTab('aba-saas')">
+                <span class="tab-icon">🏢</span>
+                <span class="tab-label">SaaS</span>
+            </button>
         </div>
         <div class="acoes-header">
+            <button onclick="logout()" class="btn-secundario" style="padding: 5px 12px; font-size: 0.85rem; border-color: var(--cor-erro); color: var(--cor-erro); margin-right: 15px;">🚪 Sair</button>
             <div id="sync-indicator" style="font-size: 0.75rem; color: var(--cor-secundaria); display: flex; align-items: center; gap: 5px; margin-right: 10px;">
                 <span id="sync-status-dot" style="width: 8px; height: 8px; background: var(--cor-sucesso); border-radius: 50%;"></span>
                 <span id="sync-status-text">Sincronizado</span>
@@ -810,7 +816,7 @@
                 <div style="position: absolute; top: -50px; right: -50px; width: 150px; height: 150px; background: var(--cor-fundo-destaque-light); border-radius: 50%; filter: blur(40px); opacity: 0.6; z-index: 0;"></div>
                 
                 <div style="position: relative; z-index: 1;">
-                    <h2 style="border: none; margin-bottom: 0.5rem;">👋 Olá, Camila!</h2>
+                    <h2 id="saudacao-usuario" style="border: none; margin-bottom: 0.5rem;">👋 Olá!</h2>
                     <p style="color: var(--cor-secundaria); font-size: 0.9rem;">Veja como está o desempenho da sua doceria neste mês.</p>
                 </div>
                 
@@ -1095,6 +1101,24 @@
             </div>
         </div>
     </div>
+    </div>
+
+    <div id="aba-saas" class="tab-content">
+        <div class="grid">
+            <div class="painel">
+                <h2>🏢 Gestão SaaS (Super Admin)</h2>
+                <p style="color: var(--cor-secundaria); font-size: 0.9rem; margin-bottom: 1.5rem;">Gerencie as lojas e instâncias da plataforma.</p>
+                
+                <div class="form-grupo" style="display: flex; gap: 10px;">
+                    <input type="text" id="novoTenantNome" placeholder="Nome da Nova Loja (Ex: Doces da Vovó)">
+                    <button onclick="criarNovoTenant()" class="btn-secundario" style="width: auto;">➕ Criar Loja</button>
+                </div>
+
+                <div class="lista-containers" id="lista-tenants" style="margin-top: 20px;">
+                    <!-- Preenchido via JS -->
+                </div>
+            </div>
+        </div>
     </div>
 
     <div id="aba-ferramentas" class="tab-content">
@@ -2027,7 +2051,7 @@
 
     // --- Sistema de Login e Autenticação ---
     async function realizarLogin() {
-        const username = 'admin'; // Padrão
+        const username = document.getElementById('login-username').value;
         const password = document.getElementById('login-password').value;
         const btn = document.getElementById('btn-login');
         const erro = document.getElementById('login-erro');
@@ -2047,15 +2071,31 @@
 
             if (data.success) {
                 localStorage.setItem('appTrufas_token', data.token);
+                localStorage.setItem('appTrufas_username', data.user);
+                localStorage.setItem('appTrufas_role', data.role);
+                localStorage.setItem('appTrufas_tenant', data.tenant_id);
+
                 document.getElementById('login-modal').style.display = 'none';
                 document.getElementById('app-content').style.display = 'block';
+                
+                // Exibir aba SaaS apenas para superadmin
+                if (data.role === 'superadmin') {
+                    document.getElementById('tab-saas').style.display = 'flex';
+                }
+
+                const saudacao = document.getElementById('saudacao-usuario');
+                if (saudacao) {
+                    saudacao.innerText = `👋 Olá, ${data.user || 'usuário'}!`;
+                }
+
+                showToast(`Bem-vindo, ${data.user}!`, 'success');
                 carregarDadosDoBanco();
             } else {
-                erro.innerText = data.message || 'Senha incorreta!';
+                erro.innerText = data.message || 'Usuário ou senha incorretos!';
                 erro.style.display = 'block';
             }
         } catch (e) {
-            showNotification("Erro ao conectar com o servidor.", "error");
+            showToast("Erro ao conectar com o servidor.", "error");
         } finally {
             btn.disabled = false;
             btn.innerText = 'Entrar';
@@ -2067,6 +2107,19 @@
         if (token) {
             document.getElementById('login-modal').style.display = 'none';
             document.getElementById('app-content').style.display = 'block';
+            
+            const username = localStorage.getItem('appTrufas_username');
+            const role = localStorage.getItem('appTrufas_role');
+            const saudacao = document.getElementById('saudacao-usuario');
+            
+            if (role === 'superadmin') {
+                document.getElementById('tab-saas').style.display = 'flex';
+            }
+
+            if (saudacao && username) {
+                saudacao.innerText = `👋 Olá, ${username}!`;
+            }
+
             carregarDadosDoBanco();
         } else {
             document.getElementById('login-modal').style.display = 'flex';
@@ -2075,7 +2128,12 @@
     }
 
     function logout() {
-        localStorage.removeItem('appTrufas_token');
+        // Limpa todas as chaves do app no localStorage para evitar vazamento entre tenants
+        Object.keys(localStorage).forEach(key => {
+            if (key.startsWith('appTrufas_')) {
+                localStorage.removeItem(key);
+            }
+        });
         location.reload();
     }
 
@@ -2907,6 +2965,59 @@ Agradecemos a preferência!`;
         reader.readAsText(file);
     }
 
+    // --- Gestão SaaS (Super Admin) ---
+    async function carregarTenants() {
+        if (localStorage.getItem('appTrufas_role') !== 'superadmin') return;
+        const token = localStorage.getItem('appTrufas_token');
+        try {
+            const response = await fetch('/api/admin/tenants', {
+                headers: { 'Authorization': token }
+            });
+            const tenants = await response.json();
+            const lista = document.getElementById('lista-tenants');
+            lista.innerHTML = tenants.map(t => `
+                <div class="item-lista" style="display: flex; justify-content: space-between; align-items: center; padding: 15px; background: var(--cor-fundo-alt); border: 1px solid var(--cor-borda); border-radius: 8px; margin-bottom: 10px;">
+                    <div>
+                        <strong style="color: var(--cor-principal);">ID: ${t.id} - ${t.name}</strong>
+                        <p style="font-size: 0.8rem; color: var(--cor-secundaria);">Criado em: ${new Date(t.created_at).toLocaleDateString()}</p>
+                    </div>
+                    <span style="padding: 4px 8px; border-radius: 4px; font-size: 0.75rem; background: ${t.active ? 'rgba(0,128,0,0.1)' : 'rgba(255,0,0,0.1)'}; color: ${t.active ? 'green' : 'red'};">
+                        ${t.active ? 'Ativo' : 'Inativo'}
+                    </span>
+                </div>
+            `).join('');
+        } catch (e) {
+            console.error("Erro ao carregar tenants:", e);
+        }
+    }
+
+    async function criarNovoTenant() {
+        const nome = document.getElementById('novoTenantNome').value;
+        if (!nome) return showToast("Digite o nome da loja", "error");
+        
+        const token = localStorage.getItem('appTrufas_token');
+        try {
+            const response = await fetch('/api/admin/tenants', {
+                method: 'POST',
+                headers: { 
+                    'Authorization': token,
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({ name: nome })
+            });
+
+            if (response.ok) {
+                showToast("Nova loja criada com sucesso!", "success");
+                document.getElementById('novoTenantNome').value = '';
+                carregarTenants();
+            } else {
+                showToast("Erro ao criar loja", "error");
+            }
+        } catch (e) {
+            showToast("Erro na conexão", "error");
+        }
+    }
+
     function switchTab(tabId) {
         document.querySelectorAll('.tab-content').forEach(tab => tab.classList.remove('active'));
         document.querySelectorAll('.tab-button').forEach(btn => btn.classList.remove('active'));
@@ -2915,8 +3026,11 @@ Agradecemos a preferência!`;
             target.classList.add('active');
             window.scrollTo({ top: 0, behavior: 'smooth' });
         }
+        
         const btn = Array.from(document.querySelectorAll('.tab-button')).find(b => b.outerHTML.includes(tabId));
         if (btn) btn.classList.add('active');
+
+        if (tabId === 'aba-saas') carregarTenants();
     }
 </script>
 

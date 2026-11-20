@@ -18,6 +18,13 @@ interface ModalProps {
 const Modal: React.FC<ModalProps> = ({ open, onClose, label, children, className = '', dismissible = true }) => {
   const dialogRef = useRef<HTMLDivElement>(null);
   const gatilhoAnterior = useRef<HTMLElement | null>(null);
+  // onClose fica numa ref: se o pai passar uma função nova a cada renderização (inline), o efeito
+  // abaixo NÃO pode reiniciar, senão o foco voltaria ao botão que abriu o modal a cada tecla.
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+  const temOnClose = Boolean(onClose);
 
   useEffect(() => {
     if (!open) return;
@@ -29,8 +36,8 @@ const Modal: React.FC<ModalProps> = ({ open, onClose, label, children, className
     foco?.focus();
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && dismissible && onClose) {
-        onClose();
+      if (e.key === 'Escape' && dismissible && temOnClose) {
+        onCloseRef.current?.();
         return;
       }
       if (e.key !== 'Tab' || !dialog) return;
@@ -56,7 +63,7 @@ const Modal: React.FC<ModalProps> = ({ open, onClose, label, children, className
       document.removeEventListener('keydown', onKeyDown);
       gatilhoAnterior.current?.focus?.();
     };
-  }, [open, onClose, dismissible]);
+  }, [open, temOnClose, dismissible]);
 
   if (!open) return null;
 

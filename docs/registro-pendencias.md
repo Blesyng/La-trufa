@@ -25,7 +25,7 @@ Atualizado a cada onda. **Regra:** achou algo que não dá para resolver na hora
 | R-013 | decisão | 🟠 | planos (A7) | `inadimplente` mantém o plano indefinidamente: falta definir a carência | F2 | decisão pendente |
 | R-014 | decisão | 🟠 | LGPD (A9) | Dono único não consegue excluir a conta (409) e não existe fluxo de "encerrar a loja" ou transferir titularidade | F2 | aberto |
 | R-015 | decisão | 🟠 | pedidos (B8) | Garantir que pedidos e pagamentos **não guardem nome nem e-mail** do cliente de forma que impeça a anonimização (LGPD) | B8 | aberto |
-| R-016 | inconsistência | 🟡 | entrada de dados | Preço aceita `'1.234'` como R$ 1.234 (ponto de milhar); quantidade aceita ponto como decimal (`'1.5'` = 1,5). Dois significados para o mesmo símbolo | B4/B5 | aceito (front envia normalizado) |
+| R-016 | inconsistência | 🟠 | entrada de dados | Preço aceita `'1.234'` como R$ 1.234 (ponto de milhar); quantidade aceita ponto como decimal (`'1.5'` = 1,5). `"1.500"` virava 1,5 (1000× menor) **sem aviso** | B4/B5 | **front corrigido** (recusa `\d{1,3}\.\d{3}` com mensagem); **backend ainda aceita**: recusar também em `utils/quantidade.js` após a T1 |
 | R-017 | dívida | 🟡 | `money.js` / `racional.js` | `money.js` não exporta a leitura exata de decimal; B1 e B2 repetem o parse de quantidade | onda 3 | aberto |
 | R-018 | decisão | 🟡 | B2 | Regra criada pelo agente: o preço arredondado nunca fica abaixo do custo (sobe um passo). Não estava na especificação | B3 | **verificar** com o Anderson |
 | R-019 | inconsistência | 🟡 | B2 | Embalagem por unidade entra nos insumos e por isso recebe indiretos; confirmar que é o comportamento desejado | B3 | **verificar** |
@@ -83,6 +83,10 @@ Atualizado a cada onda. **Regra:** achou algo que não dá para resolver na hora
 | R-071 | bug | 🟡 | Equipe | Botão "Desativar" aparecia para o próprio usuário, e o backend recusa (409) | onda 3 | **corrigido** (escondido para "você") |
 | R-072 | inconsistência | 🟡 | `FaixaPlano` | A faixa de teste grátis ocupa a largura toda em rosa vivo (cor de destaque) nos dois temas: chama mais atenção que o conteúdo | G8 | aberto: suavizar |
 | R-073 | dívida | ⚪ | AuthContext | Em visita anônima o front chama `/auth/session` (duas vezes em modo dev por causa do StrictMode) e depois `/auth/refresh`: 3 requisições 401 antes de mostrar o login | G8 | aberto |
+| R-074 | bug | 🟠 | `components/Modal.tsx` | O efeito dependia de `onClose`: com `onClose` inline (como a Equipe faz) o foco **voltava ao botão que abriu o modal e ao primeiro campo a cada renderização** (digitar no 2º campo pulava o foco) | onda 4 | **corrigido** (`onClose` por ref; teste que falha na versão antiga) |
+| R-075 | dívida | 🟡 | `utils/masks.ts` | Não tem máscara monetária nem normalizador de quantidade; a lógica ficou em `modulos/insumos/formatacao.ts`. B5 (receitas) precisa da mesma | B5 | aberto: mover para `utils/` ao começar o B5 |
+| R-076 | verificar | ⚪ | B4 | Nos testes o esqueleto da lista some do DOM logo após aparecer (possível remontagem na casca, talvez ligado ao R-073) | B4 | verificar no navegador |
+| R-077 | operação | 🟠 | B4 | Tela de insumos ainda não vista em navegador real (360 px, 3 temas, foco, rolagem horizontal) | onda 4 | aberto |
 
 ## B. Sistema legado (la-trufa v1.1 e instância de teste)
 

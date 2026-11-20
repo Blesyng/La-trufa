@@ -10,6 +10,8 @@ const cookieParser = require('cookie-parser');
 const { Pool } = require('pg');
 const logger = require('./utils/logger');
 const { criarRotasAuth } = require('./routes/auth');
+const { criarRotasTeam } = require('./routes/team');
+const { criarRotasPlataforma } = require('./routes/platform');
 
 const OBRIGATORIAS = ['DATABASE_URL', 'TOKEN_SECRET', 'REFRESH_SECRET'];
 
@@ -50,7 +52,8 @@ function interpretarTrustProxy(valor) {
 
 /**
  * Monta o app Express. `pool` é obrigatório. `limites` (opcional) troca os limites de login
- * (ipMax, emailMax, janelaMs) e é usado pelos testes. `trustProxy` sobrepõe TRUST_PROXY.
+ * (ipMax, emailMax, janelaMs) e de login da plataforma (plataformaIpMax); é usado pelos testes.
+ * `trustProxy` sobrepõe TRUST_PROXY.
  */
 function criarApp({ pool, limites, trustProxy } = {}) {
   if (!pool) throw new TypeError('criarApp({ pool }): informe o pool do Postgres');
@@ -67,6 +70,9 @@ function criarApp({ pool, limites, trustProxy } = {}) {
   });
 
   app.use('/api/auth', criarRotasAuth({ pool, limites }));
+  app.use('/api/team', criarRotasTeam({ pool }));
+  // Administração da plataforma: token próprio (ver utils/tokens.js) e limite de login próprio.
+  app.use('/api/platform', criarRotasPlataforma({ pool, limites }));
 
   // Handler central: erro 4xx (corpo malformado, tamanho) vira 4xx genérico;
   // qualquer outra coisa vira 500 sem detalhe, e o detalhe vai só para o log.

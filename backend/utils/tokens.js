@@ -18,8 +18,10 @@ const jwt = require('jsonwebtoken');
 const ALGORITMO = 'HS256';
 const DURACAO_ACCESS_S = 15 * 60;
 const DURACAO_REFRESH_S = 7 * 24 * 60 * 60;
+const DURACAO_PLATFORM_S = 30 * 60;
 const COOKIE_ACCESS = 'ladoces_access';
 const COOKIE_REFRESH = 'ladoces_refresh';
+const COOKIE_PLATFORM = 'ladoces_platform';
 const TAMANHO_MAX_TOKEN = 4096;
 
 function segredo(nome) {
@@ -80,14 +82,32 @@ function verificarRefresh(token) {
   return verificar(token, 'refresh', 'REFRESH_SECRET');
 }
 
+/**
+ * Token do administrador da plataforma (superadmin). Assinado com TOKEN_SECRET, mas com
+ * `typ: 'platform'`: a verificação de access exige `typ: 'access'`, então este token nunca
+ * vale como sessão de loja, e o de loja nunca vale como sessão de plataforma.
+ * Sem refresh: expira em 30 minutos e precisa de novo login.
+ */
+function emitirPlatform(admin) {
+  return emitir('platform', 'TOKEN_SECRET', DURACAO_PLATFORM_S, admin);
+}
+
+function verificarPlatform(token) {
+  return verificar(token, 'platform', 'TOKEN_SECRET');
+}
+
 module.exports = {
   ALGORITMO,
   DURACAO_ACCESS_S,
   DURACAO_REFRESH_S,
+  DURACAO_PLATFORM_S,
   COOKIE_ACCESS,
   COOKIE_REFRESH,
+  COOKIE_PLATFORM,
   emitirAccess,
   emitirRefresh,
+  emitirPlatform,
   verificarAccess,
   verificarRefresh,
+  verificarPlatform,
 };

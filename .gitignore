@@ -17,7 +17,11 @@ build/
 
 # Backups e arquivos temporários
 *.tar.gz
-*.sql
+# Dumps e backups (nunca versionar dados). As MIGRAÇÕES (backend/db/migrations/*.sql) são código e ficam no git.
+backup*.sql
+*.dump
+*.sql.gz
+!backend/db/migrations/*.sql
 *.log
 *.bak
 *.bak2

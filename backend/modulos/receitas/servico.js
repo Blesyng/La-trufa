@@ -303,6 +303,8 @@ function fichaParaApi(ficha) {
     custo_unitario_centavos: ficha.custoUnitario.centavos,
     preco_sugerido_centavos: ficha.precoSugerido.centavos,
     margem_real_percentual: ficha.margemRealPercentual,
+    // Preço sugerido (arredondado) menos o custo unitário exato, em centavos. Vem do motor.
+    lucro_por_unidade_centavos: ficha.lucroPorUnidade.centavos,
   };
 }
 

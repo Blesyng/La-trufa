@@ -11,5 +11,8 @@ export default defineConfig({
     setupFiles: ['./src/test/setup.ts'],
     include: ['src/**/*.{test,spec}.{ts,tsx}'],
     css: false,
+    // Telas grandes com muitos eventos de teclado podem passar de 5 s com a CPU ocupada.
+    testTimeout: 20000,
+    hookTimeout: 20000,
   },
 });

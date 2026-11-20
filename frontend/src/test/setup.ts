@@ -1,3 +1,10 @@
+import { configure } from '@testing-library/react';
+
+// findBy*/waitFor esperam até 1 s por padrão. Com a CPU ocupada (CI compartilhado) as telas
+// carregadas com lazy() passam disso e o teste falha de forma intermitente. 5 s dão folga sem
+// atrasar teste que passa rápido (a espera termina assim que o elemento aparece).
+configure({ asyncUtilTimeout: 5000 });
+
 import '@testing-library/jest-dom';
 import { afterEach, vi } from 'vitest';
 import { cleanup } from '@testing-library/react';

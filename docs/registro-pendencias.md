@@ -91,6 +91,9 @@ Atualizado a cada onda. **Regra:** achou algo que não dá para resolver na hora
 | R-079 | inconsistência | ⚪ | receitas/opções | Entrada de preço adicional é `preco_adicional` (texto em reais); saída é `preco_adicional_centavos` (número). Chaves diferentes na ida e na volta | B5 | aceito (padrão de `custo_adicional_centavos`) |
 | R-080 | dívida | ⚪ | insumos/estoque | `escaparLike` ainda duplicado | — | aberto |
 | R-081 | dívida | ⚪ | produtos | Calcula a cadeia de custo duas vezes (`custoExatoReceita` + `fichaCompleta`): puro e barato, mas redundante | G8 | aberto |
+| R-082 | bug | 🟠 | testes do frontend | Testes **instáveis**: falhavam de forma intermitente com a CPU ocupada (clone limpo logo depois da suíte do backend), porque `findBy*` espera só 1 s por padrão. Mascaram falhas reais | onda 4 | **corrigido** (`asyncUtilTimeout` 5 s, `testTimeout` 20 s; 6 execuções, 4 sob carga, 449/449) |
+| R-083 | decisão | 🟠 | B7 × B8 (LGPD) | Pedidos **não podem copiar nome, e-mail ou endereço do cliente**: guardar só `customer_id` e `customer_address_id` (ON DELETE SET NULL). Retirada para venda sem cliente (balcão); entrega exige cliente com endereço | B8a | decidido |
+| R-084 | decisão | 🟡 | B8 | Pedido tem itens **imutáveis** depois de criado (para corrigir, cancela e refaz); PATCH só altera entrega, observações e desconto enquanto `recebido` | B8a | decidido (confirmar) |
 
 ## B. Sistema legado (la-trufa v1.1 e instância de teste)
 

@@ -487,4 +487,46 @@ describe('insumos: /api/insumos', () => {
       assert.equal(r.status, 404);
     });
   });
+
+  describe('insumo em receita (gancho insumoEmUso, sem injeção)', () => {
+    /** Receita com um item do insumo; direto no banco para não depender do módulo de receitas. */
+    async function receitaComItem({ org, insumoId, ativa = true, nome }) {
+      const { rows } = await banco.pool.query(
+        `INSERT INTO recipes (organization_id, nome, rendimento_unidades, markup_percentual, ativo)
+         VALUES ($1, $2, 1, 0, $3) RETURNING id`,
+        [org, nome, ativa]
+      );
+      await banco.pool.query(
+        `INSERT INTO recipe_items (organization_id, recipe_id, ingredient_id, quantidade, unidade)
+         VALUES ($1, $2, $3, 100, 'g')`,
+        [org, rows[0].id, insumoId]
+      );
+      return rows[0].id;
+    }
+
+    it('insumo usado em receita ativa da loja não é desativado: DELETE e PATCH dão 409', async () => {
+      const alvo = await criarOk('Insumo em receita ativa');
+      await receitaComItem({ org: ids.orgA, insumoId: alvo.id, nome: 'Receita que usa o insumo' });
+      const remocao = await remover(cookieDe(ids.donaA), alvo.id);
+      const edicao = await editar(cookieDe(ids.donaA), alvo.id, { ativo: false });
+      assert.equal(remocao.status, 409);
+      assert.equal(edicao.status, 409);
+      assert.equal((await linhaDoBanco(alvo.id)).ativo, true);
+    });
+
+    it('receita desativada não bloqueia: o insumo pode ser desativado', async () => {
+      const alvo = await criarOk('Insumo em receita antiga');
+      await receitaComItem({ org: ids.orgA, insumoId: alvo.id, ativa: false, nome: 'Receita antiga' });
+      const r = await remover(cookieDe(ids.donaA), alvo.id);
+      assert.equal(r.status, 200);
+      assert.equal(r.json.ativo, false);
+    });
+
+    it('receita de outra loja não bloqueia: a consulta filtra por organization_id', async () => {
+      const alvo = await criarOk('Insumo da loja A');
+      await receitaComItem({ org: ids.orgB, insumoId: alvo.id, nome: 'Receita da loja B com insumo de A' });
+      const r = await remover(cookieDe(ids.donaA), alvo.id);
+      assert.equal(r.status, 200);
+    });
+  });
 });

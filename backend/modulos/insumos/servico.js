@@ -272,13 +272,23 @@ function validarConsulta(query = {}) {
 // ---------------------------------------------------------------------------
 
 /**
- * GANCHO PARA A B3 (receitas). Devolve true se o insumo já aparece numa receita, e então
- * ele não pode ser desativado. Hoje ainda não há receitas, então devolve false.
- * Quando a B3 existir, troque o corpo por uma consulta em recipe_items filtrando por
- * organization_id; a assinatura (cliente, id) fica igual.
+ * Devolve true se o insumo aparece em alguma receita ATIVA da mesma loja (B3). Nesse caso o
+ * insumo não pode ser desativado (409). Receita desativada não bloqueia.
+ * organizationId é o terceiro argumento (opcional, mas sempre passado por atualizarInsumo):
+ * o filtro por loja é obrigatório na consulta.
  */
-async function insumoEmUso(cliente, id) {
-  return false;
+async function insumoEmUso(cliente, id, organizationId) {
+  const { rows } = await cliente.query(
+    `SELECT 1
+       FROM recipe_items ri
+       JOIN recipes r ON r.id = ri.recipe_id AND r.organization_id = ri.organization_id
+      WHERE ri.ingredient_id = $1
+        AND ri.organization_id = $2
+        AND r.ativo
+      LIMIT 1`,
+    [id, organizationId]
+  );
+  return rows.length > 0;
 }
 
 /** Montagem da resposta: campos explícitos, custo por unidade base calculado aqui. */
@@ -438,7 +448,7 @@ async function criarInsumo(pool, organizationId, corpo, usuarioId) {
  * volume ou contagem é recusada. Grava histórico só quando preço ou tamanho mudam.
  * Se nada mudou, não escreve nada.
  *
- * `emUso(cliente, id)` decide se a desativação é permitida (padrão: insumoEmUso).
+ * `emUso(cliente, id, organizationId)` decide se a desativação é permitida (padrão: insumoEmUso).
  */
 async function atualizarInsumo(pool, organizationId, id, corpo, usuarioId, { emUso = insumoEmUso } = {}) {
   const dados = validarCorpo(corpo, { criacao: false });
@@ -475,7 +485,7 @@ async function atualizarInsumo(pool, organizationId, id, corpo, usuarioId, { emU
     if (campos.length === 0) return montarIngrediente(atual);
 
     // Desativar insumo em uso é recusado (gancho da B3).
-    if (atual.ativo && !novo.ativo && (await emUso(cliente, id))) {
+    if (atual.ativo && !novo.ativo && (await emUso(cliente, id, organizationId))) {
       throw regraDeNegocio(MSG_EM_USO, 409);
     }
 

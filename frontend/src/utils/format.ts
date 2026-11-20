@@ -5,6 +5,16 @@
 export const formatCurrency = (value: number | string | null | undefined): string =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(Number(value ?? 0));
 
+// Centavos inteiros (vindos da API) para 'R$ 1.234,56'. Valor inválido ou negativo vira um traço.
+// Mantém BigInt: nada de ponto flutuante na conversão (R-075, veio de modulos/insumos).
+export function reaisDeCentavos(centavos: number): string {
+  if (!Number.isSafeInteger(centavos) || centavos < 0) return '—';
+  const c = BigInt(centavos);
+  const reais = (c / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  const centavosTexto = (c % 100n).toString().padStart(2, '0');
+  return `R$ ${reais},${centavosTexto}`;
+}
+
 // Datas SEMPRE com locale 'pt-BR' explícito. Sem o locale, o navegador usa o
 // idioma do aparelho e 03/08 vira 08/03 num celular em inglês — bug real que
 // já apareceu em vencimento de plano, validade de cupom e data de venda.

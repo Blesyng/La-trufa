@@ -84,7 +84,8 @@ describe('validarInsumo: regras iguais às do servidor', () => {
   });
 });
 
-import { pareceMilharAmbiguo, MSG_MILHAR_AMBIGUO, validarInsumo as validar } from './validacao';
+import { validarInsumo as validar } from './validacao';
+import { pareceMilharAmbiguo, MSG_MILHAR_AMBIGUO } from '../../utils/entradaNumerica';
 
 describe('ambiguidade de milhar (R-016)', () => {
   it('"1.500" e "12.000" são ambíguos; decimais comuns não são', () => {

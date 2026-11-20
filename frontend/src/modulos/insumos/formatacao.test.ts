@@ -1,19 +1,16 @@
 import { describe, it, expect } from 'vitest';
+import { custoEstimadoTexto, custoPorUnidadeParaExibir, exibirQuantidadeBase, formatarEmbalagem } from './formatacao';
 import {
   agruparMilhares,
   centavosDoPreco,
-  custoEstimadoTexto,
-  custoPorUnidadeParaExibir,
   decimalParaMilesimos,
-  exibirQuantidadeBase,
-  formatarEmbalagem,
   mascararPreco,
   milesimosDeNumero,
   milesimosParaTexto,
   normalizarDigitosPreco,
   precoParaEnvio,
-  reaisDeCentavos,
-} from './formatacao';
+} from '../../utils/entradaNumerica';
+import { reaisDeCentavos } from '../../utils/format';
 import { rotuloAlergeno, UNIDADES_POR_FAMILIA, familiaDaUnidade, unidadeBaseDe } from './dominio';
 
 describe('quantidade: texto decimal para milésimos', () => {

@@ -1,12 +1,9 @@
 import React from 'react';
 import type { Insumo } from '../api';
 import { rotuloAlergeno } from '../dominio';
-import {
-  custoPorUnidadeParaExibir,
-  formatarEmbalagem,
-  milesimosDeNumero,
-  reaisDeCentavos,
-} from '../formatacao';
+import { custoPorUnidadeParaExibir, formatarEmbalagem } from '../formatacao';
+import { milesimosDeNumero } from '../../../utils/entradaNumerica';
+import { reaisDeCentavos } from '../../../utils/format';
 
 // Lista de insumos: tabela no desktop, cartões no celular. Os dois mostram as mesmas
 // informações. Alérgenos sempre como TEXTO (chips com nome), nunca só por cor.

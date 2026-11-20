@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import axios from 'axios';
 import { api } from './apiClient';
 
 // Responde às chamadas do axios sem rede, trocando o adaptador.
@@ -67,5 +68,14 @@ describe('interceptor do apiClient', () => {
     responderComStatus(500);
     await expect(api.get('/insumos')).rejects.toBeTruthy();
     expect(eventos).toContain('global_api_error');
+  });
+
+  it('chamada CANCELADA de propósito (AbortController) não vira toast nem desconecta', async () => {
+    api.defaults.adapter = async () => {
+      throw new axios.CanceledError('cancelado');
+    };
+    await expect(api.post('/receitas/calcular', {})).rejects.toBeTruthy();
+    expect(eventos).not.toContain('global_api_error');
+    expect(eventos).not.toContain('auth_change');
   });
 });

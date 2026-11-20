@@ -84,7 +84,7 @@ Atualizado a cada onda. **Regra:** achou algo que não dá para resolver na hora
 | R-072 | inconsistência | 🟡 | `FaixaPlano` | A faixa de teste grátis ocupa a largura toda em rosa vivo (cor de destaque) nos dois temas: chama mais atenção que o conteúdo | G8 | aberto: suavizar |
 | R-073 | dívida | ⚪ | AuthContext | Em visita anônima o front chama `/auth/session` (duas vezes em modo dev por causa do StrictMode) e depois `/auth/refresh`: 3 requisições 401 antes de mostrar o login | G8 | aberto |
 | R-074 | bug | 🟠 | `components/Modal.tsx` | O efeito dependia de `onClose`: com `onClose` inline (como a Equipe faz) o foco **voltava ao botão que abriu o modal e ao primeiro campo a cada renderização** (digitar no 2º campo pulava o foco) | onda 4 | **corrigido** (`onClose` por ref; teste que falha na versão antiga) |
-| R-075 | dívida | 🟡 | `utils/masks.ts` | Não tem máscara monetária nem normalizador de quantidade; a lógica ficou em `modulos/insumos/formatacao.ts`. B5 (receitas) precisa da mesma | B5 | aberto: mover para `utils/` ao começar o B5 |
+| R-075 | dívida | 🟡 | `utils/masks.ts` | Máscara monetária e normalizador de quantidade só existiam dentro de insumos | B5 | **corrigido** (B5: `utils/entradaNumerica.ts` e `utils/format.ts`)  |
 | R-076 | verificar | ⚪ | B4 | Nos testes o esqueleto da lista some do DOM logo após aparecer (possível remontagem na casca, talvez ligado ao R-073) | B4 | verificar no navegador |
 | R-077 | operação | 🟠 | B4 | Tela de insumos ainda não vista em navegador real (360 px, 3 temas, foco, rolagem horizontal) | onda 4 | aberto |
 | R-078 | segurança | 🟡 | `index.js` | O parser de 1 MB de `/api/clientes/importar` roda **antes da autenticação**: um anônimo pode enviar 1 MB para essa rota (sem limite de taxa) | G3 | aberto: autenticar antes de ler o corpo grande |
@@ -97,6 +97,13 @@ Atualizado a cada onda. **Regra:** achou algo que não dá para resolver na hora
 | R-085 | decisão | 🟠 | permissões de dados | O `GET` de pedidos expõe **custo e lucro a todos os papéis** (como produtos e receitas). Muitas donas não querem que a equipe veja margem | B8b | **decidido (confirmar):** em pedidos só owner/manager veem custo e lucro (B8b); estender a produtos e receitas numa passada própria |
 | R-086 | decisão | 🟡 | B8a | Antecedência de encomenda vale a MAIOR entre todos os itens (inclusive pronta entrega); cliente anonimizado é recusado também em retirada; staff com qualquer campo `desconto` (até "0") recebe 403; produto sem custo conhecido grava custo 0 (e `custo_conhecido:false`) | B8b | aceito (confirmar) |
 | R-087 | dívida | 🟡 | módulos | `emTransacao` e `registrarAtividade` estão duplicados em produtos, receitas, clientes e pedidos | refator | aberto: utilitário compartilhado |
+| R-088 | bug | 🟠 | `apiClient` × prévia | Cancelar a chamada em voo (AbortController, ao digitar rápido) caía no ramo de rede e mostrava toast falso "Erro de conexão" | onda 5 | **corrigido** (`axios.isCancel`; teste novo) |
+| R-089 | bug | 🟡 | B5 × B3 | A tela de receitas não mostrava o "lucro por unidade" porque a API não o devolvia | onda 5 | **corrigido** (`lucro_por_unidade_centavos` vem do motor; a tela só exibe) |
+| R-090 | bug | 🟡 | B5 | O aviso de "dados não salvos" cobre só os botões da tela: o roteador é `BrowserRouter` (sem `useBlocker`) e o menu da casca não passa pelo aviso | B12/G8 | aberto: migrar para roteador de dados (`createBrowserRouter`) |
+| R-091 | dívida | ⚪ | insumos/receitas | `useMediaQuery` e `useAtrasado` duplicados em `ganchos.ts` dos dois módulos | refator | aberto: mover para `utils/` |
+| R-092 | inconsistência | 🟡 | B5 | "Custo unitário" na lista de receitas é o **último custo gravado**, não o atual (o alerta `custo_mudou` sinaliza a diferença) | B12 | aberto: rotular como "custo na última gravação" |
+| R-093 | inconsistência | ⚪ | B5 | A prévia com 429 (limite do B3b) cai na mensagem genérica: falta texto próprio ("muitas consultas, aguarde") | B12 | aberto |
+| R-094 | operação | 🟠 | B5 | Tela de receitas ainda não vista em navegador real (360 px, 3 temas, rolagem horizontal) | onda 5 | aberto: checagem visual |
 
 ## B. Sistema legado (la-trufa v1.1 e instância de teste)
 

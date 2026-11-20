@@ -5,12 +5,14 @@ import {
   unidadeBaseDe,
   type UnidadeEmbalagem,
 } from './dominio';
+import { tamanhoBaseMilesimos } from './formatacao';
 import {
   decimalParaMilesimos,
   milesimosParaTexto,
+  MSG_MILHAR_AMBIGUO,
+  pareceMilharAmbiguo,
   precoParaEnvio,
-  tamanhoBaseMilesimos,
-} from './formatacao';
+} from '../../utils/entradaNumerica';
 
 // Validação do formulário, igual às regras do servidor (servico.js: validarCorpo).
 // O servidor continua sendo a fonte da verdade: esta checagem só evita ida e volta inútil.
@@ -49,19 +51,12 @@ export const MSG_QUANTIDADE_ZERO = 'A quantidade precisa ser maior que zero.';
 export const MSG_QUANTIDADE_GRANDE = 'Quantidade grande demais para esta unidade.';
 export const MSG_PRECO_VAZIO = 'Informe o preço da embalagem, em reais.';
 export const MSG_ESTOQUE_INVALIDO = 'Use um número com até 3 casas decimais, como 500 ou 0,5. Não use separador de milhar.';
-export const MSG_MILHAR_AMBIGUO =
-  'Número ambíguo: "1.500" pode ser 1,5 ou 1500. Use vírgula para decimais (1,5) ou digite 1500 sem ponto.';
 export const MSG_ESTOQUE_OUTRA_FAMILIA = 'Escolha uma unidade da mesma família da embalagem (massa, volume ou unidades).';
 
 /**
  * Valida o formulário. Na edição, estoque vazio vira 0 (é assim que se limpa o estoque
  * mínimo); na criação, estoque vazio não é enviado (o servidor usa 0).
  */
-/** Ponto seguido de exatamente 3 dígitos ("1.500"): em português é milhar, para o servidor é decimal. */
-export function pareceMilharAmbiguo(texto: string): boolean {
-  return /^\d{1,3}\.\d{3}$/.test(texto.trim());
-}
-
 export function validarInsumo(campos: CamposInsumo, { edicao }: { edicao: boolean }): ResultadoValidacao {
   const erros: ErrosInsumo = {};
 

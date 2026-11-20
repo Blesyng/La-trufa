@@ -50,6 +50,9 @@ const tentarRenovarSessao = (): Promise<boolean> => {
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
+    // Chamada cancelada de propósito (AbortController: digitar rápido cancela a prévia anterior):
+    // não é falha de rede e não pode virar toast nem sair da sessão.
+    if (axios.isCancel(error)) return Promise.reject(error);
     const original = error.config;
     if (
       error.response?.status === 401 &&

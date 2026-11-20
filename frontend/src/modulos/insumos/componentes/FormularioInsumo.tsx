@@ -2,16 +2,18 @@ import React, { useMemo, useRef, useState } from 'react';
 import { mensagemDeErro } from '../../../utils/apiError';
 import { ALERGENOS, UNIDADES_POR_FAMILIA, familiaDaUnidade, unidadeBaseDe, type UnidadeEmbalagem } from '../dominio';
 import {
-  centavosDoPreco,
   custoEstimadoTexto,
   custoPorUnidadeParaExibir,
-  decimalParaMilesimos,
   exibirQuantidadeBase,
+  tamanhoBaseMilesimos,
+} from '../formatacao';
+import {
+  centavosDoPreco,
+  decimalParaMilesimos,
   mascararPreco,
   milesimosDeNumero,
   normalizarDigitosPreco,
-  tamanhoBaseMilesimos,
-} from '../formatacao';
+} from '../../../utils/entradaNumerica';
 import { atualizarInsumo, criarInsumo, statusDoErro, type Insumo } from '../api';
 import { MSG_NOME_EM_USO, mensagemDeFalhaAoSalvar } from '../mensagens';
 import { validarInsumo, type CampoErro, type CamposInsumo, type ErrosInsumo } from '../validacao';

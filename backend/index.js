@@ -13,6 +13,33 @@ const { criarRotasAuth } = require('./routes/auth');
 const { criarRotasTeam } = require('./routes/team');
 const { criarRotasPlataforma } = require('./routes/platform');
 
+
+const fs = require('node:fs');
+const path = require('node:path');
+
+// Monta cada módulo encontrado em backend/modulos/NOME/index.js, em ordem alfabética.
+function carregarModulos(app, contexto) {
+  const pasta = path.join(__dirname, 'modulos');
+  if (!fs.existsSync(pasta)) return;
+  const nomes = fs.readdirSync(pasta, { withFileTypes: true })
+    .filter((d) => d.isDirectory())
+    .map((d) => d.name)
+    .sort();
+  for (const nome of nomes) {
+    if (nome.startsWith('_')) continue; // _exemplo e afins são só referência
+    const arquivo = path.join(pasta, nome, 'index.js');
+    if (!fs.existsSync(arquivo)) continue;
+    const modulo = require(arquivo);
+    if (!modulo || typeof modulo.caminho !== 'string' || typeof modulo.criarRotas !== 'function') {
+      throw new Error(`Módulo "${nome}" inválido: exporte { caminho, criarRotas }`);
+    }
+    if (!modulo.caminho.startsWith('/api/')) {
+      throw new Error(`Módulo "${nome}": caminho deve começar com /api/`);
+    }
+    app.use(modulo.caminho, modulo.criarRotas(contexto));
+  }
+}
+
 const OBRIGATORIAS = ['DATABASE_URL', 'TOKEN_SECRET', 'REFRESH_SECRET'];
 
 // Checagens de boot: rodam só ao executar o servidor (npm start), não ao importar criarApp.
@@ -73,6 +100,11 @@ function criarApp({ pool, limites, trustProxy } = {}) {
   app.use('/api/team', criarRotasTeam({ pool }));
   // Administração da plataforma: token próprio (ver utils/tokens.js) e limite de login próprio.
   app.use('/api/platform', criarRotasPlataforma({ pool, limites }));
+
+  // Módulos de negócio: cada pasta backend/modulos/NOME/index.js exporta
+  // { caminho: '/api/...', criarRotas({ pool, limites }) }. Assim cada tarefa mexe só na
+  // própria pasta e nenhum agente precisa editar este arquivo.
+  carregarModulos(app, { pool, limites });
 
   // Handler central: erro 4xx (corpo malformado, tamanho) vira 4xx genérico;
   // qualquer outra coisa vira 500 sem detalhe, e o detalhe vai só para o log.

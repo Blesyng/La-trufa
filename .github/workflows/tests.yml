@@ -1,0 +1,48 @@
+name: Testes Unitários
+
+# Roda em todo Pull Request, independente do branch de destino — dá feedback
+# antes do merge. Não builda nem publica nada; quem builda é o
+# build-and-deploy.yml (que também roda os testes de novo antes de gerar a
+# imagem, como cinto de segurança contra push direto sem PR).
+on:
+  pull_request:
+
+concurrency:
+  group: tests-${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test-backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: './backend/package-lock.json'
+      - name: Instala dependências do backend
+        working-directory: ./backend
+        run: npm ci
+      - name: Roda Testes Unitários
+        working-directory: ./backend
+        run: npm run test
+
+  test-frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: './frontend/package-lock.json'
+      - name: Instala dependências do frontend
+        working-directory: ./frontend
+        run: npm ci
+      - name: Roda Testes Unitários
+        working-directory: ./frontend
+        run: npm run test:run

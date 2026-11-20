@@ -1,0 +1,10 @@
+npm-debug.log
+.git
+.env*
+!.env*.example
+Dockerfile
+docker-compose.yml
+.dockerignore
+uploads
+node_modules
+dist

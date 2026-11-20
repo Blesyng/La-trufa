@@ -1,0 +1,45 @@
+# Dependências do Node
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Arquivos de ambiente e segredos (CRÍTICO): nunca versionar .env real
+.env
+.env.*
+!.env.example
+*.env.bak-*
+*.bak.local
+
+# Builds e dist
+dist/
+build/
+
+# Backups e arquivos temporários
+*.tar.gz
+*.sql
+*.log
+*.bak
+*.bak2
+/tmp/
+
+# Configurações de editores de código e SO
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Saídas do Playwright
+test-results/
+playwright-report/
+
+# Claude Code
+.claude/
+
+# Saída do tsc rodado sem --noEmit dentro de frontend/src. O projeto compila
+# pelo Vite: os .js irmãos dos .ts/.tsx nunca são o que roda, mas o resolvedor
+# de módulos pode escolhê-los e servir código velho em silêncio.
+frontend/src/**/*.js
+frontend/src/**/*.js.map
+frontend/vite.config.js
+!frontend/src/**/*.config.js

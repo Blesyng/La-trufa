@@ -1,0 +1,136 @@
+@import "tailwindcss";
+
+/*
+ * Tokens de cor e de raio do La-Doces.
+ * Todo nome de cor usado nas classes (bg-primary, text-primary-contrast, ...)
+ * PRECISA existir aqui dentro de @theme. Se não existir, o Tailwind não gera o
+ * CSS e a classe some sem erro (classe "fantasma").
+ *
+ * Os valores das cores ficam em variáveis (--bg-main etc.), redefinidas por
+ * tema (claro, escuro, black) abaixo. As classes de @theme apontam para essas
+ * variáveis, então trocar o tema não exige mudar nenhum componente.
+ */
+@theme {
+  --color-background: var(--bg-main);
+  --color-surface: var(--bg-card);
+  --color-text-main: var(--text-main);
+  --color-text-muted: var(--text-muted);
+  --color-border-subtle: var(--border-color);
+
+  /* Marca: cacau (primária) e rosa-doce (acento). */
+  --color-primary: var(--brand-primary);
+  --color-primary-contrast: var(--brand-primary-contrast);
+  --color-accent: var(--brand-accent);
+  --color-accent-contrast: var(--brand-accent-contrast);
+
+  /* Raios padronizados */
+  --radius-button: 1rem;
+  --radius-card: 2rem;
+  --radius-modal: 2.5rem;
+}
+
+/* Tema claro (padrão). Paleta de confeitaria: cacau, rosa-doce e creme. */
+:root {
+  --bg-main: #fff8f0;            /* creme */
+  --bg-card: #ffffff;
+  --text-main: #2b1a14;          /* cacau bem escuro: ~16:1 sobre o creme */
+  --text-muted: #5c4033;         /* ~8,9:1 sobre o creme */
+  --border-color: #e7d5c7;
+  --brand-primary: #6b3e2e;      /* cacau: ~8,9:1 com texto branco */
+  --brand-primary-contrast: #ffffff;
+  --brand-accent: #e8788a;       /* rosa-doce: só com texto escuro (~5,9:1) */
+  --brand-accent-contrast: #2b1a14;
+  --focus-ring: #6b3e2e;         /* foco visível com contraste sobre o creme */
+}
+
+[data-theme='dark'] {
+  --bg-main: #1a1210;
+  --bg-card: #2a1e19;
+  --text-main: #fff8f0;          /* ~17:1 sobre o fundo escuro */
+  --text-muted: #d7c3b5;         /* ~9,6:1 sobre o card */
+  --border-color: #4a3730;
+  --brand-primary: #e0a98c;      /* caramelo claro: texto escuro sobre ele (~9:1) */
+  --brand-primary-contrast: #1a1210;
+  --brand-accent: #e8788a;
+  --brand-accent-contrast: #1a1210;
+  --focus-ring: #e8788a;
+}
+
+[data-theme='dark'] * {
+  --tw-shadow-color: rgba(0, 0, 0, 0.65) !important;
+}
+
+[data-theme='black'] {
+  --bg-main: #000000;
+  --bg-card: #0a0a0a;
+  --text-main: #fff8f0;
+  --text-muted: #c8b6aa;
+  --border-color: #2a1f1a;
+  --brand-primary: #e0a98c;
+  --brand-primary-contrast: #1a1210;
+  --brand-accent: #e8788a;
+  --brand-accent-contrast: #1a1210;
+  --focus-ring: #e8788a;
+}
+
+[data-theme='black'] * {
+  --tw-shadow-color: rgba(0, 0, 0, 0.9) !important;
+}
+
+body {
+  background-color: var(--bg-main);
+  color: var(--text-main);
+  transition: background-color 0.4s cubic-bezier(0.4, 0, 0.2, 1), color 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* TACTILE FEEDBACK: Modern button behavior */
+button, a {
+  @apply transition-all duration-200 cursor-pointer;
+  touch-action: manipulation;
+}
+
+button:active, a:active {
+  transform: scale(0.96);
+}
+
+/* SKELETON ANIMATION */
+@keyframes shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+.skeleton {
+  background: linear-gradient(90deg, var(--bg-main) 25%, var(--border-color) 50%, var(--bg-main) 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.5s infinite;
+}
+
+/* MODERN SCROLLBAR */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-color);
+  border-radius: 10px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Esconde a barra de rolagem (usado no carrossel de depoimentos) */
+.no-scrollbar {
+  -ms-overflow-style: none;   /* IE/Edge */
+  scrollbar-width: none;      /* Firefox */
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;              /* Chrome/Safari */
+}
+
+/* ACCESSIBILITY: Visible focus state (cor definida por tema, ver --focus-ring) */
+*:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}

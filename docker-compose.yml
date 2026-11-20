@@ -1,0 +1,109 @@
+# La-Doces: stack local/produção. Portas diferentes do GiraBazar (3004, 5173,
+# 5432) para rodar lado a lado: backend 3100, frontend 5180, db 5433.
+#
+# Segredos vêm do .env da raiz (copie de .env.example). As variáveis marcadas
+# com ${VAR:?...} fazem o compose RECUSAR subir sem elas: não há padrão.
+
+x-logging: &log-rotacionado
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  db:
+    image: postgres:15-alpine
+    container_name: ladoces-db
+    logging: *log-rotacionado
+    restart: always
+    environment:
+      POSTGRES_USER: ${DB_USER:-ladoces_user}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD obrigatória no .env}
+      POSTGRES_DB: ${DB_NAME:-ladoces}
+    ports:
+      - "5433:5432"
+    volumes:
+      - ladoces_db_data:/var/lib/postgresql/data
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1G
+        reservations:
+          memory: 512M
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - ladoces-network
+
+  backend:
+    build: ./backend
+    container_name: ladoces-backend
+    logging: *log-rotacionado
+    restart: always
+    ports:
+      - "3100:3100"
+    environment:
+      PORT: 3100
+      # Fixo em production: o compose sempre roda como produção.
+      NODE_ENV: production
+      # Montada a partir da senha do db, dentro da rede do compose (host "db").
+      DATABASE_URL: postgres://${DB_USER:-ladoces_user}:${DB_PASSWORD:?DB_PASSWORD obrigatória no .env}@db:5432/${DB_NAME:-ladoces}
+      TOKEN_SECRET: ${TOKEN_SECRET:?TOKEN_SECRET obrigatória no .env}
+      REFRESH_SECRET: ${REFRESH_SECRET:?REFRESH_SECRET obrigatória no .env}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      APP_URL: ${APP_URL:-}
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+        reservations:
+          memory: 256M
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3100/api/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    networks:
+      - ladoces-network
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        # Mesma origem: o nginx do container encaminha /api para o backend.
+        - VITE_API_URL=/api
+    container_name: ladoces-frontend
+    logging: *log-rotacionado
+    restart: always
+    ports:
+      - "5180:80"
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 128M
+    depends_on:
+      - backend
+    networks:
+      - ladoces-network
+
+networks:
+  ladoces-network:
+    driver: bridge
+
+volumes:
+  ladoces_db_data:

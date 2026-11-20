@@ -6,7 +6,7 @@ Todo agente lê este arquivo antes de escrever código. O que não cumprir estes
 
 1. Escopo respeitado: só mexeu nas pastas que são suas (seção 6).
 2. Testes novos cobrem o caminho feliz, os erros e os casos de segurança da tarefa. Nada de teste que só confere que a função existe.
-3. `cd backend && npm test` (suíte completa) passa. Se mexeu no front: `cd frontend && npx tsc --noEmit && npx eslint . && npx vitest run && npm run build` passam.
+3. `cd backend && npm test` (suíte completa) passa. Se mexeu no front: `cd frontend && npx tsc -b && npx eslint . && npx vitest run && npm run build` passam. **Atenção:** `npx tsc --noEmit` NÃO verifica nada neste projeto (o `tsconfig.json` raiz usa referências e tem `files: []`); a checagem de tipos real é `tsc -b`, que também roda dentro do `npm run build`.
 4. Nenhum `eslint-disable`, `@ts-ignore`, `any` explícito, `TODO` escondido nem teste pulado (`skip`).
 5. Nenhum segredo, senha ou chave no código, nos testes versionados ou nos logs.
 6. Relatório final curto e honesto: o que foi feito, o que passou, o que falhou (saída exata) e o que não foi cumprido.
@@ -92,3 +92,5 @@ Todo agente lê este arquivo antes de escrever código. O que não cumprir estes
 3. **Verifique o git, não só os testes.** O `.gitignore` já escondeu migrações por uma regra `*.sql`. Ao fim de cada onda: clonar o repositório limpo, `npm ci` e `npm test` precisam passar.
 4. **Teste de migração não pode depender das migrações futuras:** usar pasta temporária com só a migração em teste.
 5. **Pendências carregadas para frente:** carência de inadimplência (F2); fluxo de encerrar loja para dono único (F2); registro de acesso em todas as rotas (G); limite de tentativas na exclusão de conta (G3); pedidos e pagamentos não podem guardar nome nem e-mail (B8).
+6. **`tsc --noEmit` sem `-b` não checa tipos** neste repositório (tsconfig com referências). Usar sempre `npx tsc -b`. Por isso afirmações anteriores de "tsc limpo" só valiam por causa do `npm run build`.
+7. **Mensagem de erro do servidor nunca vai crua para a tela.** O interceptor do `apiClient` mostra toast global; telas com tratamento próprio (entrada, cadastro) precisam ficar fora dele para não duplicar nem expor texto do servidor.

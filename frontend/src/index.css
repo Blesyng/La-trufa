@@ -22,6 +22,8 @@
   --color-primary-contrast: var(--brand-primary-contrast);
   --color-accent: var(--brand-accent);
   --color-accent-contrast: var(--brand-accent-contrast);
+  --color-danger: var(--brand-danger);
+  --color-danger-contrast: var(--brand-danger-contrast);
 
   /* Raios padronizados */
   --radius-button: 1rem;
@@ -40,6 +42,8 @@
   --brand-primary-contrast: #ffffff;
   --brand-accent: #e8788a;       /* rosa-doce: só com texto escuro (~5,9:1) */
   --brand-accent-contrast: #2b1a14;
+  --brand-danger: #b3261e;        /* erro: ~6:1 sobre o creme; texto branco ~6,5:1 */
+  --brand-danger-contrast: #ffffff;
   --focus-ring: #6b3e2e;         /* foco visível com contraste sobre o creme */
 }
 
@@ -53,6 +57,8 @@
   --brand-primary-contrast: #1a1210;
   --brand-accent: #e8788a;
   --brand-accent-contrast: #1a1210;
+  --brand-danger: #ff8a80;        /* erro no escuro: ~8:1 sobre o fundo */
+  --brand-danger-contrast: #1a1210;
   --focus-ring: #e8788a;
 }
 
@@ -70,6 +76,8 @@
   --brand-primary-contrast: #1a1210;
   --brand-accent: #e8788a;
   --brand-accent-contrast: #1a1210;
+  --brand-danger: #ff8a80;
+  --brand-danger-contrast: #1a1210;
   --focus-ring: #e8788a;
 }
 

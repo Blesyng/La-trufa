@@ -60,6 +60,11 @@ Atualizado a cada onda. **Regra:** achou algo que não dá para resolver na hora
 | R-048 | decisão | 🟠 | opções de bolo (R-035) | **Decidido (a confirmar):** opção de bolo soma `custo_adicional_centavos` ao custo e `preco_adicional_centavos` ao preço; o preço da linha do pedido = preço do produto + soma das opções, com snapshot de ambos. A coluna `preco_adicional_centavos` entra na migração 0007 do B6 | B6/B8 | decidido (confirmar) |
 | R-049 | decisão | 🟡 | estoque mínimo (R-028) | **Decidido (a confirmar):** alertar quando o saldo for **menor ou igual** ao mínimo (confeiteira quer o aviso ao chegar nele) | B12 | decidido (confirmar) |
 | R-050 | dívida | 🟡 | A10 cadastro | O aceite de Termos/Privacidade no cadastro é só uma caixa na tela; o registro em `user_consents` exige sessão (`/api/lgpd/consentimentos`), então é gravado no primeiro login | A11 | aberto |
+| R-051 | bug | 🟠 | processo | `npx tsc --noEmit` não checa nada no frontend (tsconfig raiz com `files: []`); "tsc limpo" só valia pelo `npm run build`. Padrão corrigido para `tsc -b` | onda 3 | **corrigido** (`docs/padroes.md`) |
+| R-052 | bug | 🟠 | `apiClient.ts` | Interceptor ainda tem resquícios do GiraBazar: trata 403 `upgrade_required` e `terms_reacceptance_required` (nosso backend usa **402** `{error, recurso}` e não tem re-aceite) e mostra no toast a **mensagem crua do servidor** para qualquer erro, inclusive os de login/cadastro (duplica o alerta da tela) | onda 3 (após A11) | aberto |
+| R-053 | inconsistência | 🟡 | tema | Não havia cor de erro: telas usavam `bg-accent` (rosa) para erro | onda 3 | **corrigido** (token `danger` nos 3 temas, contraste AA) |
+| R-054 | operação | 🟠 | frontend | **Nenhuma tela foi vista em navegador real** (360 px, tema escuro). A verificação foi por classes e testes. Enter é testado por `fireEvent.submit`, não por tecla | onda 3/G7 | aberto: checagem visual após A11 |
+| R-055 | inconsistência | 🟡 | A10 × A11 | `LayoutEntrada` já renderiza `<main>`; a casca não pode envolver as telas de entrada em outro `<main>` | onda 3 | verificar na revisão |
 
 ## B. Sistema legado (la-trufa v1.1 e instância de teste)
 

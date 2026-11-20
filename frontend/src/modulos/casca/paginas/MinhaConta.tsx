@@ -8,17 +8,7 @@ import { useCasca } from '../contextos';
 import { emailDoPerfil, nomeCompleto, nomeDaLoja, papelDoPerfil, ROTULO_PAPEL } from '../perfil';
 import { baixarMeusDados, excluirConta, statusHttp } from '../servicos';
 import { limparSessaoLocal, encerrarSessao } from '../sessao';
-
-const MENSAGEM_UNICO_DONO =
-  'Você é o único dono ativo desta loja. Transfira a titularidade para outro dono ou encerre a loja antes de excluir sua conta.';
-
-/** Mensagem da exclusão por código de status. Nunca repete a mensagem bruta do servidor. */
-function mensagemExclusao(status: number | null): string {
-  if (status === 401) return 'Senha incorreta. Confira e tente de novo.';
-  if (status === 409) return MENSAGEM_UNICO_DONO;
-  if (status === 400) return 'Digite sua senha para confirmar.';
-  return 'Não foi possível excluir a conta agora. Tente novamente.';
-}
+import { mensagemExclusao } from '../mensagens';
 
 /** Baixa o JSON dos dados do titular. */
 function baixarJson(nomeArquivo: string, dados: unknown) {

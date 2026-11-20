@@ -20,7 +20,12 @@ const api = axios.create({
 // Endpoints de entrada de autenticação: um 401 aqui significa "credencial
 // errada" ou "refresh inválido", não "sessão expirou no meio do uso". Tentar
 // renovar nesses casos não faz sentido e poderia gerar loop de login.
-const ROTA_DE_ENTRADA_DE_AUTH = /\/auth\/(login|google-login|2fa|register|refresh|logout)/;
+// /lgpd/exclusao também: lá 401 significa "senha incorreta", não "sessão expirada".
+const ROTA_DE_ENTRADA_DE_AUTH = /\/(auth\/(login|google-login|2fa|register|refresh|logout)|lgpd\/exclusao)/;
+
+// Rotas em que 401 é uma resposta NORMAL da tela (senha errada), e não "sessão expirada":
+// nelas não se avisa o AuthContext, senão a pessoa seria desconectada ao errar a senha.
+const ROTA_COM_401_PROPRIO = /\/(auth\/(login|google-login|2fa)|lgpd\/exclusao)/;
 
 // Renovação silenciosa do token de acesso via o cookie de refresh (POST
 // /api/auth/refresh no backend). Deduplicado com uma promise compartilhada: se
@@ -59,21 +64,19 @@ api.interceptors.response.use(
       }
     }
 
-    if (error.response?.status === 401) {
+    if (error.response?.status === 401 && !ROTA_COM_401_PROPRIO.test(original?.url || '')) {
       // Cookie expirado, invalidado ou revogado: avisa o AuthContext para a UI
       // sair da sessão. Não redirecionamos aqui, para evitar loops; quem decide
       // é o componente.
       window.dispatchEvent(new Event('auth_change'));
-    } else if (error.response?.status === 403 && error.response?.data?.upgrade_required) {
-      // GATE DE PLANO. Diferente do 403 de permissão (role), que cai no toast
-      // comum. Quem escuta é o modal de upgrade, montado no Layout.
-      window.dispatchEvent(new CustomEvent('plan_upgrade_required', { detail: error.response.data }));
-    } else if (error.response?.status === 403 && error.response?.data?.error === 'terms_reacceptance_required') {
-      // RE-ACEITE DE TERMOS. Sem este ramo, o usuário veria um toast de erro
-      // ao lado do modal legítimo que pede o aceite.
-      window.dispatchEvent(new CustomEvent('terms_reacceptance_required', { detail: error.response.data }));
+    } else if (error.response?.status === 402) {
+      // GATE DE PLANO (402 { error, recurso }). Quem trata é a casca do aplicativo (abre o modal
+      // de planos); aqui não há toast para não duplicar o aviso.
+    } else if (typeof error.response?.status === 'number' && error.response.status < 500) {
+      // Erro 4xx (validação, conflito, permissão): quem chamou a tela trata e mostra a mensagem no
+      // lugar certo (junto do campo ou do botão). Um toast global só duplicaria o aviso.
     } else {
-      // Erro genérico ou de conexão: o ToastProvider exibe.
+      // Falha de rede, timeout ou erro 5xx: não há tela que saiba tratar, o ToastProvider exibe.
       const errorMessage = mensagemDeErro(error, 'Erro de conexão com o servidor.');
       window.dispatchEvent(new CustomEvent('global_api_error', { detail: errorMessage }));
     }

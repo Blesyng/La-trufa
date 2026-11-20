@@ -17,12 +17,12 @@ export const ConfirmProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setState(null);
   }, []);
 
-  // Acessibilidade: Esc cancela, Enter confirma
+  // Acessibilidade: Esc cancela. Enter NÃO confirma na janela inteira (com o foco num campo de
+  // texto isso confirmaria sem querer uma ação destrutiva): Enter só age no botão focado.
   useEffect(() => {
     if (!state) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') close(false);
-      if (e.key === 'Enter') close(true);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -46,7 +46,7 @@ export const ConfirmProvider: React.FC<{ children: React.ReactNode }> = ({ child
             aria-label={state.title || 'Confirmação'}
           >
             <div className="flex flex-col items-center text-center gap-4">
-              <div className={`p-4 rounded-3xl ${isDanger ? 'bg-red-50 text-red-600' : 'bg-accent/20 text-primary'}`}>
+              <div className={`p-4 rounded-3xl ${isDanger ? 'bg-danger/15 text-danger' : 'bg-accent/20 text-primary'}`}>
                 <AlertTriangle size={28} />
               </div>
               <div className="space-y-2">
@@ -60,6 +60,7 @@ export const ConfirmProvider: React.FC<{ children: React.ReactNode }> = ({ child
               <button
                 type="button"
                 onClick={() => close(false)}
+                autoFocus={isDanger}
                 className="flex-1 py-3.5 rounded-2xl font-black text-xs uppercase tracking-wider text-text-muted bg-background hover:opacity-80 transition-all active:scale-95 focus-visible:ring-2 focus-visible:ring-primary outline-none"
               >
                 {state.cancelText || 'Cancelar'}
@@ -67,8 +68,8 @@ export const ConfirmProvider: React.FC<{ children: React.ReactNode }> = ({ child
               <button
                 type="button"
                 onClick={() => close(true)}
-                autoFocus
-                className={`flex-1 py-3.5 rounded-2xl font-black text-xs uppercase tracking-wider transition-all active:scale-95 shadow-lg focus-visible:ring-2 focus-visible:ring-offset-2 outline-none ${isDanger ? 'bg-red-600 text-white hover:bg-red-700 focus-visible:ring-red-500' : 'bg-primary text-primary-contrast hover:opacity-90 focus-visible:ring-accent'}`}
+                autoFocus={!isDanger}
+                className={`flex-1 py-3.5 rounded-2xl font-black text-xs uppercase tracking-wider transition-all active:scale-95 shadow-lg focus-visible:ring-2 focus-visible:ring-offset-2 outline-none ${isDanger ? 'bg-danger text-danger-contrast hover:opacity-90 focus-visible:ring-danger' : 'bg-primary text-primary-contrast hover:opacity-90 focus-visible:ring-accent'}`}
               >
                 {state.confirmText || 'Confirmar'}
               </button>

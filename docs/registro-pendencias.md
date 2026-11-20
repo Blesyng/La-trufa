@@ -61,7 +61,7 @@ Atualizado a cada onda. **Regra:** achou algo que não dá para resolver na hora
 | R-049 | decisão | 🟡 | estoque mínimo (R-028) | **Decidido (a confirmar):** alertar quando o saldo for **menor ou igual** ao mínimo (confeiteira quer o aviso ao chegar nele) | B12 | decidido (confirmar) |
 | R-050 | dívida | 🟡 | A10 cadastro | O aceite de Termos/Privacidade no cadastro é só uma caixa na tela; o registro em `user_consents` exige sessão (`/api/lgpd/consentimentos`), então é gravado no primeiro login | A11 | aberto |
 | R-051 | bug | 🟠 | processo | `npx tsc --noEmit` não checa nada no frontend (tsconfig raiz com `files: []`); "tsc limpo" só valia pelo `npm run build`. Padrão corrigido para `tsc -b` | onda 3 | **corrigido** (`docs/padroes.md`) |
-| R-052 | bug | 🟠 | `apiClient.ts` | Interceptor ainda tem resquícios do GiraBazar: trata 403 `upgrade_required` e `terms_reacceptance_required` (nosso backend usa **402** `{error, recurso}` e não tem re-aceite) e mostra no toast a **mensagem crua do servidor** para qualquer erro, inclusive os de login/cadastro (duplica o alerta da tela) | onda 3 (após A11) | aberto |
+| R-052 | bug | 🟠 | `apiClient.ts` | Resquícios do GiraBazar (403 `upgrade_required`, `terms_reacceptance_required`) e toast com a mensagem crua do servidor em todo erro (duplicava o alerta das telas) | onda 3 | **corrigido**: 402 sem toast, 4xx tratados pela tela, toast só para rede e 5xx; 401 de login e exclusão não desconectam (testes novos) |
 | R-053 | inconsistência | 🟡 | tema | Não havia cor de erro: telas usavam `bg-accent` (rosa) para erro | onda 3 | **corrigido** (token `danger` nos 3 temas, contraste AA) |
 | R-054 | operação | 🟠 | frontend | **Nenhuma tela foi vista em navegador real** (360 px, tema escuro). A verificação foi por classes e testes. Enter é testado por `fireEvent.submit`, não por tecla | onda 3/G7 | aberto: checagem visual após A11 |
 | R-055 | inconsistência | 🟡 | A10 × A11 | `LayoutEntrada` já renderiza `<main>`; a casca não pode envolver as telas de entrada em outro `<main>` | onda 3 | verificar na revisão |
@@ -72,6 +72,13 @@ Atualizado a cada onda. **Regra:** achou algo que não dá para resolver na hora
 | R-060 | decisão | 🟡 | B6 | "Sugestão alta demais" = mais que o dobro do preço atual (409); `aplicar-sugestao` aceita `preco_sugerido_centavos` como inteiro (exceção a "dinheiro em texto", só para conferir igualdade); margem mínima ≥ 100% é recusada; canal no DELETE vai no corpo `{canal}` | B12 | aceito (confirmar) |
 | R-061 | inconsistência | 🟡 | B6 | Sugestão usa o markup puro: se ficar abaixo da margem mínima, aplicar dá 422, então **não existe sugestão** que respeite a margem nesses casos | B12 | aberto |
 | R-062 | dívida | 🟡 | B6 | Lista e `/sugestoes` recalculam o custo a cada leitura, sem limite de itens em `/sugestoes` | G8 | aberto |
+| R-063 | bug | 🟠 | `apiClient` × exclusão de conta | Senha errada na exclusão (401) disparava `auth_change` e **desconectava a pessoa** antes da mensagem | onda 3 | **corrigido** (teste do A11 que documentava o erro foi invertido) |
+| R-064 | bug | 🟠 | `ConfirmContext` | Enter confirmava em qualquer lugar da janela, inclusive com foco num campo (risco em ação destrutiva) | onda 3 | **corrigido** (Enter só no botão focado; em ação de perigo o foco inicial é o Cancelar) |
+| R-065 | bug | 🟡 | `AuthContext.logout` | Redirecionava para `/login` (a entrada é `/entrar`) | onda 3 | **corrigido** |
+| R-066 | inconsistência | 🟡 | `services/api/auth.ts` | `exportMyData` (`/auth/export-data`) e `requestAccountDeletion` (`/auth/request-account-deletion`) apontam para endpoints que **não existem** (os reais são `/api/lgpd/*`). Código morto herdado | onda 3 | aberto: remover |
+| R-067 | decisão | 🟠 | A9 × A11 | **Não há seed de `legal_documents`** nas migrações (só em teste): em produção o aceite de Termos nunca é gravado e `/api/lgpd/documentos/*` responde 404. Nomes reais dos documentos: `termos_uso` e `politica_privacidade` (os links das telas de entrada dizem `/termos` e `/privacidade`) | F5 | aberto |
+| R-068 | dívida | ⚪ | A10 × A11 | Duas implementações de "caminho interno seguro" para o redirecionamento (`entrada` e `casca/seguranca.ts`) | onda 3 | aberto: unificar |
+| R-069 | operação | 🟡 | A11 | Cookie banner do plano não foi feito (hoje só há cookies essenciais de sessão, então não é obrigatório) | G | aceito (revisar com o advogado) |
 
 ## B. Sistema legado (la-trufa v1.1 e instância de teste)
 

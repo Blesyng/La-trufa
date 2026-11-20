@@ -1,4 +1,4 @@
-import React, { lazy } from 'react';
+import { createElement, lazy } from 'react';
 import { render } from '@testing-library/react';
 import { AxiosError, type AxiosAdapter, type AxiosResponse } from 'axios';
 import { House } from 'lucide-react';
@@ -144,21 +144,21 @@ export function rotaComMenu(caminho: string, rotulo: string, grupo: GrupoMenu, o
 export function rotaFalsa(caminho: string, texto: string, extras: Partial<RotaModulo> = {}): RotaModulo {
   return {
     caminho,
-    elemento: lazy(async () => ({ default: () => <p>{texto}</p> })),
+    elemento: lazy(async () => ({ default: () => createElement('p', null, texto) })),
     ...extras,
   };
 }
 
 /** Mostra a localização atual (pathname e state.from) para os testes de redirecionamento. */
-export const SondaLocal: React.FC = () => {
+export function SondaLocal() {
   const local = useLocation();
   const from = (local.state as { from?: unknown } | null)?.from;
-  return (
-    <div data-testid="local" data-caminho={local.pathname} data-from={typeof from === 'string' ? from : ''}>
-      {local.pathname}
-    </div>
+  return createElement(
+    'div',
+    { 'data-testid': 'local', 'data-caminho': local.pathname, 'data-from': typeof from === 'string' ? from : '' },
+    local.pathname
   );
-};
+}
 
 export interface OpcoesRenderizacao {
   rotas: RotaModulo[];
@@ -168,16 +168,24 @@ export interface OpcoesRenderizacao {
 /** Renderiza a árvore completa da casca (providers + rotas) num roteador de memória. */
 export function renderizarCasca({ rotas, rota = '/' }: OpcoesRenderizacao) {
   return render(
-    <ToastProvider>
-      <ConfirmProvider>
-        <AuthProvider>
-          <MemoryRouter initialEntries={[rota]}>
-            <SondaLocal />
-            <RotasApp rotas={rotas} />
-          </MemoryRouter>
-        </AuthProvider>
-      </ConfirmProvider>
-    </ToastProvider>
+    createElement(
+      ToastProvider,
+      null,
+      createElement(
+        ConfirmProvider,
+        null,
+        createElement(
+          AuthProvider,
+          null,
+          createElement(
+            MemoryRouter,
+            { initialEntries: [rota] },
+            createElement(SondaLocal),
+            createElement(RotasApp, { rotas })
+          )
+        )
+      )
+    )
   );
 }
 

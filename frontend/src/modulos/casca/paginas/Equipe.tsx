@@ -7,6 +7,7 @@ import { useToast } from '../../../context/ToastContextValue';
 import { emailValido } from '../../../utils/validacao';
 import { useCasca } from '../contextos';
 import { ROTULO_PAPEL, emailDoPerfil } from '../perfil';
+import { TAMANHO_MIN_SENHA_EQUIPE, mensagemAlteracao, mensagemCadastro } from '../mensagens';
 import {
   alterarAtivoMembro,
   criarMembro,
@@ -16,27 +17,11 @@ import {
   type NovoMembro,
 } from '../servicos';
 
-const TAMANHO_MIN_SENHA = 10;
+const TAMANHO_MIN_SENHA = TAMANHO_MIN_SENHA_EQUIPE;
 
 interface EstadoEquipe {
   status: 'carregando' | 'pronto' | 'erro';
   membros: MembroEquipe[];
-}
-
-/** Mensagem do cadastro por status. Nunca a mensagem bruta do servidor. */
-function mensagemCadastro(status: number | null): string {
-  if (status === 409) return 'Não foi possível cadastrar com este e-mail. Verifique se ele já não está em uso.';
-  if (status === 400) return `Confira os dados: nome, e-mail válido e senha com pelo menos ${TAMANHO_MIN_SENHA} caracteres.`;
-  if (status === 403) return 'Você não tem permissão para cadastrar esta pessoa.';
-  return 'Não foi possível cadastrar agora. Tente novamente.';
-}
-
-/** Mensagem da ativação/desativação por status. */
-function mensagemAlteracao(status: number | null): string {
-  if (status === 409) return 'Não é possível desativar esta pessoa agora. Você não pode desativar a sua própria conta nem o último dono ativo.';
-  if (status === 403) return 'Você não tem permissão para alterar esta pessoa.';
-  if (status === 404) return 'Esta pessoa não foi encontrada. Atualize a lista.';
-  return 'Não foi possível alterar o acesso agora. Tente novamente.';
 }
 
 interface FormularioMembroProps {

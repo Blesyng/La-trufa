@@ -84,3 +84,11 @@ Todo agente lê este arquivo antes de escrever código. O que não cumprir estes
 5. **Tarefa crítica** (dinheiro, autenticação, webhook, estado concorrente): revisão integral do código; se o resultado do agente estiver duvidoso, refazer em vez de remendar.
 6. **Sem git, sem produção:** agentes não rodam `git`, não mexem em containers dos outros projetos, não acessam a tv box nem a VM.
 7. **Falha:** agente que não consegue cumprir um requisito diz qual e por quê; nunca marca como feito.
+
+## 7. Lições da execução (atualizar a cada onda)
+
+1. **Quantidades e dinheiro têm formatos de entrada diferentes.** Preço chega em reais como texto e passa por `utils/money.js` (`'1.234'` = R$ 1.234, ponto de milhar). Quantidade (insumo, estoque) aceita vírgula ou ponto **decimal** (`'1,5'` e `'1.5'` = 1,5) e **não** aceita separador de milhar. O frontend deve sempre enviar valores já normalizados por `utils/masks.ts`; nunca repassar o texto digitado cru.
+2. **Todo teste novo entra em `npm test`.** O runner (`backend/scripts/testar.js`) varre `tests/`, `modulos/` e `dominio/`. Pasta nova de testes exige incluir no runner (um conjunto de 88 testes ficou fora da suíte por isso).
+3. **Verifique o git, não só os testes.** O `.gitignore` já escondeu migrações por uma regra `*.sql`. Ao fim de cada onda: clonar o repositório limpo, `npm ci` e `npm test` precisam passar.
+4. **Teste de migração não pode depender das migrações futuras:** usar pasta temporária com só a migração em teste.
+5. **Pendências carregadas para frente:** carência de inadimplência (F2); fluxo de encerrar loja para dono único (F2); registro de acesso em todas as rotas (G); limite de tentativas na exclusão de conta (G3); pedidos e pagamentos não podem guardar nome nem e-mail (B8).

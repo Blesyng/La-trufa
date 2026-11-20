@@ -65,6 +65,13 @@ Atualizado a cada onda. **Regra:** achou algo que não dá para resolver na hora
 | R-053 | inconsistência | 🟡 | tema | Não havia cor de erro: telas usavam `bg-accent` (rosa) para erro | onda 3 | **corrigido** (token `danger` nos 3 temas, contraste AA) |
 | R-054 | operação | 🟠 | frontend | **Nenhuma tela foi vista em navegador real** (360 px, tema escuro). A verificação foi por classes e testes. Enter é testado por `fireEvent.submit`, não por tecla | onda 3/G7 | aberto: checagem visual após A11 |
 | R-055 | inconsistência | 🟡 | A10 × A11 | `LayoutEntrada` já renderiza `<main>`; a casca não pode envolver as telas de entrada em outro `<main>` | onda 3 | verificar na revisão |
+| R-056 | bug | 🟠 | B3 × B6 | A coluna `recipe_options.preco_adicional_centavos` (criada pela 0007) **não pode ser editada por ninguém**: o módulo de receitas (dono da tabela) não a conhece. Sem isso, opção de bolo não tem preço | refator T1 | aberto |
+| R-057 | decisão | 🟠 | B6 | A trava só atua na escrita: produto publicado que cai abaixo da margem porque o custo subiu **continua publicado** (aparece em `abaixo_da_margem` e `/sugestoes`). **Decidido (confirmar):** só alertar, nunca despublicar sozinho (esconder produto da vitrine sem aviso é pior que vender com margem menor) | C4/B12 | decidido (confirmar) |
+| R-058 | inconsistência | 🟠 | B6 | Terceiro cálculo de custo (`produtos/servico.js`) repete os passos do motor: **R-034 agora são três pipelines** (B2, B3, B6). B8 criaria o quarto | refator T1 | aberto: unificar ANTES do B8 |
+| R-059 | decisão | 🟠 | B6 | Custo adicional das opções de bolo não entra no custo do produto; a faixa min/max do preço assume uma opção por grupo | B8 | aberto (snapshot do pedido inclui) |
+| R-060 | decisão | 🟡 | B6 | "Sugestão alta demais" = mais que o dobro do preço atual (409); `aplicar-sugestao` aceita `preco_sugerido_centavos` como inteiro (exceção a "dinheiro em texto", só para conferir igualdade); margem mínima ≥ 100% é recusada; canal no DELETE vai no corpo `{canal}` | B12 | aceito (confirmar) |
+| R-061 | inconsistência | 🟡 | B6 | Sugestão usa o markup puro: se ficar abaixo da margem mínima, aplicar dá 422, então **não existe sugestão** que respeite a margem nesses casos | B12 | aberto |
+| R-062 | dívida | 🟡 | B6 | Lista e `/sugestoes` recalculam o custo a cada leitura, sem limite de itens em `/sugestoes` | G8 | aberto |
 
 ## B. Sistema legado (la-trufa v1.1 e instância de teste)
 

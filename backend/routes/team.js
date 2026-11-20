@@ -138,8 +138,11 @@ function criarRotasTeam({ pool } = {}) {
     let novo;
     try {
       const { rows } = await pool.query(
-        `INSERT INTO users (organization_id, email, senha_hash, nome, papel)
-         VALUES ($1, $2, $3, $4, $5)
+        // email_confirmado_em = now(): quem cadastra é o dono/gerente logado, que se responsabiliza
+        // pelo e-mail. Sem isso o membro novo ficaria barrado no login (exige e-mail confirmado).
+        // Um fluxo de convite por e-mail fica registrado em docs/registro-pendencias.md (R-040).
+        `INSERT INTO users (organization_id, email, senha_hash, nome, papel, email_confirmado_em)
+         VALUES ($1, $2, $3, $4, $5, now())
          RETURNING ${COLUNAS}`,
         [organizationId, email, senhaHash, nome, papel]
       );

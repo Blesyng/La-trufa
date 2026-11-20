@@ -167,6 +167,19 @@ describe('equipe e isolamento entre lojas', () => {
       assert.equal(Number(rows[0].organization_id), ids.orgA);
     });
 
+    it('membro criado pela equipe já nasce com e-mail confirmado e consegue entrar (login exige confirmação)', async () => {
+      const email = 'novo-membro@doces-a.test';
+      const criado = await chamar(base, 'POST', '/api/team', {
+        cookies: cookieDe(ids.donaA),
+        corpo: { nome: 'Novo Membro', email, senha: 'Senha-longa-1', papel: 'staff' },
+      });
+      assert.equal(criado.status, 201);
+      const { rows } = await banco.pool.query('SELECT email_confirmado_em FROM users WHERE id = $1', [criado.json.user.id]);
+      assert.ok(rows[0].email_confirmado_em, 'email_confirmado_em deve estar preenchido');
+      const login = await chamar(base, 'POST', '/api/auth/login', { corpo: { email, password: 'Senha-longa-1' } });
+      assert.equal(login.status, 200);
+    });
+
     it('PATCH ignora papel e organization_id forjados no corpo', async () => {
       const alvo = await criarUsuario(banco.pool, { org: ids.orgA, email: 'alvo-forjado@doces-a.test', papel: 'staff', nome: 'Alvo' });
       const r = await chamar(base, 'PATCH', caminhoUsuario(alvo), {

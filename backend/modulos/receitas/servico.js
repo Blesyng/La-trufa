@@ -755,6 +755,21 @@ async function duplicarReceita(pool, organizationId, id, usuarioId) {
   });
 }
 
+/**
+ * Prévia da ficha (POST /api/receitas/calcular). Valida o MESMO corpo do POST, confere os insumos
+ * da loja (mesma regra de montarLinhas) e calcula pelo mesmo caminho do GET /:id (calcularFicha).
+ * Não grava nada: não toca recipes, recipe_items, recipe_options nem activity_logs, e não conta no
+ * limite do plano. Receita não tem margem mínima, então margem_abaixo_do_minimo vai sempre null.
+ */
+async function calcularPrevia(pool, organizationId, corpo) {
+  const dados = validarReceitaEntrada(corpo);
+  const ids = [...new Set(dados.itens.map((item) => item.ingrediente_id))];
+  const insumos = await carregarInsumos(pool, organizationId, ids);
+  const linhas = montarLinhas(dados.itens, insumos, new Set());
+  const ficha = calcularFicha(dados, linhas);
+  return { ficha, margem_abaixo_do_minimo: null };
+}
+
 module.exports = {
   // Puras (testadas direto)
   validarReceitaEntrada,
@@ -770,6 +785,7 @@ module.exports = {
   atualizarReceita,
   desativarReceita,
   duplicarReceita,
+  calcularPrevia,
   // Mensagens e constantes usadas pelas rotas e pelos testes
   MSG_DADOS,
   MSG_NAO_ENCONTRADA,

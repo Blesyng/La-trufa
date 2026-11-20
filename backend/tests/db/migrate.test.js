@@ -1,7 +1,7 @@
 'use strict';
 /**
  * Testes do runner de migrações e do schema mínimo de conta.
- * Requer um Postgres acessível em TEST_DATABASE_URL (padrão: container de teste na porta 55433).
+ * Requer TEST_DATABASE_URL (definida por scripts/testar.js, via `npm test`).
  * Cada teste cria o próprio banco e o remove ao final.
  */
 const { test, after } = require('node:test');
@@ -14,8 +14,8 @@ const { spawnSync } = require('node:child_process');
 const { Pool } = require('pg');
 const { migrar, DIR_PADRAO } = require('../../db/migrate');
 
-const URL_ADMIN =
-  process.env.TEST_DATABASE_URL || 'postgresql://postgres:teste@127.0.0.1:55433/postgres';
+const URL_ADMIN = process.env.TEST_DATABASE_URL;
+if (!URL_ADMIN) throw new Error('TEST_DATABASE_URL ausente: rode os testes com `npm test`');
 
 const pools = [];
 const bancos = [];

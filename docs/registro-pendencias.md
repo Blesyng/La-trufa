@@ -57,6 +57,9 @@ Atualizado a cada onda. **Regra:** achou algo que não dá para resolver na hora
 | R-045 | inconsistência | ⚪ | A8 | `iat` do JWT tem resolução de 1 s: login no mesmo segundo da troca de senha é recusado por cerca de 1 s | — | aceito |
 | R-046 | operação | 🟠 | migração 0004 | Confirma contas existentes (backfill) e, pelo `DEFAULT now()`, **revoga as sessões atuais**: todos relogam uma vez. Só afeta o deploy inicial | G5 | aceito (avisar no deploy) |
 | R-047 | operação | 🟡 | produção | Sem `SMTP_*` e `APP_URL` configurados em produção, todo envio vira `falhou` no `email_log` e ninguém confirma o cadastro | G5 | aberto: checar no boot em produção |
+| R-048 | decisão | 🟠 | opções de bolo (R-035) | **Decidido (a confirmar):** opção de bolo soma `custo_adicional_centavos` ao custo e `preco_adicional_centavos` ao preço; o preço da linha do pedido = preço do produto + soma das opções, com snapshot de ambos. A coluna `preco_adicional_centavos` entra na migração 0007 do B6 | B6/B8 | decidido (confirmar) |
+| R-049 | decisão | 🟡 | estoque mínimo (R-028) | **Decidido (a confirmar):** alertar quando o saldo for **menor ou igual** ao mínimo (confeiteira quer o aviso ao chegar nele) | B12 | decidido (confirmar) |
+| R-050 | dívida | 🟡 | A10 cadastro | O aceite de Termos/Privacidade no cadastro é só uma caixa na tela; o registro em `user_consents` exige sessão (`/api/lgpd/consentimentos`), então é gravado no primeiro login | A11 | aberto |
 
 ## B. Sistema legado (la-trufa v1.1 e instância de teste)
 

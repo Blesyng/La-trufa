@@ -56,7 +56,7 @@ async function aguardarPostgres() {
 async function criarUsuario({ org, email, papel, nome, ativo = true }) {
   const hash = await bcrypt.hash(SENHA, 12);
   const { rows } = await pool.query(
-    'INSERT INTO users (organization_id, email, senha_hash, nome, papel, ativo) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id',
+    'INSERT INTO users (organization_id, email, senha_hash, nome, papel, ativo, email_confirmado_em) VALUES ($1, $2, $3, $4, $5, $6, now()) RETURNING id',
     [org, email, hash, nome, papel, ativo]
   );
   return rows[0].id;

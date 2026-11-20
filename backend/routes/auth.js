@@ -20,7 +20,7 @@ const {
   DURACAO_REFRESH_S,
 } = require('../utils/tokens');
 const { criarLimitadoresLogin, normalizarEmail } = require('../middlewares/limiters');
-const { criarExigeLogin } = require('../middlewares/auth');
+const { criarExigeLogin, sessaoRevogada } = require('../middlewares/auth');
 
 // Hash bcrypt (custo 12) de uma senha aleatória descartável, gerado uma vez e fixado aqui.
 // Serve SÓ para gastar o mesmo tempo de comparação quando o e-mail não existe, evitando
@@ -31,6 +31,8 @@ const MENSAGEM_CREDENCIAIS = 'Credenciais inválidas';
 const MENSAGEM_BLOQUEADO = 'Acesso indisponível. Fale com o suporte.';
 const MENSAGEM_NAO_AUTENTICADO = 'Não autenticado';
 const MENSAGEM_DADOS_INVALIDOS = 'Dados inválidos';
+// Exceção deliberada: só é mostrada depois da senha conferir, então não revela a conta.
+const MENSAGEM_CONFIRMAR_EMAIL = 'Confirme seu e-mail para entrar.';
 const ROTA_LOGIN = '/api/auth/login';
 const TAMANHO_MAX_EMAIL = 254;
 const TAMANHO_MAX_SENHA = 200;
@@ -42,6 +44,7 @@ const CAMINHO_COOKIE_REFRESH = '/api/auth';
 
 const SQL_USUARIO_POR_EMAIL = `
   SELECT u.id, u.nome, u.email, u.senha_hash, u.papel, u.organization_id, u.ativo,
+         u.email_confirmado_em,
          o.nome AS organization_nome, o.slug AS organization_slug, o.ativa AS organization_ativa
     FROM users u
     JOIN organizations o ON o.id = u.organization_id
@@ -49,6 +52,7 @@ const SQL_USUARIO_POR_EMAIL = `
 
 const SQL_PERFIL_ATIVO = `
   SELECT u.id, u.nome, u.email, u.papel, u.organization_id,
+         floor(extract(epoch from u.sessoes_validas_desde))::bigint AS sessoes_s,
          o.nome AS organization_nome, o.slug AS organization_slug
     FROM users u
     JOIN organizations o ON o.id = u.organization_id
@@ -161,6 +165,17 @@ function criarRotasAuth({ pool, limites } = {}) {
       return res.status(403).json({ error: MENSAGEM_BLOQUEADO });
     }
 
+    // Conta sem e-mail confirmado: só após a senha conferir (o 403 não revela a conta a quem não sabe a senha).
+    if (!usuario.email_confirmado_em) {
+      await registrarAtividade(pool, {
+        organizationId: Number(usuario.organization_id),
+        userId: Number(usuario.id),
+        acao: 'login_bloqueado',
+        detalhes: { motivo: 'email_nao_confirmado' },
+      });
+      return res.status(403).json({ error: MENSAGEM_CONFIRMAR_EMAIL });
+    }
+
     const accessToken = emitirAccess(usuario);
     const refreshToken = emitirRefresh(usuario);
 
@@ -206,7 +221,7 @@ function criarRotasAuth({ pool, limites } = {}) {
     }
 
     const { rows } = await pool.query(SQL_PERFIL_ATIVO, [Number(payload.sub)]);
-    if (!rows[0]) {
+    if (!rows[0] || sessaoRevogada(payload, rows[0].sessoes_s)) {
       limparCookies(res);
       return res.status(401).json({ error: MENSAGEM_NAO_AUTENTICADO });
     }

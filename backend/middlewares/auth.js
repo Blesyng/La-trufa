@@ -11,13 +11,23 @@
  */
 const { verificarAccess, COOKIE_ACCESS } = require('../utils/tokens');
 
+// sessoes_s: instante (em segundos, pelo relógio do banco) a partir do qual as sessões valem.
 const SQL_ESTADO_USUARIO = `
   SELECT u.id, u.papel, u.organization_id, u.ativo,
          o.ativa AS organization_ativa,
+         floor(extract(epoch from u.sessoes_validas_desde))::bigint AS sessoes_s,
          EXISTS (SELECT 1 FROM token_blacklist b WHERE b.jti = $2) AS revogado
     FROM users u
     JOIN organizations o ON o.id = u.organization_id
    WHERE u.id = $1`;
+
+/**
+ * Sessão revogada por troca de senha: token emitido antes de users.sessoes_validas_desde.
+ * Compara em segundos (iat do JWT tem resolução de 1 s), sem tolerância.
+ */
+function sessaoRevogada(payload, sessoesS) {
+  return typeof payload.iat !== 'number' || payload.iat < Number(sessoesS);
+}
 
 function naoAutenticado(res) {
   return res.status(401).json({ error: 'Não autenticado' });
@@ -34,6 +44,9 @@ function criarExigeLogin(pool) {
     const { rows } = await pool.query(SQL_ESTADO_USUARIO, [Number(payload.sub), payload.jti]);
     const linha = rows[0];
     if (!linha || !linha.ativo || !linha.organization_ativa || linha.revogado) {
+      return naoAutenticado(res);
+    }
+    if (sessaoRevogada(payload, linha.sessoes_s)) {
       return naoAutenticado(res);
     }
 
@@ -56,4 +69,4 @@ function exigePapel(...papeisPermitidos) {
   };
 }
 
-module.exports = { criarExigeLogin, exigePapel };
+module.exports = { criarExigeLogin, exigePapel, sessaoRevogada };

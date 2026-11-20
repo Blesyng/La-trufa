@@ -47,7 +47,7 @@ async function principal() {
   const alvos = process.argv.slice(2);
   const resultado = spawnSync(
     process.execPath,
-    ['--test', '--test-concurrency=1', ...(alvos.length ? alvos : ['tests/', 'modulos/', 'dominio/'])],
+    ['--test', '--test-concurrency=1', ...(alvos.length ? alvos : ['tests/', 'modulos/', 'dominio/', 'servicos/'])],
     {
       stdio: 'inherit',
       env: {

@@ -127,7 +127,7 @@ async function criarOrganizacao(pool, { nome, slug, ativa = true }) {
 async function criarUsuario(pool, { org, email, papel, nome, ativo = true, senha = SENHA_PADRAO }) {
   const hash = await bcrypt.hash(senha, 12);
   const { rows } = await pool.query(
-    'INSERT INTO users (organization_id, email, senha_hash, nome, papel, ativo) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id',
+    'INSERT INTO users (organization_id, email, senha_hash, nome, papel, ativo, email_confirmado_em) VALUES ($1, $2, $3, $4, $5, $6, now()) RETURNING id',
     [org, email, hash, nome, papel, ativo]
   );
   return Number(rows[0].id);

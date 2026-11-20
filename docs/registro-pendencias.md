@@ -24,7 +24,7 @@ Atualizado a cada onda. **Regra:** achou algo que não dá para resolver na hora
 | R-012 | dívida | 🟡 | `modulos/planos/index.js` | Módulo usa `caminho: '/api/'` (monta o router na raiz de `/api`) porque expõe dois caminhos. O carregador deveria aceitar uma lista de caminhos | onda 3 | aberto (adiado: o carregador aceitar lista de caminhos) |
 | R-013 | decisão | 🟠 | planos (A7) | `inadimplente` mantém o plano indefinidamente: falta definir a carência | F2 | decisão pendente |
 | R-014 | decisão | 🟠 | LGPD (A9) | Dono único não consegue excluir a conta (409) e não existe fluxo de "encerrar a loja" ou transferir titularidade | F2 | aberto |
-| R-015 | decisão | 🟠 | pedidos (B8) | Garantir que pedidos e pagamentos **não guardem nome nem e-mail** do cliente de forma que impeça a anonimização (LGPD) | B8 | aberto |
+| R-015 | decisão | 🟠 | pedidos (B8) | Pedidos e pagamentos **não guardam nome nem e-mail** do cliente | B8 | **corrigido** (B8a: só `customer_id`/`customer_address_id`; teste consulta o banco direto) |
 | R-016 | inconsistência | 🟠 | entrada de dados | Preço aceita `'1.234'` como R$ 1.234 (ponto de milhar); quantidade aceita ponto como decimal (`'1.5'` = 1,5). `"1.500"` virava 1,5 (1000× menor) **sem aviso** | B4/B5 | **aceito** (backend usa ponto decimal por contrato, testes dependem disso; a interface bloqueia `1.500`) |
 | R-017 | dívida | 🟡 | `money.js` / `racional.js` | `money.js` não exporta a leitura exata de decimal; B1 e B2 repetem o parse de quantidade | onda 3 | parcial (T1): `utils/quantidade.js` criado; o parse decimal de `racional.js` e `money.js` segue separado |
 | R-018 | decisão | 🟡 | B2 | Regra criada pelo agente: o preço arredondado nunca fica abaixo do custo (sobe um passo). Não estava na especificação | B3 | **verificar** com o Anderson |
@@ -94,6 +94,9 @@ Atualizado a cada onda. **Regra:** achou algo que não dá para resolver na hora
 | R-082 | bug | 🟠 | testes do frontend | Testes **instáveis**: falhavam de forma intermitente com a CPU ocupada (clone limpo logo depois da suíte do backend), porque `findBy*` espera só 1 s por padrão. Mascaram falhas reais | onda 4 | **corrigido** (`asyncUtilTimeout` 5 s, `testTimeout` 20 s; 6 execuções, 4 sob carga, 449/449) |
 | R-083 | decisão | 🟠 | B7 × B8 (LGPD) | Pedidos **não podem copiar nome, e-mail ou endereço do cliente**: guardar só `customer_id` e `customer_address_id` (ON DELETE SET NULL). Retirada para venda sem cliente (balcão); entrega exige cliente com endereço | B8a | decidido |
 | R-084 | decisão | 🟡 | B8 | Pedido tem itens **imutáveis** depois de criado (para corrigir, cancela e refaz); PATCH só altera entrega, observações e desconto enquanto `recebido` | B8a | decidido (confirmar) |
+| R-085 | decisão | 🟠 | permissões de dados | O `GET` de pedidos expõe **custo e lucro a todos os papéis** (como produtos e receitas). Muitas donas não querem que a equipe veja margem | B8b | **decidido (confirmar):** em pedidos só owner/manager veem custo e lucro (B8b); estender a produtos e receitas numa passada própria |
+| R-086 | decisão | 🟡 | B8a | Antecedência de encomenda vale a MAIOR entre todos os itens (inclusive pronta entrega); cliente anonimizado é recusado também em retirada; staff com qualquer campo `desconto` (até "0") recebe 403; produto sem custo conhecido grava custo 0 (e `custo_conhecido:false`) | B8b | aceito (confirmar) |
+| R-087 | dívida | 🟡 | módulos | `emTransacao` e `registrarAtividade` estão duplicados em produtos, receitas, clientes e pedidos | refator | aberto: utilitário compartilhado |
 
 ## B. Sistema legado (la-trufa v1.1 e instância de teste)
 

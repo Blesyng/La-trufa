@@ -33,6 +33,8 @@ export interface RotaModulo {
   papeis?: PapelUsuario[];
   /** Recurso do plano exigido (ex.: 'loja_online'). Sem ele, mostra a tela de upgrade. */
   recurso?: string;
+  /** Título da aba. Se omitido, usa o rótulo do menu. */
+  titulo?: string;
   /** Aparece no menu quando definido. Rotas com parâmetro (:id) não devem ter menu. */
   menu?: ItemMenu;
 }

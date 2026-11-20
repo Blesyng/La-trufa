@@ -63,7 +63,7 @@ Atualizado a cada onda. **Regra:** achou algo que não dá para resolver na hora
 | R-051 | bug | 🟠 | processo | `npx tsc --noEmit` não checa nada no frontend (tsconfig raiz com `files: []`); "tsc limpo" só valia pelo `npm run build`. Padrão corrigido para `tsc -b` | onda 3 | **corrigido** (`docs/padroes.md`) |
 | R-052 | bug | 🟠 | `apiClient.ts` | Resquícios do GiraBazar (403 `upgrade_required`, `terms_reacceptance_required`) e toast com a mensagem crua do servidor em todo erro (duplicava o alerta das telas) | onda 3 | **corrigido**: 402 sem toast, 4xx tratados pela tela, toast só para rede e 5xx; 401 de login e exclusão não desconectam (testes novos) |
 | R-053 | inconsistência | 🟡 | tema | Não havia cor de erro: telas usavam `bg-accent` (rosa) para erro | onda 3 | **corrigido** (token `danger` nos 3 temas, contraste AA) |
-| R-054 | operação | 🟠 | frontend | **Nenhuma tela foi vista em navegador real** (360 px, tema escuro). A verificação foi por classes e testes. Enter é testado por `fireEvent.submit`, não por tecla | onda 3/G7 | aberto: checagem visual após A11 |
+| R-054 | operação | 🟠 | frontend | Nenhuma tela havia sido vista em navegador real | onda 3/G7 | **parcialmente corrigido** (20/11): login a 360 px, casca a 360 px (claro) e a 1280 px (escuro), Equipe, login real com Enter e sessão após recarregar. **Falta:** cadastro, esqueci/redefinir, Minha conta (diálogos), adicionar pessoa, tema preto, claro em desktop |
 | R-055 | inconsistência | 🟡 | A10 × A11 | `LayoutEntrada` já renderiza `<main>`; a casca não pode envolver as telas de entrada em outro `<main>` | onda 3 | verificar na revisão |
 | R-056 | bug | 🟠 | B3 × B6 | A coluna `recipe_options.preco_adicional_centavos` (criada pela 0007) **não pode ser editada por ninguém**: o módulo de receitas (dono da tabela) não a conhece. Sem isso, opção de bolo não tem preço | refator T1 | aberto |
 | R-057 | decisão | 🟠 | B6 | A trava só atua na escrita: produto publicado que cai abaixo da margem porque o custo subiu **continua publicado** (aparece em `abaixo_da_margem` e `/sugestoes`). **Decidido (confirmar):** só alertar, nunca despublicar sozinho (esconder produto da vitrine sem aviso é pior que vender com margem menor) | C4/B12 | decidido (confirmar) |
@@ -79,6 +79,10 @@ Atualizado a cada onda. **Regra:** achou algo que não dá para resolver na hora
 | R-067 | decisão | 🟠 | A9 × A11 | **Não há seed de `legal_documents`** nas migrações (só em teste): em produção o aceite de Termos nunca é gravado e `/api/lgpd/documentos/*` responde 404. Nomes reais dos documentos: `termos_uso` e `politica_privacidade` (os links das telas de entrada dizem `/termos` e `/privacidade`) | F5 | aberto |
 | R-068 | dívida | ⚪ | A10 × A11 | Duas implementações de "caminho interno seguro" para o redirecionamento (`entrada` e `casca/seguranca.ts`) | onda 3 | aberto: unificar |
 | R-069 | operação | 🟡 | A11 | Cookie banner do plano não foi feito (hoje só há cookies essenciais de sessão, então não é obrigatório) | G | aceito (revisar com o advogado) |
+| R-070 | bug | 🟡 | casca | Título da aba não acompanhava a navegação (ficava "Entrar · La-Doces" depois do login); requisito de título único por página não cumprido | onda 3 | **corrigido** (`useTituloPagina`, campo `titulo` opcional em `RotaModulo`) |
+| R-071 | bug | 🟡 | Equipe | Botão "Desativar" aparecia para o próprio usuário, e o backend recusa (409) | onda 3 | **corrigido** (escondido para "você") |
+| R-072 | inconsistência | 🟡 | `FaixaPlano` | A faixa de teste grátis ocupa a largura toda em rosa vivo (cor de destaque) nos dois temas: chama mais atenção que o conteúdo | G8 | aberto: suavizar |
+| R-073 | dívida | ⚪ | AuthContext | Em visita anônima o front chama `/auth/session` (duas vezes em modo dev por causa do StrictMode) e depois `/auth/refresh`: 3 requisições 401 antes de mostrar o login | G8 | aberto |
 
 ## B. Sistema legado (la-trufa v1.1 e instância de teste)
 

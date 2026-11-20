@@ -255,6 +255,8 @@ const Equipe: React.FC = () => {
                     {ROTULO_PAPEL[membro.papel]} · {membro.ativo ? 'Ativo' : 'Desativado'}
                   </p>
                 </div>
+                {/* O backend recusa a auto-desativação (409): a interface nem oferece o botão. */}
+                {!ehVoce && (
                 <button
                   type="button"
                   disabled={ocupado}
@@ -264,6 +266,7 @@ const Equipe: React.FC = () => {
                 >
                   {membro.ativo ? 'Desativar' : 'Reativar'}
                 </button>
+                )}
               </li>
             );
           })}

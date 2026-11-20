@@ -4,6 +4,7 @@ import RecursoBloqueado from '../../components/RecursoBloqueado';
 import { useAssinatura, useCasca } from './contextos';
 import type { RotaModulo } from '../tipos';
 import TelaCarregando from './TelaCarregando';
+import { useTituloPagina } from './useTituloPagina';
 
 interface ControleRotaProps {
   rota: RotaModulo;
@@ -66,6 +67,7 @@ const ControleRecurso: React.FC<{ recurso: string; children: React.ReactNode }> 
  * Conveniência de interface: a segurança real está no backend (403 e 402 de verdade).
  */
 const ControleRota: React.FC<ControleRotaProps> = ({ rota, children }) => {
+  useTituloPagina(rota.titulo ?? rota.menu?.rotulo);
   const { papel } = useCasca();
 
   if (rota.papeis && (!papel || !rota.papeis.includes(papel))) {

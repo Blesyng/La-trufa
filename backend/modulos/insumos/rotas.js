@@ -25,7 +25,7 @@ function responder(res, erro) {
 }
 
 /**
- * `emUso` é o gancho da B3 (padrão: servico.insumoEmUso, que hoje devolve false).
+ * `emUso` é o gancho da B3 (padrão: servico.insumoEmUso, que consulta as receitas ativas da loja).
  * Os testes trocam por uma função que devolve true para cobrir o 409.
  */
 function criarRotasInsumos({ pool, emUso = servico.insumoEmUso } = {}) {

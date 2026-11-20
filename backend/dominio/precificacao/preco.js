@@ -149,9 +149,10 @@ function visivel(valor) {
   return { centavos: arredondarPreco(valor, { modo: 'centavo' }), fracao: racional.fracao(valor) };
 }
 
-// Ficha completa da receita: todo número com a origem, para a tela explicar "de onde vem".
-// Os centavos de cada linha são só para exibir. O preço sai do exato, sem arredondar as linhas antes.
-function fichaCompleta(entrada = {}) {
+// Custo unitário EXATO da receita e os passos intermediários (insumos, mão de obra, produção).
+// É a única fórmula de custo da receita: fichaCompleta e o serviço de custo (servicos/custo)
+// usam esta função. Nada é arredondado aqui. Devolve { receita, mo, producao, cu } em racional.
+function custoExatoReceita(entrada = {}) {
   const {
     insumos,
     embalagemPorUnidadeCentavos = 0,
@@ -160,15 +161,30 @@ function fichaCompleta(entrada = {}) {
     valorHoraCentavos = 0,
     indiretosPercentual = 0,
     rendimento,
-    markupPercentual,
-    modoArredondamento = 'centavo',
-    margemMinimaPercentual,
   } = entrada;
 
   const receita = custoReceita(insumos, { embalagemPorUnidadeCentavos, rendimento });
   const mo = maoDeObra(horas, minutos, valorHoraCentavos);
   const producao = custoTotalProducao(receita.totalInsumos, mo, indiretosPercentual);
   const cu = custoUnitario(producao.total, rendimento);
+  return { receita, mo, producao, cu };
+}
+
+// Ficha completa da receita: todo número com a origem, para a tela explicar "de onde vem".
+// Os centavos de cada linha são só para exibir. O preço sai do exato, sem arredondar as linhas antes.
+//
+// Preço zero (receita de insumos gratuitos) NÃO é erro: a ficha sai com margemRealPercentual = null
+// (margem não existe sem preço) e margemMinima = null (a margem mínima só é avaliada com preço > 0).
+function fichaCompleta(entrada = {}) {
+  const {
+    indiretosPercentual = 0,
+    rendimento,
+    markupPercentual,
+    modoArredondamento = 'centavo',
+    margemMinimaPercentual,
+  } = entrada;
+
+  const { receita, mo, producao, cu } = custoExatoReceita(entrada);
   const precoExato = precoSugeridoExato(cu, markupPercentual);
   const preco = precoSugerido(cu, markupPercentual, { modo: modoArredondamento });
 
@@ -185,11 +201,11 @@ function fichaCompleta(entrada = {}) {
     custoUnitario: visivel(cu),
     markupPercentual: racional.duasCasas(racional.percentual(markupPercentual, 'Markup')),
     precoSugerido: { centavos: preco, fracao: racional.fracao(precoExato) },
-    margemRealPercentual: margemReal(preco, cu),
+    margemRealPercentual: preco > 0 ? margemReal(preco, cu) : null,
     lucroPorUnidade: visivel(racional.subtrai(racional.criar(BigInt(preco)), cu)),
   };
   if (margemMinimaPercentual !== undefined) {
-    ficha.margemMinima = verificarMargemMinima(preco, cu, margemMinimaPercentual);
+    ficha.margemMinima = preco > 0 ? verificarMargemMinima(preco, cu, margemMinimaPercentual) : null;
   }
   return ficha;
 }
@@ -199,6 +215,7 @@ module.exports = {
   maoDeObra,
   custoTotalProducao,
   custoUnitario,
+  custoExatoReceita,
   precoSugeridoExato,
   precoSugerido,
   arredondarPreco,

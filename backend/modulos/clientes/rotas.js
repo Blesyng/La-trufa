@@ -6,8 +6,8 @@
  * exclusão de endereço, importação e exportação só owner e manager. Todo acesso passa por
  * escopo(req).organizationId; cliente ou endereço de outra loja responde 404.
  *
- * Importação: o corpo é text/csv (limite de 1 MB, lido aqui) ou JSON { csv }. O JSON passa
- * pelo parser global de index.js (100 KB), por isso o caminho com 1 MB é o text/csv.
+ * Importação: o corpo é text/csv (limite de 1 MB, lido aqui) ou JSON { csv }. O JSON tem parser
+ * próprio de 1 MB registrado em index.js para este caminho (R-038); as demais rotas seguem em 100 KB.
  */
 const express = require('express');
 const { criarExigeLogin, exigePapel } = require('../../middlewares/auth');

@@ -23,6 +23,7 @@
  */
 const unidades = require('../../dominio/precificacao/unidades');
 const { regraDeNegocio } = require('../../utils/http');
+const { milesimosDeTexto, formatarMilesimos } = require('../../utils/quantidade');
 
 const ITENS_SUPORTADOS = ['insumo'];
 const TIPOS = ['entrada', 'producao', 'venda', 'consumo', 'perda', 'ajuste', 'estorno'];
@@ -65,22 +66,6 @@ const COLUNAS_MOVIMENTO = [
 // ---------------------------------------------------------------------------
 // Números: milésimos (BigInt) e texto
 // ---------------------------------------------------------------------------
-
-/** Texto numeric(14,3) do banco ('1500.000', '-0.500') para milésimos BigInt, com sinal. */
-function milesimosDeTexto(texto) {
-  const original = String(texto);
-  const negativo = original.startsWith('-');
-  const [inteiro, fracao = ''] = original.replace('-', '').split('.');
-  const magnitude = BigInt(inteiro) * 1000n + BigInt(fracao.padEnd(3, '0').slice(0, 3));
-  return negativo ? -magnitude : magnitude;
-}
-
-/** Milésimos BigInt para texto com 3 casas ('-1.500', '0.250'). */
-function formatarMilesimos(milesimos) {
-  const sinal = milesimos < 0n ? '-' : '';
-  const magnitude = milesimos < 0n ? -milesimos : milesimos;
-  return `${sinal}${magnitude / 1000n}.${String(magnitude % 1000n).padStart(3, '0')}`;
-}
 
 /** Milésimos para número da API, com até 3 casas. */
 function comoNumero(milesimos) {

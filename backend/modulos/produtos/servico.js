@@ -17,7 +17,9 @@ const { regraDeNegocio } = require('../../utils/http');
 const { idDoParametro } = require('../../middlewares/tenant');
 const { planoEfetivo } = require('../planos/servico');
 const { temRecurso } = require('../../utils/planFeatures');
-const { precoParaCentavos, escaparLike } = require('../insumos/servico');
+const { escaparLike } = require('../insumos/servico');
+const { precoParaCentavos } = require('../../utils/quantidade');
+const custo = require('../../servicos/custo');
 const { percentualValido, custoMudou } = require('../receitas/servico');
 
 const CANAIS = Object.freeze(['loja', 'pdv', 'ifood', '99food']);
@@ -291,83 +293,6 @@ function erroSugestao(mensagem, status, sugeridoCentavos) {
   return erro;
 }
 
-// ---------------------------------------------------------------------------
-// Custo (motor B2, valor exato)
-// ---------------------------------------------------------------------------
-
-/**
- * Custo unitário EXATO (racional) de uma receita, pelos mesmos passos do motor usados no módulo
- * receitas: insumos + embalagem, mão de obra, indiretos, dividido pelo rendimento. Os insumos vêm
- * com o preço atual. Não arredonda: o arredondamento é só para exibir.
- */
-function custoExatoReceita(receita, itens) {
-  try {
-    const custo = motor.custoReceita(
-      itens.map((i) => ({
-        nome: i.nome,
-        precoEmbalagemCentavos: Number(i.preco_embalagem_centavos),
-        tamanhoEmbalagemBase: String(i.tamanho_embalagem_base),
-        quantidadeUsada: String(i.quantidade),
-        unidadeUsada: i.unidade,
-        unidadeBase: i.unidade_base,
-        perdaPercentual: String(i.perda_percentual),
-      })),
-      {
-        embalagemPorUnidadeCentavos: Number(receita.embalagem_por_unidade_centavos),
-        rendimento: String(receita.rendimento_unidades),
-      }
-    );
-    const maoDeObra = motor.maoDeObra(
-      Number(receita.horas),
-      Number(receita.minutos),
-      Number(receita.valor_hora_centavos)
-    );
-    const producao = motor.custoTotalProducao(
-      custo.totalInsumos,
-      maoDeObra,
-      String(receita.indiretos_percentual)
-    );
-    return motor.custoUnitario(producao.total, String(receita.rendimento_unidades));
-  } catch (erro) {
-    if (erro instanceof TypeError || erro instanceof RangeError) throw regraDeNegocio(MSG_CALCULO);
-    throw erro;
-  }
-}
-
-/** Receitas e itens usados pelos produtos informados, lidos das tabelas (uma consulta cada). */
-async function contextoCusto(q, organizationId, receitaIds) {
-  const ids = [...new Set(receitaIds.filter((id) => id !== null))];
-  const receitas = new Map();
-  const itens = new Map();
-  if (ids.length === 0) return { receitas, itens };
-
-  const { rows: linhasReceitas } = await q.query(
-    `SELECT id, nome, ativo, rendimento_unidades, horas, minutos, valor_hora_centavos,
-            indiretos_percentual, markup_percentual, embalagem_por_unidade_centavos,
-            custo_unitario_ultimo_centavos
-       FROM recipes
-      WHERE organization_id = $1 AND id = ANY($2::bigint[])`,
-    [organizationId, ids]
-  );
-  for (const linha of linhasReceitas) receitas.set(Number(linha.id), linha);
-
-  const { rows: linhasItens } = await q.query(
-    `SELECT ri.recipe_id, ri.quantidade, ri.unidade, ri.perda_percentual,
-            i.nome, i.unidade_base, i.preco_embalagem_centavos, i.tamanho_embalagem_base
-       FROM recipe_items ri
-       JOIN ingredients i ON i.id = ri.ingredient_id AND i.organization_id = ri.organization_id
-      WHERE ri.organization_id = $1 AND ri.recipe_id = ANY($2::bigint[])
-      ORDER BY ri.recipe_id, ri.id`,
-    [organizationId, ids]
-  );
-  for (const linha of linhasItens) {
-    const chave = Number(linha.recipe_id);
-    if (!itens.has(chave)) itens.set(chave, []);
-    itens.get(chave).push(linha);
-  }
-  return { receitas, itens };
-}
-
 /**
  * Avaliação de um produto (estado com números: receita_id, custo_manual_centavos, preco_centavos,
  * margem_minima_percentual) contra o custo atual. Não grava nada.
@@ -381,9 +306,13 @@ async function contextoCusto(q, organizationId, receitaIds) {
 function avaliarProduto(estado, ctx) {
   const receita = estado.receita_id === null ? null : (ctx.receitas.get(estado.receita_id) ?? null);
   let cu = null;
+  let calculo = null;
   let origem = null;
   if (receita) {
-    cu = custoExatoReceita(receita, ctx.itens.get(estado.receita_id) ?? []);
+    calculo = custo.calcularCustoReceita(receita, ctx.itens.get(estado.receita_id) ?? [], {
+      mensagemErro: MSG_CALCULO,
+    });
+    cu = calculo.cuExato;
     origem = 'receita';
   } else if (estado.receita_id === null && estado.custo_manual_centavos !== null) {
     cu = racional.inteiroCentavos(estado.custo_manual_centavos, 'Custo manual');
@@ -410,14 +339,14 @@ function avaliarProduto(estado, ctx) {
   avaliacao.precoMinimo = trava.precoMinimo;
   avaliacao.abaixo = !trava.ok;
   if (receita) {
-    avaliacao.sugerido = motor.precoSugerido(cu, String(receita.markup_percentual));
+    avaliacao.sugerido = calculo.ficha.precoSugerido.centavos;
     avaliacao.custoMudou = custoMudou(receita.custo_unitario_ultimo_centavos, avaliacao.custoCentavos);
   }
   return avaliacao;
 }
 
 async function avaliarEstado(q, organizationId, estado) {
-  const ctx = await contextoCusto(q, organizationId, [estado.receita_id]);
+  const ctx = await custo.carregarContexto(q, organizationId, [estado.receita_id]);
   return avaliarProduto(estado, ctx);
 }
 
@@ -550,7 +479,7 @@ function resumo(linha, avaliacao) {
 }
 
 async function montarDetalhe(q, organizationId, linha) {
-  const ctx = await contextoCusto(q, organizationId, [linha.receita_id]);
+  const ctx = await custo.carregarContexto(q, organizationId, [linha.receita_id]);
   const avaliacao = avaliarProduto(linha, ctx);
   const { rows: canais } = await q.query(
     `SELECT canal, codigo_externo FROM product_channel_links
@@ -614,7 +543,7 @@ async function listarProdutos(pool, organizationId, consulta) {
   );
 
   const linhas = rows.map(normalizarLinha);
-  const ctx = await contextoCusto(pool, organizationId, linhas.map((l) => l.receita_id));
+  const ctx = await custo.carregarContexto(pool, organizationId, linhas.map((l) => l.receita_id));
   return {
     items: linhas.map((linha) => resumo(linha, avaliarProduto(linha, ctx))),
     total: contagem[0].total,
@@ -763,7 +692,7 @@ async function listarSugestoes(pool, organizationId) {
     [organizationId]
   );
   const linhas = rows.map(normalizarLinha);
-  const ctx = await contextoCusto(pool, organizationId, linhas.map((l) => l.receita_id));
+  const ctx = await custo.carregarContexto(pool, organizationId, linhas.map((l) => l.receita_id));
 
   const items = [];
   for (const linha of linhas) {
@@ -806,7 +735,7 @@ async function aplicarSugestao(pool, organizationId, id, corpo, usuarioId) {
     if (!atual.ativo) throw regraDeNegocio(MSG_DESATIVADO, 409);
     if (atual.receita_id === null) throw regraDeNegocio(MSG_SEM_RECEITA_SUGESTAO, 409);
 
-    const ctx = await contextoCusto(cliente, organizationId, [atual.receita_id]);
+    const ctx = await custo.carregarContexto(cliente, organizationId, [atual.receita_id]);
     const avaliacao = avaliarProduto(atual, ctx);
     if (avaliacao.sugerido === null) throw regraDeNegocio(MSG_SEM_RECEITA_SUGESTAO, 409);
     const sugerido = avaliacao.sugerido;

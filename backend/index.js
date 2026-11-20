@@ -89,6 +89,10 @@ function criarApp({ pool, limites, trustProxy } = {}) {
   app.disable('x-powered-by');
   app.set('trust proxy', interpretarTrustProxy(trustProxy ?? process.env.TRUST_PROXY));
   app.use(helmet());
+  // Importação de clientes em JSON ({ csv }) aceita até 1 MB, só nesse caminho. Registrado ANTES do
+  // parser global: o body-parser marca o corpo como lido e o global não o relê. Os demais caminhos
+  // seguem com 100 KB.
+  app.use('/api/clientes/importar', express.json({ limit: '1mb' }));
   app.use(express.json({ limit: '100kb' }));
   app.use(cookieParser());
 

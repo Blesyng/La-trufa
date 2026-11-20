@@ -10,11 +10,12 @@
  * chega em reais como TEXTO ('15,00') e vira centavos por utils/money.js; número JSON em dinheiro
  * é recusado (400).
  */
-const motor = require('../../dominio/precificacao');
+const custo = require('../../servicos/custo');
 const { regraDeNegocio } = require('../../utils/http');
 const { idDoParametro } = require('../../middlewares/tenant');
 const { verificarLimite } = require('../planos/servico');
-const { quantidadeParaMilesimos, precoParaCentavos, escaparLike } = require('../insumos/servico');
+const { escaparLike } = require('../insumos/servico');
+const { quantidadeParaMilesimos, precoParaCentavos, formatarMilesimos } = require('../../utils/quantidade');
 
 const UNIDADES = Object.freeze(['g', 'kg', 'ml', 'L', 'un']);
 // Unidade da entrada -> unidade base do insumo (massa com massa, volume com volume, contagem com contagem).
@@ -58,17 +59,8 @@ const COLUNAS_RECEITA = `id, nome, rendimento_unidades, peso_por_unidade_g, hora
   valor_hora_centavos, indiretos_percentual, markup_percentual, embalagem_por_unidade_centavos,
   custo_unitario_ultimo_centavos, ativo, created_at, updated_at`;
 
-const SQL_ITENS = `
-  SELECT ri.id, ri.recipe_id, ri.ingredient_id, ri.quantidade, ri.unidade, ri.perda_percentual,
-         i.nome, i.unidade_base, i.preco_embalagem_centavos, i.tamanho_embalagem_base,
-         i.ativo AS insumo_ativo
-    FROM recipe_items ri
-    JOIN ingredients i ON i.id = ri.ingredient_id AND i.organization_id = ri.organization_id
-   WHERE ri.organization_id = $1 AND ri.recipe_id = ANY($2::bigint[])
-   ORDER BY ri.recipe_id, ri.id`;
-
 const SQL_OPCOES = `
-  SELECT id, recipe_id, grupo, nome, custo_adicional_centavos
+  SELECT id, recipe_id, grupo, nome, custo_adicional_centavos, preco_adicional_centavos
     FROM recipe_options
    WHERE organization_id = $1 AND recipe_id = ANY($2::bigint[])
    ORDER BY recipe_id, id`;
@@ -80,11 +72,6 @@ const SQL_OPCOES = `
 function objetoSimples(valor) {
   if (!valor || typeof valor !== 'object' || Array.isArray(valor)) return null;
   return valor;
-}
-
-/** Milésimos BigInt para texto decimal com 3 casas ('400.000'). */
-function textoMilesimos(milesimos) {
-  return `${milesimos / 1000n}.${String(milesimos % 1000n).padStart(3, '0')}`;
 }
 
 /** Quantidade positiva dentro do limite do numeric, em milésimos, ou null. */
@@ -150,14 +137,17 @@ function validarItensEntrada(lista) {
     if (perda === null) throw regraDeNegocio('Perda inválida: informe um percentual de 0 a 99,99.');
     return {
       ingrediente_id: ingredienteId,
-      quantidade: textoMilesimos(quantidade),
+      quantidade: formatarMilesimos(quantidade),
       unidade: item.unidade,
       perda_percentual: perda,
     };
   });
 }
 
-/** Opções (tamanho, massa, recheio, cobertura) com custo próprio. Repetida no mesmo grupo é 400. */
+/**
+ * Opções (tamanho, massa, recheio, cobertura) com custo e preço adicional próprios. Repetida no
+ * mesmo grupo é 400. Número JSON em dinheiro é 400; ausente vale 0.
+ */
 function validarOpcoesEntrada(lista) {
   if (lista === undefined) return [];
   if (!Array.isArray(lista) || lista.length > MAX_OPCOES) {
@@ -176,6 +166,8 @@ function validarOpcoesEntrada(lista) {
       grupo: opcao.grupo,
       nome,
       custo_adicional_centavos: dinheiroEmReais(opcao.custo_adicional, 'Custo adicional'),
+      // Preço que o pedido soma (R-048). A ficha da receita NÃO soma opções.
+      preco_adicional_centavos: dinheiroEmReais(opcao.preco_adicional, 'Preço adicional'),
     };
   });
 }
@@ -201,7 +193,7 @@ function validarReceitaEntrada(corpo) {
   if (obj.peso_por_unidade_g !== undefined && obj.peso_por_unidade_g !== null) {
     const milesimos = quantidadeValida(obj.peso_por_unidade_g, MAX_MILESIMOS_12_3);
     if (milesimos === null) throw regraDeNegocio('Peso por unidade inválido: informe gramas maiores que zero.');
-    peso = textoMilesimos(milesimos);
+    peso = formatarMilesimos(milesimos);
   }
 
   const horas = obj.horas === undefined ? 0 : inteiroEntre(obj.horas, 0, MAX_HORAS);
@@ -220,7 +212,7 @@ function validarReceitaEntrada(corpo) {
 
   return {
     nome,
-    rendimento_unidades: textoMilesimos(rendimento),
+    rendimento_unidades: formatarMilesimos(rendimento),
     peso_por_unidade_g: peso,
     horas,
     minutos,
@@ -294,60 +286,32 @@ function custoMudou(custoSalvoCentavos, custoAtualCentavos) {
 // ---------------------------------------------------------------------------
 
 /**
- * Ficha calculada com as funções do motor B2 (mesmos passos de fichaCompleta). fichaCompleta não é
- * usado porque lança erro quando o preço fica zero (margem indefinida), o que acontece com receita
- * de insumos gratuitos. Aqui a margem fica null nesse caso.
- * `receita` usa os nomes das colunas; `linhas` são os itens com os dados do insumo.
+ * Formato da ficha que a API devolve (snake_case, centavos inteiros). O cálculo é do serviço de
+ * custo (servicos/custo) e do motor B2; aqui só se escolhe o que a resposta mostra.
+ */
+function fichaParaApi(ficha) {
+  return {
+    insumos: ficha.insumos.map((item) => ({
+      nome: item.nome,
+      custo_centavos: item.custo.centavos,
+    })),
+    embalagem_centavos: ficha.embalagem.centavos,
+    total_insumos_centavos: ficha.totalInsumos.centavos,
+    mao_de_obra_centavos: ficha.maoDeObra.centavos,
+    indiretos_centavos: ficha.indiretos.centavos,
+    custo_total_centavos: ficha.custoTotal.centavos,
+    custo_unitario_centavos: ficha.custoUnitario.centavos,
+    preco_sugerido_centavos: ficha.precoSugerido.centavos,
+    margem_real_percentual: ficha.margemRealPercentual,
+  };
+}
+
+/**
+ * Ficha da receita para a API. `receita` usa os nomes das colunas; `linhas` são os itens com os
+ * dados do insumo (saída de servicos/custo). Preço zero dá margem null (não é erro).
  */
 function calcularFicha(receita, linhas) {
-  try {
-    const custo = motor.custoReceita(
-      linhas.map((linha) => ({
-        nome: linha.nome,
-        precoEmbalagemCentavos: Number(linha.preco_embalagem_centavos),
-        tamanhoEmbalagemBase: String(linha.tamanho_embalagem_base),
-        quantidadeUsada: String(linha.quantidade),
-        unidadeUsada: linha.unidade,
-        unidadeBase: linha.unidade_base,
-        perdaPercentual: String(linha.perda_percentual),
-      })),
-      {
-        embalagemPorUnidadeCentavos: Number(receita.embalagem_por_unidade_centavos),
-        rendimento: String(receita.rendimento_unidades),
-      }
-    );
-    const maoDeObra = motor.maoDeObra(
-      Number(receita.horas),
-      Number(receita.minutos),
-      Number(receita.valor_hora_centavos)
-    );
-    const producao = motor.custoTotalProducao(
-      custo.totalInsumos,
-      maoDeObra,
-      String(receita.indiretos_percentual)
-    );
-    const unitario = motor.custoUnitario(producao.total, String(receita.rendimento_unidades));
-    const preco = motor.precoSugerido(unitario, String(receita.markup_percentual));
-    const margem = preco > 0 ? motor.margemReal(preco, unitario) : null;
-
-    return {
-      insumos: custo.itens.map((item) => ({
-        nome: item.nome,
-        custo_centavos: motor.arredondarPreco(item.custo),
-      })),
-      embalagem_centavos: motor.arredondarPreco(custo.embalagem),
-      total_insumos_centavos: motor.arredondarPreco(custo.totalInsumos),
-      mao_de_obra_centavos: motor.arredondarPreco(maoDeObra),
-      indiretos_centavos: motor.arredondarPreco(producao.indiretos),
-      custo_total_centavos: motor.arredondarPreco(producao.total),
-      custo_unitario_centavos: motor.arredondarPreco(unitario),
-      preco_sugerido_centavos: preco,
-      margem_real_percentual: margem,
-    };
-  } catch (erro) {
-    if (erro instanceof TypeError || erro instanceof RangeError) throw regraDeNegocio(MSG_CALCULO);
-    throw erro;
-  }
+  return fichaParaApi(custo.calcularCustoReceita(receita, linhas, { mensagemErro: MSG_CALCULO }).ficha);
 }
 
 // ---------------------------------------------------------------------------
@@ -477,15 +441,10 @@ async function nomeDaCopia(cliente, organizationId, nome) {
 
 /** Itens e opções de um conjunto de receitas, agrupados por recipe_id. */
 async function carregarFilhos(cliente, organizationId, ids) {
-  const itens = new Map();
   const opcoes = new Map();
-  if (ids.length === 0) return { itens, opcoes };
-  const { rows: linhasItens } = await cliente.query(SQL_ITENS, [organizationId, ids]);
-  for (const linha of linhasItens) {
-    const chave = Number(linha.recipe_id);
-    if (!itens.has(chave)) itens.set(chave, []);
-    itens.get(chave).push(linha);
-  }
+  if (ids.length === 0) return { itens: new Map(), opcoes };
+  // Itens com os dados do insumo vêm do serviço de custo (mesma consulta que o cálculo usa).
+  const itens = await custo.carregarItens(cliente, organizationId, ids);
   const { rows: linhasOpcoes } = await cliente.query(SQL_OPCOES, [organizationId, ids]);
   for (const linha of linhasOpcoes) {
     const chave = Number(linha.recipe_id);
@@ -551,9 +510,12 @@ async function gravarFilhos(cliente, organizationId, receitaId, dados) {
     try {
       await cliente.query(
         `INSERT INTO recipe_options
-           (organization_id, recipe_id, grupo, nome, custo_adicional_centavos)
-         VALUES ($1, $2, $3, $4, $5)`,
-        [organizationId, receitaId, opcao.grupo, opcao.nome, opcao.custo_adicional_centavos]
+           (organization_id, recipe_id, grupo, nome, custo_adicional_centavos, preco_adicional_centavos)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [
+          organizationId, receitaId, opcao.grupo, opcao.nome,
+          opcao.custo_adicional_centavos, opcao.preco_adicional_centavos,
+        ]
       );
     } catch (erro) {
       throw traduzirErroUnico(erro);
@@ -622,6 +584,7 @@ function montarDetalhe(linha, itens, opcoes) {
       grupo: o.grupo,
       nome: o.nome,
       custo_adicional_centavos: Number(o.custo_adicional_centavos),
+      preco_adicional_centavos: Number(o.preco_adicional_centavos),
     })),
     ficha,
   };
@@ -781,6 +744,7 @@ async function duplicarReceita(pool, organizationId, id, usuarioId) {
         grupo: o.grupo,
         nome: o.nome,
         custo_adicional_centavos: Number(o.custo_adicional_centavos),
+        preco_adicional_centavos: Number(o.preco_adicional_centavos),
       })),
     };
     return gravarNova(cliente, organizationId, dados, {

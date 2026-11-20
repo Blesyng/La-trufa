@@ -15,7 +15,12 @@
  * 1500 g dá "0.8333". É texto para não perder precisão no JSON; o motor de preço (B2)
  * lê com a mesma escala de 4 casas.
  */
-const { paraCentavos } = require('../../utils/money');
+const {
+  quantidadeParaMilesimos,
+  precoParaCentavos,
+  milesimosDeTexto,
+  formatarMilesimos,
+} = require('../../utils/quantidade');
 const { regraDeNegocio } = require('../../utils/http');
 
 const CODIGO_UNIQUE_VIOLATION = '23505';
@@ -53,7 +58,6 @@ const ORDENACOES = {
 
 // numeric(14,3): até 11 dígitos inteiros na unidade base.
 const LIMITE_MILESIMOS_BASE = 10n ** 14n - 1n;
-const PADRAO_QUANTIDADE = /^(\d{1,11})(?:[.,](\d{1,3}))?$/;
 
 // Colunas devolvidas pela API. organization_id nunca sai daqui.
 const COLUNAS = [
@@ -64,19 +68,6 @@ const COLUNAS = [
 // ---------------------------------------------------------------------------
 // Conversões puras
 // ---------------------------------------------------------------------------
-
-/** Quantidade digitada ('1,5', '2', 0.5) em milésimos (BigInt), ou null se inválida. */
-function quantidadeParaMilesimos(valor) {
-  let texto;
-  if (typeof valor === 'number' && Number.isFinite(valor)) texto = String(valor);
-  else if (typeof valor === 'string') texto = valor.trim();
-  else return null;
-  const casamento = PADRAO_QUANTIDADE.exec(texto);
-  if (!casamento) return null;
-  const inteiro = BigInt(casamento[1]);
-  const fracao = BigInt((casamento[2] ?? '').padEnd(3, '0'));
-  return inteiro * 1000n + fracao;
-}
 
 /**
  * Quantidade na unidade de embalagem convertida para a unidade base:
@@ -91,30 +82,6 @@ function converterParaBase(valor, unidade) {
   const naBase = milesimos * info.fator;
   if (naBase > LIMITE_MILESIMOS_BASE) return null;
   return { unidade_base: info.unidade_base, milesimos: naBase };
-}
-
-/** Preço em reais (texto) para centavos inteiros não negativos, ou null. */
-function precoParaCentavos(texto) {
-  if (typeof texto !== 'string' || texto.length > 20) return null;
-  try {
-    const centavos = paraCentavos(texto);
-    return Number.isSafeInteger(centavos) && centavos >= 0 ? centavos : null;
-  } catch {
-    return null;
-  }
-}
-
-/** Milésimos BigInt a partir do texto numeric(14,3) que o banco devolve ('1500.000'). */
-function milesimosDeTexto(texto) {
-  const [inteiro, fracao = ''] = String(texto).split('.');
-  return BigInt(inteiro) * 1000n + BigInt(fracao.padEnd(3, '0').slice(0, 3));
-}
-
-/** Milésimos BigInt para o texto numeric(14,3) ('1500.000'). */
-function formatarMilesimos(milesimos) {
-  const inteiro = milesimos / 1000n;
-  const fracao = milesimos % 1000n;
-  return `${inteiro}.${String(fracao).padStart(3, '0')}`;
 }
 
 /**

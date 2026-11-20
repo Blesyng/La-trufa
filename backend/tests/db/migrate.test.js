@@ -82,9 +82,25 @@ after(async () => {
   }
 });
 
-test('aplica 0001 do zero e cria as tabelas de conta, sem seed', async () => {
+/** Pasta temporária só com a migração 0001: estes testes não podem depender das migrações futuras. */
+function pastaSo0001() {
+  return pastaComMigracoes({
+    '0001_conta.sql': fs.readFileSync(path.join(DIR_PADRAO, '0001_conta.sql'), 'utf8'),
+  });
+}
+
+test('migrar() com a pasta padrão aplica todas as migrações em ordem numérica, começando pela 0001', async () => {
   const pool = await novoBanco();
   const { aplicadas } = await migrar(pool);
+  assert.equal(aplicadas[0], '0001_conta.sql');
+  assert.deepEqual([...aplicadas], [...aplicadas].sort());
+  const segunda = await migrar(pool);
+  assert.deepEqual(segunda.aplicadas, [], 'segunda execução não reaplica nada');
+});
+
+test('aplica 0001 do zero e cria as tabelas de conta, sem seed', async () => {
+  const pool = await novoBanco();
+  const { aplicadas } = await migrar(pool, { dir: pastaSo0001() });
   assert.deepEqual(aplicadas, ['0001_conta.sql']);
 
   for (const tabela of [
@@ -150,7 +166,8 @@ test('execuções concorrentes não corrompem o controle de migrações', async 
   const pool2 = new Pool({ connectionString: urlDoBanco(bancos[bancos.length - 1]) });
   pools.push(pool2);
 
-  const [r1, r2] = await Promise.all([migrar(pool1), migrar(pool2)]);
+  const dir = pastaSo0001();
+  const [r1, r2] = await Promise.all([migrar(pool1, { dir }), migrar(pool2, { dir })]);
   assert.equal(r1.aplicadas.length + r2.aplicadas.length, 1, 'a 0001 deve ser aplicada uma única vez');
 
   const { rows } = await pool1.query('SELECT count(*)::int AS n FROM schema_migrations');

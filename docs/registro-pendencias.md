@@ -30,13 +30,33 @@ Atualizado a cada onda. **Regra:** achou algo que não dá para resolver na hora
 | R-018 | decisão | 🟡 | B2 | Regra criada pelo agente: o preço arredondado nunca fica abaixo do custo (sobe um passo). Não estava na especificação | B3 | **verificar** com o Anderson |
 | R-019 | inconsistência | 🟡 | B2 | Embalagem por unidade entra nos insumos e por isso recebe indiretos; confirmar que é o comportamento desejado | B3 | **verificar** |
 | R-020 | inconsistência | ⚪ | B1 | Quantidades saem como `number` e custo como texto decimal; preço em centavos inteiros. Três formatos numéricos na mesma resposta | B4 | aceito |
-| R-021 | dívida | ⚪ | B1 | `insumoEmUso()` devolve sempre `false` (gancho). Insumo usado numa receita ainda pode ser desativado | B3 | aberto (B3 liga) |
+| R-021 | dívida | ⚪ | B1 | `insumoEmUso()` devolvia sempre `false` (gancho): insumo usado numa receita podia ser desativado | B3 | **corrigido** (B3; receita desativada ou de outra loja não bloqueia) |
 | R-022 | dívida | ⚪ | A9 | `data_subject_requests` só é gravada na exclusão (acesso e portabilidade não registram) | G | aberto |
 | R-023 | operação | 🟡 | frontend/public | Faltam favicon e ícones PWA que o manifesto referencia | G6 | aberto |
 | R-024 | operação | 🟡 | `docker-compose.yml` | Nunca foi executado de ponta a ponta (build + up + health) | G5 | aberto |
 | R-025 | operação | 🟡 | `.github/workflows/tests.yml` | CI roda `npm run test` (agora usa Docker). Não foi executado no GitHub | G5 | **verificar** |
 | R-026 | dívida | ⚪ | `npm audit` | 2 avisos moderados no `nodemon` (só desenvolvimento) | G3 | aceito |
 | R-027 | dívida | ⚪ | `routes/auth.js` | Hash falso de anti-enumeração fixo em código (custo 12). Se o custo do bcrypt mudar, o tempo deixa de igualar | G3 | aberto |
+| R-028 | decisão | 🟡 | B10 estoque | `abaixo_do_minimo` usa `<` (saldo igual ao mínimo NÃO alerta); o doc de regras sugeria `<=`. Para a confeiteira o natural é alertar ao chegar no mínimo | B12 | **verificar** com o Anderson |
+| R-029 | inconsistência | 🟡 | B10 estoque | Ajuste exige o campo `sentido` (acrescimo/reducao), que não estava na especificação | B12 | aceito (documentar na tela) |
+| R-030 | decisão | 🟠 | B10 → B8 | `baixarInsumos`/`estornarOrigem` recebem o `cliente` e **não abrem transação**: o pedido (B8) precisa chamar dentro do seu próprio BEGIN/COMMIT, senão pode baixar sem gravar o pedido | B8 | aberto (critério de aceite do B8) |
+| R-031 | decisão | 🟡 | B10 estoque | Origem estornada não pode ser baixada de novo com a mesma origem: pedido reaberto precisa de origem nova (ex.: id do pedido + versão) | B8 | aberto |
+| R-032 | dívida | ⚪ | B10 / B1 | `milesimosDeTexto` e `formatarMilesimos` duplicados em estoque e insumos; junto com R-017 vale extrair para `utils/` | onda 3 | aberto |
+| R-033 | dívida | ⚪ | B10 estoque | Baixa automática não grava `activity_logs` (só rotas manuais); a trilha é o próprio livro-razão | — | aceito |
+| R-034 | inconsistência | 🟠 | B2 `fichaCompleta` / B3 | `fichaCompleta` lança erro com preço zero (receita de insumos gratuitos). O B3 contornou remontando o cálculo com as funções do motor: **dois pipelines** que podem divergir | onda 3 | aberto: `fichaCompleta` deve devolver margem nula e o B3 passar a usá-la |
+| R-035 | decisão | 🟠 | B3 | Opções de bolo (`recipe_options`: tamanho, massa, recheio, cobertura) **não entram no custo** nem na ficha, porque o B2 não modela opção | B6/B8 | aberto |
+| R-036 | decisão | 🟡 | B3 | Insumo inativo bloqueia receita nova e cópia, mas é mantido no PUT se já era item da receita | B5 | aceito |
+| R-037 | dívida | ⚪ | `modulos/insumos/rotas.js:28` | Comentário obsoleto ("hoje devolve false") | onda 3 | aberto |
+| R-038 | bug | 🟠 | `index.js` + B7 | `express.json` global limita o corpo a 100 KB: a importação de clientes por JSON (`{csv}`) falha acima disso; o limite de 1 MB só vale para `text/csv` | onda 3 | aberto: limite de corpo por rota |
+| R-039 | decisão | 🟡 | B7 | DELETE de endereço só owner/manager; exportação com `;` e BOM UTF-8 (Excel brasileiro); DELETE de cliente já anonimizado responde 200 (idempotente); DDD 11–99 e celular exige 9 após o DDD | B12 | aceito (confirmar) |
+| R-040 | decisão | 🟡 | `routes/team.js` | Membro criado pela equipe nasce com e-mail **confirmado** (o dono se responsabiliza). O ideal é um fluxo de **convite por e-mail** (a pessoa define a própria senha e confirma). O dono hoje define a senha de outra pessoa | F4 | aberto |
+| R-041 | bug | 🔴 | A8 × `team.js` | Depois do A8, membro criado pela equipe não conseguia entrar (login exige e-mail confirmado) | onda 2 | **corrigido** (teste `equipe.test.js`) |
+| R-042 | dívida | 🟠 | A8 e-mail | Sem fila com retentativa: o envio é disparado depois do COMMIT, sem retry. Falha de SMTP perde o e-mail de confirmação (existe `reenviar`) | F4 | aberto |
+| R-043 | dívida | 🟠 | limites de taxa | Limitadores de login, cadastro e catálogo são **em memória por processo**: não valem com mais de uma instância nem sobrevivem a reinício | G5 | aberto (usar Redis ou Postgres) |
+| R-044 | inconsistência | ⚪ | A8 | Rotas de senha ficaram em `/api/cadastro/senha/*`, o plano dizia `/api/senha/*`. O frontend (A10) segue as rotas reais | A10 | aceito |
+| R-045 | inconsistência | ⚪ | A8 | `iat` do JWT tem resolução de 1 s: login no mesmo segundo da troca de senha é recusado por cerca de 1 s | — | aceito |
+| R-046 | operação | 🟠 | migração 0004 | Confirma contas existentes (backfill) e, pelo `DEFAULT now()`, **revoga as sessões atuais**: todos relogam uma vez. Só afeta o deploy inicial | G5 | aceito (avisar no deploy) |
+| R-047 | operação | 🟡 | produção | Sem `SMTP_*` e `APP_URL` configurados em produção, todo envio vira `falhou` no `email_log` e ninguém confirma o cadastro | G5 | aberto: checar no boot em produção |
 
 ## B. Sistema legado (la-trufa v1.1 e instância de teste)
 

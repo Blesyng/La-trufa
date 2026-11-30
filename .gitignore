@@ -5,3 +5,23 @@ data/
 *.sqlite-journal
 npm-debug.log
 .env
+
+# build/IDE/segredos (legado)
+**/node_modules/
+**/.env
+**/.gradle/
+**/build/
+**/.kotlin/
+**/.idea/
+local.properties
+*.apk
+*.aab
+*.log
+backup*.log
+*.keystore
+*.jks
+google-services.json
+*.pem
+
+# pacote Kotlin "data" é código-fonte, não dados
+!**/src/main/java/**/data/

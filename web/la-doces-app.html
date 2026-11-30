@@ -1105,17 +1105,82 @@
 
     <div id="aba-saas" class="tab-content">
         <div class="grid">
-            <div class="painel">
-                <h2>🏢 Gestão SaaS (Super Admin)</h2>
-                <p style="color: var(--cor-secundaria); font-size: 0.9rem; margin-bottom: 1.5rem;">Gerencie as lojas e instâncias da plataforma.</p>
-                
-                <div class="form-grupo" style="display: flex; gap: 10px;">
-                    <input type="text" id="novoTenantNome" placeholder="Nome da Nova Loja (Ex: Doces da Vovó)">
-                    <button onclick="criarNovoTenant()" class="btn-secundario" style="width: auto;">➕ Criar Loja</button>
+            <div class="painel span-2">
+                <h2>📊 Painel Geral da Plataforma</h2>
+                <div class="dashboard-cards" style="margin-top: 15px;">
+                    <div class="preco-final-caixa" style="background-color: var(--cor-fundo-info-light); border-color: var(--cor-borda-info); margin-top: 0;">
+                        <span style="color: var(--cor-texto-info);">Lojas Ativas / Total</span>
+                        <div class="preco-final-valor" id="saas-metrics-tenants" style="color: var(--cor-texto-info);">0 / 0</div>
+                    </div>
+                    <div class="preco-final-caixa" style="background-color: var(--cor-fundo-sucesso-light); border-color: var(--cor-borda-sucesso); margin-top: 0;">
+                        <span style="color: var(--cor-texto-sucesso);">Usuários Totais</span>
+                        <div class="preco-final-valor" id="saas-metrics-users" style="color: var(--cor-texto-sucesso);">0</div>
+                    </div>
+                    <div class="preco-final-caixa" style="background-color: var(--cor-fundo-destaque-light); border-color: var(--cor-borda-destaque-light); margin-top: 0;">
+                        <span style="color: var(--cor-destaque);">Receitas Criadas</span>
+                        <div class="preco-final-valor" id="saas-metrics-recipes" style="color: var(--cor-destaque);">0</div>
+                    </div>
                 </div>
+            </div>
 
-                <div class="lista-containers" id="lista-tenants" style="margin-top: 20px;">
+            <div class="painel">
+                <h2>🏢 Criar Nova Loja</h2>
+                <p style="color: var(--cor-secundaria); font-size: 0.9rem; margin-bottom: 1.5rem;">Cadastre uma nova instância para um cliente.</p>
+                
+                <div class="form-grupo">
+                    <label>Nome da Loja</label>
+                    <input type="text" id="novoTenantNome" placeholder="Ex: Doces da Vovó">
+                </div>
+                <fieldset style="margin-top: 15px; border-style: dashed;">
+                    <legend>Primeiro Usuário (Admin)</legend>
+                    <div class="form-grupo">
+                        <input type="text" id="novoTenantAdminUser" placeholder="Usuário Admin" style="margin-bottom: 8px;">
+                        <input type="password" id="novoTenantAdminPass" placeholder="Senha Admin">
+                    </div>
+                </fieldset>
+                <button onclick="criarNovoTenant()" style="width: 100%; margin-top: 15px;">🚀 Criar Loja e Admin</button>
+            </div>
+
+            <div class="painel">
+                <h2>📋 Lojas Cadastradas</h2>
+                <div class="lista-containers" id="lista-tenants" style="margin-top: 10px;">
                     <!-- Preenchido via JS -->
+                </div>
+            </div>
+
+            <div class="painel span-2" id="saas-user-management" style="display: none;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+                    <h2 style="border: none; margin: 0;">👥 Usuários: <span id="saas-selected-tenant-name">...</span></h2>
+                    <button class="btn-secundario" onclick="document.getElementById('saas-user-management').style.display='none'" style="padding: 5px 12px; font-size: 0.8rem;">Fechar</button>
+                </div>
+                
+                <div class="grid" style="grid-template-columns: 1fr 1.5fr;">
+                    <div>
+                        <h3>Novo Usuário</h3>
+                        <div class="form-grupo">
+                            <input type="text" id="saas-new-user-name" placeholder="Username" style="margin-bottom: 8px;">
+                            <input type="password" id="saas-new-user-pass" placeholder="Senha" style="margin-bottom: 8px;">
+                            <select id="saas-new-user-role">
+                                <option value="user">Usuário Comum</option>
+                                <option value="admin">Administrador da Loja</option>
+                            </select>
+                            <button onclick="criarUsuarioTenant()" style="width: 100%; margin-top: 10px;">Adicionar</button>
+                        </div>
+                    </div>
+                    <div>
+                        <div class="table-container">
+                            <table style="width: 100%;">
+                                <thead>
+                                    <tr>
+                                        <th>Usuário</th>
+                                        <th>Papel</th>
+                                        <th>Ação</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="saas-lista-usuarios-tenant"></tbody>
+                            </table>
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>
@@ -2155,6 +2220,20 @@
             const g = await fetch('/api/store/gastos', { headers });
             if (g.ok) { const dados = await g.json(); if (dados) { listaGastos = dados; localStorage.setItem('appTrufas_gastos', JSON.stringify(dados)); } }
             
+            const c = await fetch('/api/store/config', { headers });
+            if (c.ok) { 
+                const dados = await c.json(); 
+                if (dados) { 
+                    localStorage.setItem('appTrufas_config', JSON.stringify(dados));
+                    document.getElementById('prepHoras').value = dados.prepH || 0;
+                    document.getElementById('prepMinutos').value = dados.prepM || 0;
+                    document.getElementById('valorHora').value = dados.valorHora || '';
+                    document.getElementById('custosIndiretosPct').value = dados.custosIndiretosPct || 10;
+                    document.getElementById('rendimento').value = dados.rendimento || '';
+                    document.getElementById('margemLucro').value = dados.margem || '';
+                }
+            }
+
             await carregarIngredientesDespensa();
             await carregarClientes();
             
@@ -2169,6 +2248,15 @@
             livroDeReceitas = JSON.parse(localStorage.getItem('appTrufas_livroReceitas')) || {};
             listaPedidos = JSON.parse(localStorage.getItem('appTrufas_pedidos')) || [];
             listaGastos = JSON.parse(localStorage.getItem('appTrufas_gastos')) || [];
+            const config = JSON.parse(localStorage.getItem('appTrufas_config')) || {};
+            if (config.prepH !== undefined) {
+                document.getElementById('prepHoras').value = config.prepH;
+                document.getElementById('prepMinutos').value = config.prepM;
+                document.getElementById('valorHora').value = config.valorHora;
+                document.getElementById('custosIndiretosPct').value = config.custosIndiretosPct;
+                document.getElementById('rendimento').value = config.rendimento;
+                document.getElementById('margemLucro').value = config.margem;
+            }
             atualizarDashboardHome();
         }
     }
@@ -2195,6 +2283,8 @@
         try {
             if (key === 'appTrufas_pedidos') salvarNoBanco('pedidos', JSON.parse(value));
             if (key === 'appTrufas_gastos') salvarNoBanco('gastos', JSON.parse(value));
+            if (key === 'appTrufas_livroReceitas') salvarNoBanco('livroReceitas', JSON.parse(value));
+            if (key === 'appTrufas_config') salvarNoBanco('config', JSON.parse(value));
         } catch(e) {}
     };
 
@@ -2409,6 +2499,16 @@
         localStorage.setItem('appTrufas_custosIndiretosPct', custosIndiretosPct);
         localStorage.setItem('appTrufas_rendimento', rendimento);
         localStorage.setItem('appTrufas_margem', margemLucro);
+
+        const config = {
+            prepH: horas,
+            prepM: minutos,
+            valorHora: valorHora,
+            custosIndiretosPct: custosIndiretosPct,
+            rendimento: rendimento,
+            margem: margemLucro
+        };
+        localStorage.setItem('appTrufas_config', JSON.stringify(config));
 
         // Mão de obra baseada no tempo total convertido para horas
         const tempoTotalEmHoras = horas + (minutos / 60);
@@ -2966,9 +3066,28 @@ Agradecemos a preferência!`;
     }
 
     // --- Gestão SaaS (Super Admin) ---
+    let saasSelectedTenantId = null;
+
+    async function carregarMetricsSaaS() {
+        if (localStorage.getItem('appTrufas_role') !== 'superadmin') return;
+        const token = localStorage.getItem('appTrufas_token');
+        try {
+            const response = await fetch('/api/admin/metrics', { headers: { 'Authorization': token } });
+            if (response.ok) {
+                const m = await response.json();
+                document.getElementById('saas-metrics-tenants').innerText = `${m.tenants.active} / ${m.tenants.total}`;
+                document.getElementById('saas-metrics-users').innerText = m.users;
+                document.getElementById('saas-metrics-recipes').innerText = m.recipes;
+            }
+        } catch (e) { console.error("Erro ao carregar métricas SaaS", e); }
+    }
+
     async function carregarTenants() {
         if (localStorage.getItem('appTrufas_role') !== 'superadmin') return;
         const token = localStorage.getItem('appTrufas_token');
+        
+        carregarMetricsSaaS();
+
         try {
             const response = await fetch('/api/admin/tenants', {
                 headers: { 'Authorization': token }
@@ -2976,14 +3095,22 @@ Agradecemos a preferência!`;
             const tenants = await response.json();
             const lista = document.getElementById('lista-tenants');
             lista.innerHTML = tenants.map(t => `
-                <div class="item-lista" style="display: flex; justify-content: space-between; align-items: center; padding: 15px; background: var(--cor-fundo-alt); border: 1px solid var(--cor-borda); border-radius: 8px; margin-bottom: 10px;">
-                    <div>
-                        <strong style="color: var(--cor-principal);">ID: ${t.id} - ${t.name}</strong>
-                        <p style="font-size: 0.8rem; color: var(--cor-secundaria);">Criado em: ${new Date(t.created_at).toLocaleDateString()}</p>
+                <div class="item-lista" style="display: flex; flex-direction: column; padding: 15px; background: var(--cor-fundo-alt); border: 1px solid var(--cor-borda); border-radius: 12px; margin-bottom: 12px; opacity: ${t.active ? '1' : '0.6'}">
+                    <div style="display: flex; justify-content: space-between; align-items: flex-start;">
+                        <div>
+                            <strong style="color: var(--cor-principal); font-size: 1.1rem;">${t.name}</strong>
+                            <p style="font-size: 0.8rem; color: var(--cor-secundaria); margin: 4px 0;">ID: ${t.id} • Usuários: ${t.user_count} • Criado em: ${new Date(t.created_at).toLocaleDateString()}</p>
+                        </div>
+                        <span style="padding: 4px 10px; border-radius: 20px; font-size: 0.7rem; font-weight: bold; text-transform: uppercase; background: ${t.active ? 'rgba(16,185,129,0.1)' : 'rgba(239,68,68,0.1)'}; color: ${t.active ? 'var(--cor-sucesso)' : 'var(--cor-erro)'}; border: 1px solid ${t.active ? 'var(--cor-sucesso)' : 'var(--cor-erro)'}">
+                            ${t.active ? 'Ativo' : 'Inativo'}
+                        </span>
                     </div>
-                    <span style="padding: 4px 8px; border-radius: 4px; font-size: 0.75rem; background: ${t.active ? 'rgba(0,128,0,0.1)' : 'rgba(255,0,0,0.1)'}; color: ${t.active ? 'green' : 'red'};">
-                        ${t.active ? 'Ativo' : 'Inativo'}
-                    </span>
+                    <div style="display: flex; gap: 8px; margin-top: 12px; border-top: 1px solid var(--cor-borda); padding-top: 12px;">
+                        <button class="btn-secundario" onclick="abrirGerenciamentoUsuarios(${t.id}, '${t.name}')" style="padding: 6px 12px; font-size: 0.8rem; flex: 1;">👥 Usuários</button>
+                        <button class="btn-secundario" onclick="alterarStatusTenant(${t.id}, ${!t.active})" style="padding: 6px 12px; font-size: 0.8rem; color: ${t.active ? 'var(--cor-erro)' : 'var(--cor-sucesso)'}; border-color: ${t.active ? 'var(--cor-erro)' : 'var(--cor-sucesso)'}; flex: 1;">
+                            ${t.active ? '⏸️ Pausar' : '▶️ Ativar'}
+                        </button>
+                    </div>
                 </div>
             `).join('');
         } catch (e) {
@@ -2993,7 +3120,10 @@ Agradecemos a preferência!`;
 
     async function criarNovoTenant() {
         const nome = document.getElementById('novoTenantNome').value;
-        if (!nome) return showToast("Digite o nome da loja", "error");
+        const adminUser = document.getElementById('novoTenantAdminUser').value;
+        const adminPass = document.getElementById('novoTenantAdminPass').value;
+        
+        if (!nome) return showNotification("Digite o nome da loja", "error");
         
         const token = localStorage.getItem('appTrufas_token');
         try {
@@ -3003,19 +3133,112 @@ Agradecemos a preferência!`;
                     'Authorization': token,
                     'Content-Type': 'application/json'
                 },
-                body: JSON.stringify({ name: nome })
+                body: JSON.stringify({ 
+                    name: nome,
+                    admin_username: adminUser,
+                    admin_password: adminPass
+                })
             });
 
             if (response.ok) {
-                showToast("Nova loja criada com sucesso!", "success");
+                showNotification("Nova loja e administrador criados com sucesso!", "success");
                 document.getElementById('novoTenantNome').value = '';
+                document.getElementById('novoTenantAdminUser').value = '';
+                document.getElementById('novoTenantAdminPass').value = '';
                 carregarTenants();
             } else {
-                showToast("Erro ao criar loja", "error");
+                showNotification("Erro ao criar loja", "error");
             }
         } catch (e) {
-            showToast("Erro na conexão", "error");
+            showNotification("Erro na conexão", "error");
         }
+    }
+
+    async function alterarStatusTenant(id, active) {
+        const token = localStorage.getItem('appTrufas_token');
+        try {
+            const r = await fetch(`/api/admin/tenants/${id}/status`, {
+                method: 'PATCH',
+                headers: { 'Authorization': token, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ active })
+            });
+            if (r.ok) {
+                showNotification(active ? "Loja ativada!" : "Loja pausada.");
+                carregarTenants();
+            }
+        } catch (e) { showNotification("Erro ao alterar status", "error"); }
+    }
+
+    async function abrirGerenciamentoUsuarios(id, name) {
+        saasSelectedTenantId = id;
+        document.getElementById('saas-selected-tenant-name').innerText = name;
+        document.getElementById('saas-user-management').style.display = 'block';
+        window.scrollTo({ top: document.getElementById('saas-user-management').offsetTop - 50, behavior: 'smooth' });
+        carregarUsuariosTenant(id);
+    }
+
+    async function carregarUsuariosTenant(id) {
+        const token = localStorage.getItem('appTrufas_token');
+        try {
+            const r = await fetch(`/api/admin/tenants/${id}/users`, { headers: { 'Authorization': token } });
+            if (r.ok) {
+                const users = await r.json();
+                const tbody = document.getElementById('saas-lista-usuarios-tenant');
+                tbody.innerHTML = users.map(u => `
+                    <tr>
+                        <td data-label="Usuário"><strong>${u.username}</strong></td>
+                        <td data-label="Papel">${u.role}</td>
+                        <td>
+                            <button class="btn-remover" onclick="excluirUsuarioTenant(${u.id})" style="padding: 5px 10px; width: auto;">🗑️</button>
+                        </td>
+                    </tr>
+                `).join('');
+                if (users.length === 0) tbody.innerHTML = '<tr><td colspan="3" style="text-align: center; color: var(--cor-secundaria); padding: 1rem;">Nenhum usuário cadastrado.</td></tr>';
+            }
+        } catch (e) { console.error("Erro ao carregar usuários do tenant", e); }
+    }
+
+    async function criarUsuarioTenant() {
+        const username = document.getElementById('saas-new-user-name').value;
+        const password = document.getElementById('saas-new-user-pass').value;
+        const role = document.getElementById('saas-new-user-role').value;
+        
+        if (!username || !password) return showNotification("Preencha usuário e senha", "error");
+
+        const token = localStorage.getItem('appTrufas_token');
+        try {
+            const r = await fetch(`/api/admin/tenants/${saasSelectedTenantId}/users`, {
+                method: 'POST',
+                headers: { 'Authorization': token, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username, password, role })
+            });
+            if (r.ok) {
+                showNotification("Usuário adicionado com sucesso!");
+                document.getElementById('saas-new-user-name').value = '';
+                document.getElementById('saas-new-user-pass').value = '';
+                carregarUsuariosTenant(saasSelectedTenantId);
+                carregarTenants(); // Atualiza contador na lista
+            }
+        } catch (e) { showNotification("Erro ao criar usuário", "error"); }
+    }
+
+    async function excluirUsuarioTenant(userId) {
+        if (!confirm("Excluir este usuário permanentemente?")) return;
+        const token = localStorage.getItem('appTrufas_token');
+        try {
+            const r = await fetch(`/api/admin/users/${userId}`, {
+                method: 'DELETE',
+                headers: { 'Authorization': token }
+            });
+            if (r.ok) {
+                showNotification("Usuário removido.");
+                carregarUsuariosTenant(saasSelectedTenantId);
+                carregarTenants();
+            } else {
+                const err = await r.json();
+                showNotification(err.error || "Erro ao remover usuário", "error");
+            }
+        } catch (e) { showNotification("Erro na conexão", "error"); }
     }
 
     function switchTab(tabId) {

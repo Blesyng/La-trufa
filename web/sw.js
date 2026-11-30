@@ -1,4 +1,4 @@
-const CACHE_NAME = 'la-doces-v1.1-cache-v3';
+const CACHE_NAME = 'la-doces-v1.1-cache-v4';
 const urlsToCache = [
   '/',
   '/la-doces-app.html',

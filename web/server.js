@@ -187,27 +187,49 @@ const initDb = async (retries = 5) => {
 
 initDb();
 
-// Middleware de Autenticação (JWT + SaaS Isolation)
+// Middleware de Autenticação (JWT + SaaS Isolation + Status Check)
 const authenticate = (req, res, next) => {
     const token = req.headers['authorization'];
     if (!token) return res.status(401).json({ error: 'Não autorizado' });
 
-    jwt.verify(token, process.env.TOKEN_SECRET, (err, user) => {
+    jwt.verify(token, process.env.TOKEN_SECRET, async (err, decoded) => {
         if (err) return res.status(403).json({ error: 'Token inválido ou expirado' });
-        req.user = user; // Contém id, username, role e tenant_id
-        next();
+        
+        // Verificar se o tenant está ativo
+        try {
+            const tenantResult = await pool.query('SELECT active FROM tenants WHERE id = $1', [decoded.tenant_id]);
+            if (tenantResult.rows.length === 0 || !tenantResult.rows[0].active) {
+                return res.status(403).json({ error: 'Loja inativa ou bloqueada. Entre em contato com o suporte.' });
+            }
+            req.user = decoded;
+            next();
+        } catch (dbErr) {
+            res.status(500).json({ error: 'Erro ao verificar status da loja' });
+        }
     });
 };
 
 // --- Rotas da API (v1.1 SaaS) ---
 
-// Rota de Login (JWT + Multi-tenant)
+// Rota de Login (JWT + Multi-tenant + Status Check)
 app.post('/api/login', async (req, res) => {
     const { username, password } = req.body;
     try {
-        const result = await pool.query("SELECT * FROM users WHERE username = $1", [username]);
+        const result = await pool.query(`
+            SELECT u.*, t.active as tenant_active 
+            FROM users u 
+            JOIN tenants t ON u.tenant_id = t.id 
+            WHERE u.username = $1`, 
+            [username]
+        );
+        
         if (result.rows.length > 0) {
             const user = result.rows[0];
+            
+            if (!user.tenant_active && user.role !== 'superadmin') {
+                return res.status(403).json({ success: false, message: 'Loja inativa ou bloqueada.' });
+            }
+
             const match = await bcrypt.compare(password, user.password);
             
             if (match) {
@@ -496,13 +518,39 @@ app.delete('/api/recipes/:id', authenticate, async (req, res) => {
 // --- Servir arquivos do PWA ---
 app.get('/manifest.json', (req, res) => res.sendFile(path.join(__dirname, 'manifest.json')));
 app.get('/sw.js', (req, res) => res.sendFile(path.join(__dirname, 'sw.js')));
+app.get('/la-doces-app.html', (req, res) => res.sendFile(path.join(__dirname, 'la-doces-app.html')));
 app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'la-doces-app.html')));
 
 // --- Rotas de Gestão de Tenants (Super Admin Only) ---
+app.get('/api/admin/metrics', authenticate, async (req, res) => {
+    if (req.user.role !== 'superadmin') return res.status(403).json({ error: 'Acesso negado' });
+    try {
+        const tenants = await pool.query('SELECT COUNT(*) as total, COUNT(*) FILTER (WHERE active) as active FROM tenants');
+        const users = await pool.query('SELECT COUNT(*) as total FROM users');
+        const recipes = await pool.query('SELECT COUNT(*) as total FROM recipes');
+        
+        res.json({
+            tenants: {
+                total: parseInt(tenants.rows[0].total),
+                active: parseInt(tenants.rows[0].active)
+            },
+            users: parseInt(users.rows[0].total),
+            recipes: parseInt(recipes.rows[0].total)
+        });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
 app.get('/api/admin/tenants', authenticate, async (req, res) => {
     if (req.user.role !== 'superadmin') return res.status(403).json({ error: 'Acesso negado' });
     try {
-        const result = await pool.query('SELECT * FROM tenants ORDER BY name');
+        const result = await pool.query(`
+            SELECT t.*, COUNT(u.id) as user_count 
+            FROM tenants t 
+            LEFT JOIN users u ON t.id = u.tenant_id 
+            GROUP BY t.id 
+            ORDER BY t.name`);
         res.json(result.rows);
     } catch (err) {
         res.status(500).json({ error: err.message });
@@ -511,10 +559,81 @@ app.get('/api/admin/tenants', authenticate, async (req, res) => {
 
 app.post('/api/admin/tenants', authenticate, async (req, res) => {
     if (req.user.role !== 'superadmin') return res.status(403).json({ error: 'Acesso negado' });
-    const { name } = req.body;
+    const { name, admin_username, admin_password } = req.body;
+    
+    const client = await pool.connect();
     try {
-        const result = await pool.query('INSERT INTO tenants (name) VALUES ($1) RETURNING *', [name]);
-        res.json(result.rows[0]);
+        await client.query('BEGIN');
+        
+        const tenantResult = await client.query('INSERT INTO tenants (name) VALUES ($1) RETURNING *', [name]);
+        const tenant = tenantResult.rows[0];
+
+        if (admin_username && admin_password) {
+            const hashedPassword = await bcrypt.hash(admin_password, 10);
+            await client.query(
+                'INSERT INTO users (tenant_id, username, password, role) VALUES ($1, $2, $3, $4)',
+                [tenant.id, admin_username, hashedPassword, 'admin']
+            );
+        }
+
+        await client.query('COMMIT');
+        res.json(tenant);
+    } catch (err) {
+        await client.query('ROLLBACK');
+        res.status(500).json({ error: err.message });
+    } finally {
+        client.release();
+    }
+});
+
+app.patch('/api/admin/tenants/:id/status', authenticate, async (req, res) => {
+    if (req.user.role !== 'superadmin') return res.status(403).json({ error: 'Acesso negado' });
+    const id = req.params.id;
+    const { active } = req.body;
+    try {
+        await pool.query('UPDATE tenants SET active = $1 WHERE id = $2', [active, id]);
+        res.json({ success: true });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+app.get('/api/admin/tenants/:id/users', authenticate, async (req, res) => {
+    if (req.user.role !== 'superadmin') return res.status(403).json({ error: 'Acesso negado' });
+    const id = req.params.id;
+    try {
+        const result = await pool.query('SELECT id, username, role, created_at FROM users WHERE tenant_id = $1 ORDER BY username', [id]);
+        res.json(result.rows);
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+app.post('/api/admin/tenants/:id/users', authenticate, async (req, res) => {
+    if (req.user.role !== 'superadmin') return res.status(403).json({ error: 'Acesso negado' });
+    const tenant_id = req.params.id;
+    const { username, password, role } = req.body;
+    try {
+        const hashedPassword = await bcrypt.hash(password, 10);
+        await pool.query(
+            'INSERT INTO users (tenant_id, username, password, role) VALUES ($1, $2, $3, $4)',
+            [tenant_id, username, hashedPassword, role || 'user']
+        );
+        res.json({ success: true });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+app.delete('/api/admin/users/:id', authenticate, async (req, res) => {
+    if (req.user.role !== 'superadmin') return res.status(403).json({ error: 'Acesso negado' });
+    const id = req.params.id;
+    try {
+        // Impedir que o superadmin delete a si mesmo via esta rota (embora ele provavelmente use outra)
+        if (parseInt(id) === req.user.id) return res.status(400).json({ error: 'Não é possível deletar seu próprio usuário' });
+        
+        await pool.query('DELETE FROM users WHERE id = $1', [id]);
+        res.json({ success: true });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }

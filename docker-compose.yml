@@ -2,7 +2,7 @@ version: '3.8'
 
 services:
   app:
-    build: .
+    build: ./web
     container_name: la-doces-app
     restart: unless-stopped
     ports:
@@ -11,7 +11,7 @@ services:
     depends_on:
       - db
     volumes:
-      - .:/usr/src/app
+      - ./web:/usr/src/app
       - /usr/src/app/node_modules
 
   db:

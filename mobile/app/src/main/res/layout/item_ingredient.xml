@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginHorizontal="4dp"
+    android:layout_marginVertical="2dp"
+    app:cardCornerRadius="12dp"
+    app:cardElevation="2dp"
+    app:strokeColor="@color/cor_borda"
+    app:strokeWidth="1dp"
+    app:cardBackgroundColor="@color/white">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:padding="12dp"
+        android:gravity="center_vertical">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tvIngredientName"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Chocolate"
+                android:textStyle="bold"
+                android:textSize="16sp"
+                android:textColor="@color/cor_principal" />
+
+            <TextView
+                android:id="@+id/tvIngredientDetails"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="400g usandos de 1kg"
+                android:textSize="12sp"
+                android:textColor="@color/cor_secundaria" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/tvIngredientCost"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="R$ 15,00"
+            android:textStyle="bold"
+            android:textColor="@color/primary"
+            android:layout_marginEnd="12dp" />
+
+        <ImageButton
+            android:id="@+id/btnRemoveIngredient"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:src="@android:drawable/ic_menu_delete"
+            app:tint="#C62828" />
+
+    </LinearLayout>
+</com.google.android.material.card.MaterialCardView>

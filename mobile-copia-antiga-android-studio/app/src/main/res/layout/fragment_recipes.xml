@@ -1,0 +1,271 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.coordinatorlayout.widget.CoordinatorLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/cor_fundo">
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:paddingBottom="80dp"
+        android:clipToPadding="false">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Gerenciar Receita"
+                android:textColor="@color/cor_principal"
+                android:textSize="22sp"
+                android:textStyle="bold"
+                android:layout_marginBottom="16dp"
+                android:gravity="center_horizontal"/>
+
+            <!-- Card de Dados Básicos -->
+            <com.google.android.material.card.MaterialCardView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                app:cardCornerRadius="12dp"
+                app:cardElevation="2dp"
+                app:strokeColor="@color/cor_borda"
+                app:strokeWidth="1dp"
+                android:layout_marginBottom="16dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@android:color/system_accent2_300"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <EditText
+                        android:id="@+id/etRecipeName"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/edittext_bg"
+                        android:hint="Nome da Receita (Ex: Trufa de Maracujá)"
+                        android:padding="12dp"
+                        android:textSize="14sp" />
+
+                    <Spinner
+                        android:id="@+id/spinnerCategory"
+                        android:layout_width="match_parent"
+                        android:layout_height="48dp"
+                        android:layout_marginTop="12dp"
+                        android:background="@drawable/edittext_bg" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- Card de Ingredientes -->
+            <com.google.android.material.card.MaterialCardView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                app:cardCornerRadius="12dp"
+                app:cardElevation="2dp"
+                app:strokeColor="@color/cor_borda"
+                app:strokeWidth="1dp"
+                android:layout_marginBottom="16dp">
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="16dp"
+                    android:background="@color/white">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Área 1: Ingredientes da Receita"
+                        android:textStyle="bold"
+                        android:textColor="@color/cor_principal"
+                        android:textSize="16sp"
+                        android:layout_marginBottom="12dp"/>
+
+                    <EditText
+                        android:id="@+id/etIngName"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:hint="Ingrediente (Ex: Chocolate Sicao)"
+                        android:background="@drawable/edittext_bg"
+                        android:padding="12dp"
+                        android:textSize="14sp"/>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:layout_marginTop="12dp">
+                        <EditText
+                            android:id="@+id/etIngPrice"
+                            android:layout_width="0dp"
+                            android:layout_weight="1"
+                            android:layout_height="wrap_content"
+                            android:hint="Preço (R$)"
+                            android:inputType="numberDecimal"
+                            android:background="@drawable/edittext_bg"
+                            android:padding="12dp"
+                            android:textSize="14sp"/>
+                        <View android:layout_width="8dp" android:layout_height="0dp"/>
+                        <EditText
+                            android:id="@+id/etIngWeight"
+                            android:layout_width="0dp"
+                            android:layout_weight="1"
+                            android:layout_height="wrap_content"
+                            android:hint="Peso Emb."
+                            android:inputType="numberDecimal"
+                            android:background="@drawable/edittext_bg"
+                            android:padding="12dp"
+                            android:textSize="14sp"/>
+                        <View android:layout_width="8dp" android:layout_height="0dp"/>
+                        <Spinner
+                            android:id="@+id/spinnerIngUnit"
+                            android:layout_width="80dp"
+                            android:layout_height="48dp"
+                            android:background="@drawable/edittext_bg"/>
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:layout_marginTop="12dp">
+                        <EditText
+                            android:id="@+id/etIngUsed"
+                            android:layout_width="0dp"
+                            android:layout_weight="1"
+                            android:layout_height="wrap_content"
+                            android:hint="Qtd Usada"
+                            android:inputType="numberDecimal"
+                            android:background="@drawable/edittext_bg"
+                            android:padding="12dp"
+                            android:textSize="14sp"/>
+                        <View android:layout_width="8dp" android:layout_height="0dp"/>
+                        <Spinner
+                            android:id="@+id/spinnerIngUnitUsed"
+                            android:layout_width="80dp"
+                            android:layout_height="48dp"
+                            android:background="@drawable/edittext_bg"/>
+                    </LinearLayout>
+
+                    <Button android:id="@+id/btnAddIngredient"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="Adicionar Ingrediente"
+                        android:textColor="@color/white"
+                        android:backgroundTint="@color/primary"
+                        android:layout_marginTop="16dp"
+                        style="@style/Widget.LaTrufa.Button"/>
+
+                    <androidx.recyclerview.widget.RecyclerView
+                        android:id="@+id/rvIngredients"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:minHeight="100dp" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- Card de Precificação Final -->
+            <com.google.android.material.card.MaterialCardView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                app:cardCornerRadius="12dp"
+                app:cardElevation="2dp"
+                app:strokeColor="@color/cor_borda"
+                app:strokeWidth="1dp"
+                app:cardBackgroundColor="@color/white">
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Área 2: Resumo e Precificação Final"
+                        android:textStyle="bold"
+                        android:textColor="@color/cor_principal"
+                        android:textSize="16sp"
+                        android:layout_marginBottom="12dp"/>
+
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+                        <EditText android:id="@+id/etHoursWorked" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:hint="Horas" android:inputType="numberDecimal" android:background="@drawable/edittext_bg" android:padding="12dp" android:textSize="14sp"/>
+                        <View android:layout_width="8dp" android:layout_height="0dp"/>
+                        <EditText android:id="@+id/etHourValue" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:hint="Valor/H" android:inputType="numberDecimal" android:background="@drawable/edittext_bg" android:padding="12dp" android:textSize="14sp"/>
+                    </LinearLayout>
+
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:layout_marginTop="8dp">
+                        <EditText android:id="@+id/etYield" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:hint="Rendimento" android:inputType="number" android:background="@drawable/edittext_bg" android:padding="12dp" android:textSize="14sp"/>
+                        <View android:layout_width="8dp" android:layout_height="0dp"/>
+                        <EditText android:id="@+id/etProfitMargin" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:hint="Lucro %" android:inputType="numberDecimal" android:background="@drawable/edittext_bg" android:padding="12dp" android:textSize="14sp"/>
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:layout_marginTop="16dp"
+                        android:background="#f9fafb"
+                        android:padding="12dp">
+                        <TextView android:id="@+id/tvResCustoIngredientes" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Custo Total Ingredientes: R$ 0,00" android:textColor="@color/cor_secundaria" android:layout_marginBottom="4dp"/>
+                        <TextView android:id="@+id/tvResMaoDeObra" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Mão de Obra: R$ 0,00" android:textColor="@color/cor_secundaria" android:layout_marginBottom="4dp"/>
+                        <TextView android:id="@+id/tvResCustoProducao" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Custo Produção: R$ 0,00" android:textColor="@color/cor_secundaria" android:layout_marginBottom="4dp"/>
+                        <TextView android:id="@+id/tvResPrecoUnidade" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Preço por Unidade: R$ 0,00" android:textColor="@color/cor_secundaria" android:layout_marginBottom="8dp"/>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:background="#fdf2f8"
+                            android:padding="16dp"
+                            android:gravity="center"
+                            android:orientation="vertical">
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="PREÇO DE VENDA SUGERIDO"
+                                android:textColor="@color/primary"
+                                android:textSize="10sp"
+                                android:textStyle="bold"
+                                android:letterSpacing="0.05"/>
+                            <TextView
+                                android:id="@+id/tvResPrecoVenda"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="R$ 0,00"
+                                android:textSize="28sp"
+                                android:textStyle="bold"
+                                android:textColor="@color/primary" />
+                        </LinearLayout>
+
+                        <com.github.mikephil.charting.charts.PieChart
+                            android:id="@+id/pieChartSales"
+                            android:layout_width="match_parent"
+                            android:layout_height="200dp"
+                            android:layout_marginTop="16dp" />
+                    </LinearLayout>
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+        </LinearLayout>
+    </ScrollView>
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btnSaveRecipe"
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:layout_gravity="bottom"
+        android:layout_margin="16dp"
+        android:text="Salvar Receita Atual"
+        android:textColor="@color/white"
+        app:cornerRadius="8dp"
+        android:backgroundTint="@color/cor_secundaria"
+        style="@style/Widget.LaTrufa.Button" />
+
+</androidx.coordinatorlayout.widget.CoordinatorLayout>

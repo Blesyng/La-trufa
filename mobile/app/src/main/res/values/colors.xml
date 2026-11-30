@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Cores extraídas do HTML original La-Doces -->
+    <color name="primary">#db2777</color> <!-- Rosa Destaque -->
+    <color name="primary_dark">#be185d</color> <!-- Rosa Escuro -->
+    <color name="accent">#db2777</color>
+
+    <color name="cor_fundo">#f9fafb</color>
+    <color name="cor_principal">#111827</color>
+    <color name="cor_secundaria">#4b5563</color>
+    <color name="cor_borda">#e5e7eb</color>
+
+    <color name="cor_sucesso">#10b981</color>
+    <color name="cor_erro">#ef4444</color>
+
+    <color name="white">#ffffff</color>
+    <color name="black">#111827</color>
+
+    <!-- Alias para compatibilidade -->
+    <color name="income">#10b981</color>
+    <color name="expense">#ef4444</color>
+    <color name="profit">#db2777</color>
+</resources>

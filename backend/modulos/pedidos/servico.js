@@ -16,14 +16,20 @@
  * hora da consulta. Nenhum dado pessoal vai para log nem para activity_logs.
  *
  * Dinheiro em centavos inteiros. Sinal calculado com BigInt e arredondado para cima (ceil).
+ *
+ * B8b (pagamentos, estados e estoque): toda escrita trava o pedido com SELECT ... FOR UPDATE, na
+ * mesma transação. O pago líquido é SEMPRE somado a partir da tabela payments (nunca por incremento).
+ * A baixa de insumos acontece na mesma transação da entrada em 'em_producao' (R-030); o estorno
+ * acontece uma vez no cancelamento (R-031, origem = id do pedido).
  */
 const motor = require('../../dominio/precificacao');
 const racional = require('../../dominio/precificacao/racional');
 const custo = require('../../servicos/custo');
 const { regraDeNegocio } = require('../../utils/http');
 const { idDoParametro } = require('../../middlewares/tenant');
-const { precoParaCentavos } = require('../../utils/quantidade');
+const { precoParaCentavos, formatarMilesimos } = require('../../utils/quantidade');
 const { percentualValido } = require('../receitas/servico');
+const estoque = require('../estoque/servico');
 
 const CANAIS = Object.freeze(['balcao', 'loja', 'whatsapp', 'ifood', '99food', 'manual']);
 const STATUS = Object.freeze(['recebido', 'sinal_pago', 'em_producao', 'pronto', 'entregue', 'cancelado']);
@@ -85,6 +91,58 @@ const MSG_PERMISSAO = 'Permissão insuficiente';
 const MSG_SEM_CAMPOS = 'Nada para alterar.';
 const MSG_EDICAO_BLOQUEADA = 'Pedido não pode mais ser alterado: só enquanto estiver recebido.';
 const MSG_CALCULO = 'Não foi possível calcular o custo da receita: confira os insumos.';
+
+// B8b: pagamentos, estados, cancelamento e estoque.
+const TIPOS_PAGAMENTO = Object.freeze(['sinal', 'saldo', 'reembolso']);
+const FORMAS_PAGAMENTO = Object.freeze(['pix', 'dinheiro', 'cartao', 'transferencia', 'outro']);
+const CAMPOS_PAGAMENTO = Object.freeze(['tipo', 'forma', 'valor', 'chave_idempotencia']);
+const CAMPOS_STATUS = Object.freeze(['para', 'motivo']);
+const CAMPOS_CANCELAR = Object.freeze(['motivo']);
+const CHAVE_MIN = 8;
+const CHAVE_MAX = 80;
+const MOTIVO_CANCELAMENTO_MIN = 3;
+const MOTIVO_MAX = 300;
+const ORIGEM_PEDIDO = 'pedido';
+// Campos que só owner e manager veem (R-085). Staff recebe a resposta sem essas chaves.
+const CAMPOS_CUSTO_PEDIDO = Object.freeze(['custo_total_centavos', 'lucro_centavos', 'custo_conhecido']);
+const CAMPOS_CUSTO_ITEM = Object.freeze(['custo_unitario_centavos', 'custo_total_centavos', 'custo_conhecido']);
+const CAMPOS_CUSTO_OPCAO = Object.freeze(['custo_adicional_centavos']);
+// Transições permitidas. Cancelar não está aqui: tem rota própria. Final = sem saída.
+const TRANSICOES = Object.freeze({
+  recebido: Object.freeze(['sinal_pago', 'em_producao']),
+  sinal_pago: Object.freeze(['em_producao']),
+  em_producao: Object.freeze(['pronto']),
+  pronto: Object.freeze(['entregue']),
+  entregue: Object.freeze([]),
+  cancelado: Object.freeze([]),
+});
+const ESTADOS_FINAIS = Object.freeze(['entregue', 'cancelado']);
+const ROTULOS = Object.freeze({
+  recebido: 'recebido',
+  sinal_pago: 'sinal pago',
+  em_producao: 'em produção',
+  pronto: 'pronto',
+  entregue: 'entregue',
+  cancelado: 'cancelado',
+});
+const MSG_TIPO_PAGAMENTO = 'Tipo de pagamento inválido: use sinal, saldo ou reembolso.';
+const MSG_FORMA_PAGAMENTO = 'Forma de pagamento inválida: use pix, dinheiro, cartao, transferencia ou outro.';
+const MSG_VALOR = 'Valor inválido: informe em reais, como texto e maior que zero (ex.: "12,50").';
+const MSG_CHAVE = 'Chave de idempotência obrigatória: texto de 8 a 80 caracteres.';
+const MSG_CHAVE_CONFLITO = 'Chave de idempotência já usada com outros dados.';
+const MSG_PAGAMENTO_CANCELADO = 'Pedido cancelado só aceita reembolso.';
+const MSG_EXCESSO_SALDO = 'Valor maior que o saldo';
+const MSG_EXCESSO_PAGO = 'Valor maior que o pago';
+const MSG_STATUS = 'Status inválido.';
+const MSG_MOTIVO_STATUS = 'Motivo inválido: use texto de até 300 caracteres.';
+const MSG_MOTIVO_CANCELAMENTO = 'Motivo do cancelamento: texto de 3 a 300 caracteres.';
+const MSG_USE_CANCELAMENTO = 'Para cancelar o pedido, use a opção de cancelamento.';
+const MSG_PEDIDO_FINAL = 'Pedido finalizado não pode mudar de status.';
+const MSG_SINAL_PENDENTE = 'Sinal pendente';
+const MSG_PAGAMENTO_PENDENTE = 'Pagamento pendente';
+const MSG_CANCELAR_ENTREGUE = 'Pedido entregue não pode ser cancelado.';
+const MSG_ESTOQUE_FALTA = 'Estoque insuficiente para produzir:';
+const MSG_TRANSICAO = (de, para) => `Não é possível mudar de "${ROTULOS[de]}" para "${ROTULOS[para]}".`;
 
 // ---------------------------------------------------------------------------
 // Validação e conversões puras
@@ -452,7 +510,7 @@ async function montarPedido(q, organizationId, id) {
   );
   const { rows: historico } = await q.query(
     `SELECT de, para, por, motivo, created_at
-       FROM order_status_history WHERE organization_id = $1 AND order_id = $2 ORDER BY created_at, id`,
+       FROM order_status_history WHERE organization_id = $1 AND order_id = $2 ORDER BY id`,
     [organizationId, id]
   );
 
@@ -628,7 +686,7 @@ async function criarPedido(pool, organizationId, corpo, { usuarioId = null, pape
       acao: 'pedido_criado',
       detalhes: { pedido_id: pedidoId, numero, total_centavos: total },
     });
-    return montarPedido(cliente, organizationId, pedidoId);
+    return montarVisivel(cliente, organizationId, pedidoId, papel);
   });
 }
 
@@ -733,8 +791,9 @@ async function listarPedidos(pool, organizationId, consulta) {
   };
 }
 
-async function buscarPedido(pool, organizationId, id) {
-  return montarPedido(pool, organizationId, id);
+async function buscarPedido(pool, organizationId, id, { papel } = {}) {
+  const pedido = await montarPedido(pool, organizationId, id);
+  return pedido && aplicarVisibilidade(pedido, ehGestao(papel));
 }
 
 /**
@@ -802,15 +861,464 @@ async function atualizarPedido(pool, organizationId, id, corpo, { usuarioId = nu
       acao: 'pedido_alterado',
       detalhes: { pedido_id: id, campos },
     });
-    return montarPedido(cliente, organizationId, id);
+    return montarVisivel(cliente, organizationId, id, papel);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// B8b: visibilidade de custo (R-085)
+// ---------------------------------------------------------------------------
+
+/** Custo e lucro só para owner e manager. Staff e papel desconhecido não recebem nenhum campo de custo. */
+function ehGestao(papel) {
+  return papel === 'owner' || papel === 'manager';
+}
+
+/**
+ * Remove os campos de custo (pedido e itens/opções) quando quem pede não é gestão. Remove a CHAVE,
+ * não põe null: o campo não existe na resposta de staff.
+ */
+function aplicarVisibilidade(pedido, verCusto) {
+  if (verCusto) return pedido;
+  return {
+    ...semCampos(pedido, CAMPOS_CUSTO_PEDIDO),
+    itens: pedido.itens.map((item) => ({
+      ...semCampos(item, CAMPOS_CUSTO_ITEM),
+      opcoes: item.opcoes.map((opcao) => semCampos(opcao, CAMPOS_CUSTO_OPCAO)),
+    })),
+  };
+}
+
+function semCampos(objeto, campos) {
+  const copia = { ...objeto };
+  for (const campo of campos) delete copia[campo];
+  return copia;
+}
+
+/** Pedido já na forma de resposta para o papel de quem pediu. */
+async function montarVisivel(q, organizationId, id, papel) {
+  return aplicarVisibilidade(await montarPedido(q, organizationId, id), ehGestao(papel));
+}
+
+// ---------------------------------------------------------------------------
+// B8b: trava, pago líquido e gravação comum
+// ---------------------------------------------------------------------------
+
+/** Pedido da loja travado até o fim da transação (FOR UPDATE). Outra loja ou inexistente: 404. */
+async function travarPedido(q, organizationId, id) {
+  const { rows } = await q.query(
+    `SELECT id, status, total_centavos, sinal_exigido_centavos
+       FROM orders WHERE id = $1 AND organization_id = $2 FOR UPDATE`,
+    [id, organizationId]
+  );
+  if (!rows[0]) throw regraDeNegocio(MSG_NAO_ENCONTRADO, 404);
+  return {
+    id: Number(rows[0].id),
+    status: rows[0].status,
+    total: Number(rows[0].total_centavos),
+    sinal_exigido: Number(rows[0].sinal_exigido_centavos),
+  };
+}
+
+/** Pago líquido = soma de sinal e saldo, menos a soma de reembolsos. Sempre somado do banco. */
+async function somaPagamentos(q, organizationId, pedidoId) {
+  const { rows } = await q.query(
+    `SELECT COALESCE(SUM(CASE WHEN tipo = 'reembolso' THEN -valor_centavos ELSE valor_centavos END), 0)::text AS pago
+       FROM payments WHERE organization_id = $1 AND order_id = $2`,
+    [organizationId, pedidoId]
+  );
+  return Number(rows[0].pago);
+}
+
+async function gravarPago(q, organizationId, pedidoId, pago) {
+  await q.query(
+    'UPDATE orders SET pago_centavos = $3, updated_at = now() WHERE id = $1 AND organization_id = $2',
+    [pedidoId, organizationId, pago]
+  );
+}
+
+/** Uma única escrita de mudança de status: pedido, histórico e log. Chamar com o pedido travado. */
+async function registrarTransicao(q, { organizationId, pedidoId, de, para, usuarioId, motivo, acao = 'pedido_status' }) {
+  await q.query('UPDATE orders SET status = $3, updated_at = now() WHERE id = $1 AND organization_id = $2', [
+    pedidoId, organizationId, para,
+  ]);
+  await q.query(
+    `INSERT INTO order_status_history (organization_id, order_id, de, para, por, motivo)
+     VALUES ($1, $2, $3, $4, $5, $6)`,
+    [organizationId, pedidoId, de, para, usuarioId, motivo]
+  );
+  await registrarAtividade(q, {
+    organizationId,
+    usuarioId,
+    acao,
+    detalhes: { pedido_id: pedidoId, de, para },
+  });
+}
+
+/** Texto opcional: ausente ou vazio = null. Passa do limite = 400. */
+function parseTextoOpcional(valor) {
+  if (valor === undefined || valor === null) return null;
+  if (typeof valor !== 'string' || valor.trim().length > MOTIVO_MAX) throw regraDeNegocio(MSG_MOTIVO_STATUS);
+  const texto = valor.trim();
+  return texto === '' ? null : texto;
+}
+
+/** Campo fora da lista é 400 (nunca gravado). Usado em pagamento, status e cancelamento. */
+function recusarCamposNaoListados(obj, permitidos) {
+  for (const chave of Object.keys(obj)) {
+    if (!permitidos.includes(chave)) throw regraDeNegocio(MSG_CAMPO_NAO_PERMITIDO);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// B8b: pagamentos
+// ---------------------------------------------------------------------------
+
+/**
+ * Corpo do pagamento: tipo, forma, valor (texto em reais) e chave de idempotência. Número JSON no
+ * valor é 400 (precoParaCentavos só aceita texto). Valor precisa ser maior que zero.
+ */
+function parsePagamento(corpo) {
+  const obj = objetoSimples(corpo);
+  if (!obj) throw regraDeNegocio(MSG_DADOS);
+  recusarCamposNaoListados(obj, CAMPOS_PAGAMENTO);
+  if (!TIPOS_PAGAMENTO.includes(obj.tipo)) throw regraDeNegocio(MSG_TIPO_PAGAMENTO);
+  if (!FORMAS_PAGAMENTO.includes(obj.forma)) throw regraDeNegocio(MSG_FORMA_PAGAMENTO);
+  if (typeof obj.valor !== 'string') throw regraDeNegocio(MSG_VALOR);
+  const valor = precoParaCentavos(obj.valor);
+  if (valor === null || valor <= 0) throw regraDeNegocio(MSG_VALOR);
+  const chave = obj.chave_idempotencia;
+  if (typeof chave !== 'string' || chave.length < CHAVE_MIN || chave.length > CHAVE_MAX) {
+    throw regraDeNegocio(MSG_CHAVE);
+  }
+  return { tipo: obj.tipo, forma: obj.forma, valor, chave };
+}
+
+function formatarPagamento(linha) {
+  return {
+    id: Number(linha.id),
+    tipo: linha.tipo,
+    forma: linha.forma,
+    valor_centavos: Number(linha.valor_centavos),
+    created_at: linha.created_at,
+  };
+}
+
+/**
+ * Registra um pagamento (sinal, saldo ou reembolso) numa única transação com o pedido travado.
+ * Idempotência: a mesma chave com os mesmos dados devolve { repetido: true } sem gravar; com dados
+ * diferentes, 409. Ao atingir o sinal exigido, um pedido 'recebido' passa sozinho para 'sinal_pago'.
+ */
+async function registrarPagamento(pool, organizationId, pedidoId, corpo, { usuarioId = null, papel } = {}) {
+  const entrada = parsePagamento(corpo);
+  if (entrada.tipo === 'reembolso' && !ehGestao(papel)) throw regraDeNegocio(MSG_PERMISSAO, 403);
+
+  return emTransacao(pool, async (cliente) => {
+    const pedido = await travarPedido(cliente, organizationId, pedidoId);
+
+    const { rows: mesmaChave } = await cliente.query(
+      `SELECT id, order_id, tipo, forma, valor_centavos, created_at
+         FROM payments WHERE organization_id = $1 AND chave_idempotencia = $2`,
+      [organizationId, entrada.chave]
+    );
+    if (mesmaChave[0]) {
+      const existente = mesmaChave[0];
+      const mesmosDados = Number(existente.order_id) === pedidoId
+        && existente.tipo === entrada.tipo
+        && existente.forma === entrada.forma
+        && Number(existente.valor_centavos) === entrada.valor;
+      if (!mesmosDados) throw regraDeNegocio(MSG_CHAVE_CONFLITO, 409);
+      return { repetido: true, pagamento: formatarPagamento(existente) };
+    }
+
+    if (pedido.status === 'cancelado' && entrada.tipo !== 'reembolso') {
+      throw regraDeNegocio(MSG_PAGAMENTO_CANCELADO, 409);
+    }
+    const pagoAntes = await somaPagamentos(cliente, organizationId, pedidoId);
+    const ehReembolso = entrada.tipo === 'reembolso';
+    if (ehReembolso && entrada.valor > pagoAntes) throw regraDeNegocio(MSG_EXCESSO_PAGO, 409);
+    if (!ehReembolso && pagoAntes + entrada.valor > pedido.total) throw regraDeNegocio(MSG_EXCESSO_SALDO, 409);
+
+    let linha;
+    try {
+      const { rows } = await cliente.query(
+        `INSERT INTO payments
+           (organization_id, order_id, tipo, forma, valor_centavos, chave_idempotencia, registrado_por)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         RETURNING id, tipo, forma, valor_centavos, created_at`,
+        [organizationId, pedidoId, entrada.tipo, entrada.forma, entrada.valor, entrada.chave, usuarioId]
+      );
+      linha = rows[0];
+    } catch (erro) {
+      // Dois pedidos diferentes com a mesma chave na mesma loja: a trava única decide.
+      if (erro.code === '23505') throw regraDeNegocio(MSG_CHAVE_CONFLITO, 409);
+      throw erro;
+    }
+
+    const pagoDepois = pagoAntes + (ehReembolso ? -entrada.valor : entrada.valor);
+    await gravarPago(cliente, organizationId, pedidoId, pagoDepois);
+    await registrarAtividade(cliente, {
+      organizationId,
+      usuarioId,
+      acao: 'pagamento_registrado',
+      detalhes: { pedido_id: pedidoId, tipo: entrada.tipo, forma: entrada.forma, valor_centavos: entrada.valor },
+    });
+
+    if (pedido.status === 'recebido' && pedido.sinal_exigido > 0 && pagoDepois >= pedido.sinal_exigido) {
+      await registrarTransicao(cliente, {
+        organizationId,
+        pedidoId,
+        de: 'recebido',
+        para: 'sinal_pago',
+        usuarioId,
+        motivo: 'Sinal atingido pelo pagamento',
+      });
+    }
+
+    return {
+      repetido: false,
+      pagamento: formatarPagamento(linha),
+      pedido: await montarVisivel(cliente, organizationId, pedidoId, papel),
+    };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// B8b: baixa de estoque (R-030 e R-031)
+// ---------------------------------------------------------------------------
+
+/** Meio para cima, a 3 casas, de uma fração positiva. Devolve milésimos BigInt (um único arredondamento). */
+function arredondarMilesimos(fracao) {
+  return (2n * fracao.n * 1000n + fracao.d) / (2n * fracao.d);
+}
+
+/** Falta em milésimos como texto para a mensagem ('60', '0,5'). */
+function formatarFalta(milesimos) {
+  return Number(formatarMilesimos(milesimos)).toLocaleString('pt-BR', { maximumFractionDigits: 3 });
+}
+
+/**
+ * Necessidade de insumos do pedido, por (insumo, unidade da receita). Para cada item com produto
+ * que tem receita: quantidade × (1 + perda%) × quantidade do item ÷ rendimento, em fração exata.
+ * A soma é feita ANTES do arredondamento, que acontece uma vez por grupo, a 3 casas, na unidade
+ * do recipe_item. Grupo que arredonda para zero não entra.
+ */
+async function necessidadesDoPedido(q, organizationId, pedidoId) {
+  const { rows: linhas } = await q.query(
+    `SELECT oi.quantidade, p.receita_id
+       FROM order_items oi
+       JOIN products p ON p.id = oi.product_id AND p.organization_id = oi.organization_id
+      WHERE oi.organization_id = $1 AND oi.order_id = $2 AND p.receita_id IS NOT NULL
+      ORDER BY oi.id`,
+    [organizationId, pedidoId]
+  );
+  if (linhas.length === 0) return [];
+
+  const ctx = await custo.carregarContexto(q, organizationId, linhas.map((l) => Number(l.receita_id)));
+  const acumulado = new Map();
+  for (const linha of linhas) {
+    const receitaId = Number(linha.receita_id);
+    const receita = ctx.receitas.get(receitaId);
+    if (!receita) continue;
+    const rendimento = racional.decimal(String(receita.rendimento_unidades), 'Rendimento');
+    for (const ri of ctx.itens.get(receitaId) ?? []) {
+      const usada = racional.decimal(String(ri.quantidade), 'Quantidade da receita');
+      const perda = racional.decimal(String(ri.perda_percentual), 'Perda');
+      const fator = racional.soma(racional.criar(1n), racional.divide(perda, racional.criar(100n)));
+      const necessaria = racional.divide(
+        racional.produto(usada, fator, racional.criar(BigInt(linha.quantidade))),
+        rendimento
+      );
+      const chave = `${ri.ingredient_id}|${ri.unidade}`;
+      const atual = acumulado.get(chave) ?? {
+        insumoId: Number(ri.ingredient_id),
+        unidade: ri.unidade,
+        total: racional.criar(0n),
+      };
+      atual.total = racional.soma(atual.total, necessaria);
+      acumulado.set(chave, atual);
+    }
+  }
+
+  const grupos = [];
+  for (const g of acumulado.values()) {
+    const milesimos = arredondarMilesimos(g.total);
+    if (milesimos === 0n) continue;
+    grupos.push({ insumoId: g.insumoId, unidade: g.unidade, quantidade: formatarMilesimos(milesimos) });
+  }
+  return grupos;
+}
+
+/** Há baixa desta origem ainda sem estorno? (Pedido que nunca produziu não tem baixa.) */
+async function temBaixaDoPedido(q, organizationId, pedidoId) {
+  const { rows } = await q.query(
+    `SELECT 1 FROM stock_movements
+      WHERE organization_id = $1 AND origem_tipo = $2 AND origem_id = $3 AND tipo IN ('consumo', 'venda')
+      LIMIT 1`,
+    [organizationId, ORIGEM_PEDIDO, pedidoId]
+  );
+  return rows.length > 0;
+}
+
+/**
+ * Baixa os insumos do pedido na transação do status 'em_producao'. Trava os insumos e confere o
+ * saldo ANTES de gravar qualquer movimento: se faltar algum, 409 listando os insumos pelo nome
+ * (a transação inteira é desfeita pelo chamador). Produto sem receita não baixa nada.
+ */
+async function darBaixaDeEstoque(cliente, organizationId, pedidoId, usuarioId) {
+  const grupos = await necessidadesDoPedido(cliente, organizationId, pedidoId);
+  if (grupos.length === 0) return;
+
+  const travados = await estoque.travarInsumos(cliente, organizationId, grupos.map((g) => g.insumoId));
+  const itens = grupos.map((g) => {
+    const insumo = travados.get(g.insumoId);
+    return {
+      insumoId: g.insumoId,
+      unidade: g.unidade,
+      quantidade: g.quantidade,
+      base: estoque.milesimosDaBase(g.quantidade, g.unidade, insumo.unidade_base),
+    };
+  });
+
+  const necessarioPorInsumo = new Map();
+  for (const it of itens) {
+    necessarioPorInsumo.set(it.insumoId, (necessarioPorInsumo.get(it.insumoId) ?? 0n) + it.base);
+  }
+  const faltas = [];
+  for (const [insumoId, necessario] of necessarioPorInsumo) {
+    const saldo = await estoque.saldoDe(cliente, organizationId, 'insumo', insumoId);
+    if (saldo < necessario) {
+      const insumo = travados.get(insumoId);
+      faltas.push(`${insumo.nome} (faltam ${formatarFalta(necessario - saldo)} ${insumo.unidade_base})`);
+    }
+  }
+  if (faltas.length > 0) {
+    const { rows } = await cliente.query(
+      'SELECT permite_negativo FROM stock_settings WHERE organization_id = $1',
+      [organizationId]
+    );
+    if (!(rows[0] && rows[0].permite_negativo === true)) {
+      throw regraDeNegocio(`${MSG_ESTOQUE_FALTA} ${faltas.join(', ')}.`, 409);
+    }
+  }
+
+  await estoque.baixarInsumos(cliente, organizationId, {
+    origemTipo: ORIGEM_PEDIDO,
+    origemId: pedidoId,
+    itens: itens.map((it) => ({ insumoId: it.insumoId, quantidade: it.quantidade, unidade: it.unidade })),
+    criadoPor: usuarioId,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// B8b: máquina de estados
+// ---------------------------------------------------------------------------
+
+/**
+ * Muda o status. Ordem das checagens: mesmo status = repetido (200, sem efeito); cancelar por esta
+ * rota = 409; estado final = 409; transição fora da tabela = 409; regras de pagamento = 409.
+ * Entrar em 'em_producao' baixa o estoque na mesma transação.
+ */
+async function mudarStatusPedido(pool, organizationId, pedidoId, corpo, { usuarioId = null, papel } = {}) {
+  const obj = objetoSimples(corpo);
+  if (!obj) throw regraDeNegocio(MSG_DADOS);
+  recusarCamposNaoListados(obj, CAMPOS_STATUS);
+  const para = obj.para;
+  if (typeof para !== 'string' || !STATUS.includes(para)) throw regraDeNegocio(MSG_STATUS);
+  const motivo = parseTextoOpcional(obj.motivo);
+
+  return emTransacao(pool, async (cliente) => {
+    const pedido = await travarPedido(cliente, organizationId, pedidoId);
+    const de = pedido.status;
+
+    if (de === para) return { repetido: true, pedido: await montarVisivel(cliente, organizationId, pedidoId, papel) };
+    if (para === 'cancelado') throw regraDeNegocio(MSG_USE_CANCELAMENTO, 409);
+    if (ESTADOS_FINAIS.includes(de)) throw regraDeNegocio(MSG_PEDIDO_FINAL, 409);
+    if (!TRANSICOES[de].includes(para)) throw regraDeNegocio(MSG_TRANSICAO(de, para), 409);
+
+    const pago = await somaPagamentos(cliente, organizationId, pedidoId);
+    if (para === 'sinal_pago' || para === 'em_producao') {
+      if (pago < pedido.sinal_exigido) throw regraDeNegocio(MSG_SINAL_PENDENTE, 409);
+    }
+    if (para === 'entregue' && pago < pedido.total) throw regraDeNegocio(MSG_PAGAMENTO_PENDENTE, 409);
+    if (para === 'em_producao') await darBaixaDeEstoque(cliente, organizationId, pedidoId, usuarioId);
+
+    await gravarPago(cliente, organizationId, pedidoId, pago);
+    await registrarTransicao(cliente, { organizationId, pedidoId, de, para, usuarioId, motivo });
+    return { repetido: false, pedido: await montarVisivel(cliente, organizationId, pedidoId, papel) };
+  });
+}
+
+/**
+ * Cancela o pedido (owner e manager). Não reembolsa: devolve o pago líquido como
+ * reembolso_pendente_centavos. Se o pedido chegou a produzir, estorna a baixa UMA vez.
+ */
+async function cancelarPedido(pool, organizationId, pedidoId, corpo, { usuarioId = null, papel } = {}) {
+  if (!ehGestao(papel)) throw regraDeNegocio(MSG_PERMISSAO, 403);
+  const obj = objetoSimples(corpo);
+  if (!obj) throw regraDeNegocio(MSG_DADOS);
+  recusarCamposNaoListados(obj, CAMPOS_CANCELAR);
+  const motivo = typeof obj.motivo === 'string' ? obj.motivo.trim() : '';
+  if (motivo.length < MOTIVO_CANCELAMENTO_MIN || motivo.length > MOTIVO_MAX) {
+    throw regraDeNegocio(MSG_MOTIVO_CANCELAMENTO);
+  }
+
+  return emTransacao(pool, async (cliente) => {
+    const pedido = await travarPedido(cliente, organizationId, pedidoId);
+    const pago = await somaPagamentos(cliente, organizationId, pedidoId);
+
+    if (pedido.status === 'cancelado') {
+      return {
+        repetido: true,
+        reembolso_pendente_centavos: pago,
+        pedido: await montarVisivel(cliente, organizationId, pedidoId, papel),
+      };
+    }
+    if (pedido.status === 'entregue') throw regraDeNegocio(MSG_CANCELAR_ENTREGUE, 409);
+
+    if (await temBaixaDoPedido(cliente, organizationId, pedidoId)) {
+      await estoque.estornarOrigem(cliente, organizationId, {
+        origemTipo: ORIGEM_PEDIDO,
+        origemId: pedidoId,
+        criadoPor: usuarioId,
+      });
+    }
+
+    await gravarPago(cliente, organizationId, pedidoId, pago);
+    await cliente.query(
+      'UPDATE orders SET cancelado_motivo = $3 WHERE id = $1 AND organization_id = $2',
+      [pedidoId, organizationId, motivo]
+    );
+    await registrarTransicao(cliente, {
+      organizationId,
+      pedidoId,
+      de: pedido.status,
+      para: 'cancelado',
+      usuarioId,
+      motivo,
+      acao: 'pedido_cancelado',
+    });
+    return {
+      repetido: false,
+      reembolso_pendente_centavos: pago,
+      pedido: await montarVisivel(cliente, organizationId, pedidoId, papel),
+    };
   });
 }
 
 module.exports = {
   CANAIS,
   STATUS,
+  TRANSICOES,
   MSG_DADOS,
   MSG_NAO_ENCONTRADO,
+  registrarPagamento,
+  mudarStatusPedido,
+  cancelarPedido,
+  // Puras (testadas direto)
+  arredondarMilesimos,
+  aplicarVisibilidade,
+  parsePagamento,
   // Puras (testadas direto)
   sinalExigido,
   calcularLinha,

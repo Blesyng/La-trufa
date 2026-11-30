@@ -1,0 +1,11 @@
+# Frontend La-Doces com dist PRÉ-COMPILADO (uso na tv box ARM, sem npm ci/vite).
+# O dist/ é gerado no notebook (scripts/deploy-tvbox.sh) e enviado por rsync.
+# Versão do nginx igual à já baixada na box (evita pull).
+# O .dockerignore do frontend NÃO exclui dist (builder clássico da box ignora Dockerfile.dockerignore).
+FROM nginx:1.27-alpine
+
+COPY dist /usr/share/nginx/html
+COPY nginx.conf /etc/nginx/conf.d/default.conf
+
+EXPOSE 80
+CMD ["nginx", "-g", "daemon off;"]

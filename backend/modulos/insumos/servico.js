@@ -61,9 +61,18 @@ const LIMITE_MILESIMOS_BASE = 10n ** 14n - 1n;
 
 // Colunas devolvidas pela API. organization_id nunca sai daqui.
 const COLUNAS = [
-  'id', 'nome', 'unidade_base', 'tamanho_embalagem_base', 'preco_embalagem_centavos',
+  'id', 'nome', 'tipo', 'unidade_base', 'tamanho_embalagem_base', 'preco_embalagem_centavos',
   'alergenos', 'estoque_minimo_base', 'ativo', 'created_at', 'updated_at',
 ].join(', ');
+
+// Saldo atual em milésimos da unidade base: soma do livro-razão de estoque (módulo estoque).
+const SQL_SALDO = `COALESCE((SELECT SUM(sm.delta_milesimos) FROM stock_movements sm
+  WHERE sm.organization_id = ingredients.organization_id AND sm.item_tipo = 'insumo'
+    AND sm.item_id = ingredients.id), 0)`;
+// Estoque baixo: há mínimo cadastrado e o saldo é menor ou igual a ele (v1.2: "atual <= mínimo").
+const SQL_ESTOQUE_BAIXO = `(estoque_minimo_base > 0 AND ${SQL_SALDO} <= estoque_minimo_base * 1000)`;
+
+const TIPOS = Object.freeze(['ingrediente', 'embalagem']);
 
 // ---------------------------------------------------------------------------
 // Conversões puras
@@ -174,6 +183,10 @@ function validarCorpo(corpo, { criacao }) {
   if (criacao || 'embalagem' in obj) dados.embalagem = validarEmbalagem(obj.embalagem);
   if (criacao || 'preco' in obj) dados.preco_embalagem_centavos = validarPreco(obj.preco);
   if ('alergenos' in obj) dados.alergenos = validarAlergenos(obj.alergenos);
+  if ('tipo' in obj) {
+    if (!TIPOS.includes(obj.tipo)) throw regraDeNegocio('Tipo inválido: use ingrediente ou embalagem.');
+    dados.tipo = obj.tipo;
+  }
   if ('estoque_minimo' in obj) dados.estoque_minimo = validarEstoqueMinimo(obj.estoque_minimo);
   if (!criacao && 'ativo' in obj) {
     if (typeof obj.ativo !== 'boolean') throw regraDeNegocio(MSG_DADOS);
@@ -224,6 +237,20 @@ function validarConsulta(query = {}) {
     incluirInativos = query.incluir_inativos === 'true';
   }
 
+  let tipo = null;
+  if (query.tipo !== undefined) {
+    if (!TIPOS.includes(query.tipo)) throw regraDeNegocio('Tipo inválido.');
+    tipo = query.tipo;
+  }
+
+  let estoqueBaixo = false;
+  if (query.estoque_baixo !== undefined) {
+    if (query.estoque_baixo !== 'true' && query.estoque_baixo !== 'false') {
+      throw regraDeNegocio('Parâmetro estoque_baixo inválido.');
+    }
+    estoqueBaixo = query.estoque_baixo === 'true';
+  }
+
   return {
     q: q || null,
     page,
@@ -231,6 +258,8 @@ function validarConsulta(query = {}) {
     ordem,
     direcao,
     incluirInativos,
+    tipo,
+    estoqueBaixo,
   };
 }
 
@@ -262,15 +291,21 @@ async function insumoEmUso(cliente, id, organizationId) {
 function montarIngrediente(linha) {
   const tamanhoMilesimos = milesimosDeTexto(linha.tamanho_embalagem_base);
   const precoCentavos = Number(linha.preco_embalagem_centavos);
+  // Saldo e alerta só vêm quando a consulta calculou o saldo (listagem e detalhe).
+  const comSaldo = linha.saldo_milesimos !== undefined;
+  const saldo = comSaldo ? BigInt(linha.saldo_milesimos) : 0n;
+  const minimo = milesimosDeTexto(linha.estoque_minimo_base);
   return {
     id: Number(linha.id),
     nome: linha.nome,
+    tipo: linha.tipo,
     unidade_base: linha.unidade_base,
     tamanho_embalagem_base: Number(linha.tamanho_embalagem_base),
     preco_embalagem_centavos: precoCentavos,
     custo_por_unidade_base: custoPorUnidadeBase(precoCentavos, tamanhoMilesimos),
     alergenos: [...linha.alergenos],
     estoque_minimo_base: Number(linha.estoque_minimo_base),
+    ...(comSaldo ? { saldo_base: Number(saldo) / 1000, estoque_baixo: minimo > 0n && saldo <= minimo } : {}),
     ativo: linha.ativo,
     created_at: linha.created_at,
     updated_at: linha.updated_at,
@@ -325,12 +360,14 @@ function ehNomeDuplicado(erro) {
 
 /** Lista paginada. Devolve { items, total, page, limit }. */
 async function listarInsumos(pool, organizationId, consulta) {
-  const { q, page, limit, ordem, direcao, incluirInativos } = consulta;
+  const { q, page, limit, ordem, direcao, incluirInativos, tipo = null, estoqueBaixo = false } = consulta;
   const padraoBusca = q ? `%${escaparLike(q)}%` : null;
   const filtro = `organization_id = $1
                   AND ($2::boolean OR ativo)
-                  AND ($3::text IS NULL OR nome ILIKE $3 ESCAPE '!')`;
-  const parametros = [organizationId, incluirInativos, padraoBusca];
+                  AND ($3::text IS NULL OR nome ILIKE $3 ESCAPE '!')
+                  AND ($4::text IS NULL OR tipo = $4)
+                  AND (NOT $5::boolean OR ${SQL_ESTOQUE_BAIXO})`;
+  const parametros = [organizationId, incluirInativos, padraoBusca, tipo, estoqueBaixo];
 
   const { rows: contagem } = await pool.query(
     `SELECT count(*)::int AS total FROM ingredients WHERE ${filtro}`,
@@ -339,9 +376,9 @@ async function listarInsumos(pool, organizationId, consulta) {
   // ORDENACOES[ordem] vem de uma lista fixa (validada em validarConsulta), nunca da entrada crua.
   const ordenacao = `${ORDENACOES[ordem]} ${direcao === 'desc' ? 'DESC' : 'ASC'}, id ASC`;
   const { rows } = await pool.query(
-    `SELECT ${COLUNAS} FROM ingredients WHERE ${filtro}
+    `SELECT ${COLUNAS}, ${SQL_SALDO} AS saldo_milesimos FROM ingredients WHERE ${filtro}
      ORDER BY ${ordenacao}
-     LIMIT $4 OFFSET $5`,
+     LIMIT $6 OFFSET $7`,
     [...parametros, limit, (page - 1) * limit]
   );
   return { items: rows.map(montarIngrediente), total: contagem[0].total, page, limit };
@@ -350,7 +387,7 @@ async function listarInsumos(pool, organizationId, consulta) {
 /** Um insumo da loja, ou null (outra loja também devolve null). */
 async function buscarInsumo(pool, organizationId, id) {
   const { rows } = await pool.query(
-    `SELECT ${COLUNAS} FROM ingredients WHERE id = $1 AND organization_id = $2`,
+    `SELECT ${COLUNAS}, ${SQL_SALDO} AS saldo_milesimos FROM ingredients WHERE id = $1 AND organization_id = $2`,
     [id, organizationId]
   );
   return rows[0] ? montarIngrediente(rows[0]) : null;
@@ -374,8 +411,8 @@ async function criarInsumo(pool, organizationId, corpo, usuarioId) {
       const { rows } = await cliente.query(
         `INSERT INTO ingredients
            (organization_id, nome, unidade_base, tamanho_embalagem_base,
-            preco_embalagem_centavos, alergenos, estoque_minimo_base)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
+            preco_embalagem_centavos, alergenos, estoque_minimo_base, tipo)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
          RETURNING ${COLUNAS}`,
         [
           organizationId,
@@ -385,6 +422,7 @@ async function criarInsumo(pool, organizationId, corpo, usuarioId) {
           dados.preco_embalagem_centavos,
           dados.alergenos ?? [],
           formatarMilesimos(estoqueMilesimos),
+          dados.tipo ?? 'ingrediente',
         ]
       );
       linha = rows[0];
@@ -440,6 +478,7 @@ async function atualizarInsumo(pool, organizationId, id, corpo, usuarioId, { emU
       alergenos: dados.alergenos ?? atual.alergenos,
       estoque: dados.estoque_minimo ? dados.estoque_minimo.milesimos : estoqueAtual,
       ativo: dados.ativo ?? atual.ativo,
+      tipo: dados.tipo ?? atual.tipo,
     };
 
     const campos = [];
@@ -449,7 +488,13 @@ async function atualizarInsumo(pool, organizationId, id, corpo, usuarioId, { emU
     if ([...novo.alergenos].sort().join() !== [...atual.alergenos].sort().join()) campos.push('alergenos');
     if (novo.estoque !== estoqueAtual) campos.push('estoque_minimo');
     if (novo.ativo !== atual.ativo) campos.push('ativo');
+    if (novo.tipo !== atual.tipo) campos.push('tipo');
     if (campos.length === 0) return montarIngrediente(atual);
+
+    // Trocar ingrediente por embalagem (ou o contrário) muda como a receita conta o custo: só sem uso.
+    if (campos.includes('tipo') && (await emUso(cliente, id, organizationId))) {
+      throw regraDeNegocio('Item em uso numa receita: não dá para trocar o tipo.', 409);
+    }
 
     // Desativar insumo em uso é recusado (gancho da B3).
     if (atual.ativo && !novo.ativo && (await emUso(cliente, id, organizationId))) {
@@ -466,6 +511,7 @@ async function atualizarInsumo(pool, organizationId, id, corpo, usuarioId, { emU
                 alergenos = $4,
                 estoque_minimo_base = $5,
                 ativo = $6,
+                tipo = $9,
                 updated_at = now()
           WHERE id = $7 AND organization_id = $8
         RETURNING ${COLUNAS}`,
@@ -478,6 +524,7 @@ async function atualizarInsumo(pool, organizationId, id, corpo, usuarioId, { emU
           novo.ativo,
           id,
           organizationId,
+          novo.tipo,
         ]
       );
       linha = rows[0];

@@ -82,12 +82,12 @@ test('tempo de preparo: minutos 60, horas negativas e horas fracionadas são rec
   assert.equal(servico.validarReceitaEntrada(corpoBase({ horas: 2, minutos: 59 })).minutos, 59);
 });
 
-test('indiretos e markup: percentual com até 2 casas, markup obrigatório, indiretos até 1000', () => {
+test('indiretos e markup: percentual com até 2 casas, markup opcional (padrão 0), indiretos até 1000', () => {
   assert.equal(servico.percentualValido('10,5', { maximo: 1000, casas: 2 }), '10.5');
   assert.equal(servico.percentualValido('10.555', { maximo: 1000, casas: 2 }), null);
   assert.equal(servico.percentualValido('1000.01', { maximo: 1000, casas: 2 }), null);
   assert.equal(servico.percentualValido('1e3', { maximo: 1000, casas: 2 }), null);
-  recusa400(corpoBase({ markup_percentual: undefined }));
+  assert.equal(servico.validarReceitaEntrada(corpoBase({ markup_percentual: undefined })).markup_percentual, '0');
   recusa400(corpoBase({ indiretos_percentual: '1001' }));
 });
 

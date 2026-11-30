@@ -191,6 +191,7 @@ function fichaCompleta(entrada = {}) {
   const ficha = {
     insumos: receita.itens.map((i) => ({ nome: i.nome, custo: visivel(i.custo) })),
     embalagem: visivel(receita.embalagem),
+    embalagens: receita.itensEmbalagem.map((e) => ({ nome: e.nome, custo: visivel(e.custo), custoPorUnidade: visivel(e.custoPorUnidade) })),
     totalInsumos: visivel(receita.totalInsumos),
     maoDeObra: visivel(producao.maoDeObra),
     parcial: visivel(producao.parcial),

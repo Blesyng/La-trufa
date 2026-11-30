@@ -19,6 +19,9 @@ import {
 
 export interface CamposInsumo {
   nome: string;
+  tipo: 'ingrediente' | 'embalagem';
+  /** Estoque atual contado (texto). Vazio = não mexer. */
+  quantidadeAtual: string;
   quantidadeEmbalagem: string;
   unidadeEmbalagem: UnidadeEmbalagem;
   /** Dígitos do preço (centavos), sem máscara. */
@@ -28,12 +31,13 @@ export interface CamposInsumo {
   unidadeEstoque: UnidadeEmbalagem;
 }
 
-export type CampoErro = 'nome' | 'quantidade' | 'preco' | 'estoque';
+export type CampoErro = 'nome' | 'quantidade' | 'preco' | 'estoque' | 'atual';
 export type ErrosInsumo = Partial<Record<CampoErro, string>>;
 
 /** Corpo enviado à API. Preço e quantidades vão como TEXTO, nunca como número. */
 export interface CorpoInsumo {
   nome: string;
+  tipo: 'ingrediente' | 'embalagem';
   embalagem: { quantidade: string; unidade: UnidadeEmbalagem };
   preco: string;
   alergenos: string[];
@@ -43,9 +47,11 @@ export interface CorpoInsumo {
 export interface ResultadoValidacao {
   erros: ErrosInsumo;
   corpo: CorpoInsumo | null;
+  /** Estoque atual em milésimos da unidade do campo, ou null quando não foi preenchido. */
+  atualMilesimos: bigint | null;
 }
 
-export const MSG_NOME_INVALIDO = `Digite o nome do insumo (de 1 a ${TAMANHO_MAX_NOME} letras).`;
+export const MSG_NOME_INVALIDO = `Digite o nome do item (de 1 a ${TAMANHO_MAX_NOME} letras).`;
 export const MSG_QUANTIDADE_INVALIDA = 'Use um número com até 3 casas decimais, como 1 ou 1,5. Não use separador de milhar.';
 export const MSG_QUANTIDADE_ZERO = 'A quantidade precisa ser maior que zero.';
 export const MSG_QUANTIDADE_GRANDE = 'Quantidade grande demais para esta unidade.';
@@ -88,12 +94,22 @@ export function validarInsumo(campos: CamposInsumo, { edicao }: { edicao: boolea
     erros.estoque = MSG_QUANTIDADE_GRANDE;
   }
 
+  const atualTexto = campos.quantidadeAtual.trim();
+  let atualMilesimos: bigint | null = null;
+  if (atualTexto !== '') {
+    atualMilesimos = decimalParaMilesimos(atualTexto);
+    if (pareceMilharAmbiguo(atualTexto)) erros.atual = MSG_MILHAR_AMBIGUO;
+    else if (atualMilesimos === null) erros.atual = MSG_ESTOQUE_INVALIDO;
+    else if (tamanhoBaseMilesimos(atualMilesimos, campos.unidadeEstoque) > LIMITE_BASE_MILESIMOS) erros.atual = MSG_QUANTIDADE_GRANDE;
+  }
+
   if (Object.keys(erros).length > 0 || quantidadeEmbalagem === null) {
-    return { erros, corpo: null };
+    return { erros, corpo: null, atualMilesimos: null };
   }
 
   const corpo: CorpoInsumo = {
     nome,
+    tipo: campos.tipo,
     embalagem: { quantidade: milesimosParaTexto(quantidadeEmbalagem, '.'), unidade: campos.unidadeEmbalagem },
     preco: precoParaEnvio(campos.precoDigitos),
     alergenos: ALERGENOS.map((alergeno) => alergeno.chave).filter((chave) => campos.alergenos.includes(chave)),
@@ -101,5 +117,5 @@ export function validarInsumo(campos: CamposInsumo, { edicao }: { edicao: boolea
   if (edicao || estoqueTexto !== '') {
     corpo.estoque_minimo = { quantidade: milesimosParaTexto(estoque ?? 0n, '.'), unidade: campos.unidadeEstoque };
   }
-  return { erros, corpo };
+  return { erros, corpo, atualMilesimos };
 }

@@ -6,7 +6,7 @@ set -euo pipefail
 
 BOX="${BOX:-100.68.94.8}"
 BRANCH="${BRANCH:-main}"
-APP_URL="${APP_URL:-https://la-doces.andersonfsantos.com}"
+APP_URL="${APP_URL:-https://la-truffas.andersonfsantos.com}"
 REPO_URL="https://github.com/Blesyng/La-trufa.git"   # público, sem token
 DESTINO='$HOME/la-trufa'                              # expandido na box
 COMPOSE="docker compose -f docker-compose.yml -f docker-compose.tvbox.yml"

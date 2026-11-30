@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { TituloMarca } from '../../../componentes/marca';
 import { QRCodeSVG } from 'qrcode.react';
 import { Printer, Plus, Gift, MessageCircle } from 'lucide-react';
 import apiClient from '../../../services/apiClient';
@@ -52,6 +53,8 @@ export default function FidelidadePainel() {
   }
 
   useEffect(() => {
+    // Carga inicial; a tela inteira é reescrita na onda 2 da v1.2.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     carregar().catch(() => {});
   }, []);
 
@@ -84,7 +87,7 @@ export default function FidelidadePainel() {
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold">Fidelidade & Etiquetas</h1>
+          <TituloMarca tamanho="md">Fidelidade &amp; Etiquetas</TituloMarca>
           <p className="text-sm opacity-75">
             {config ? `${config.nome_promocao} · ${config.selos_necessarios} selos = ${config.descricao_premio}` : 'Carregando...'}
           </p>
@@ -92,7 +95,7 @@ export default function FidelidadePainel() {
         <button
           type="button"
           onClick={() => window.print()}
-          className="inline-flex items-center gap-2 rounded-lg bg-[#7A0019] text-white px-4 py-2 text-sm font-semibold hover:bg-[#9e1734] cursor-pointer"
+          className="inline-flex items-center gap-2 rounded-lg bg-vinho text-white px-4 py-2 text-sm font-semibold hover:bg-vinho-escuro cursor-pointer"
         >
           <Printer className="w-4 h-4" />
           Imprimir Folha A4 (12 Etiquetas)
@@ -125,7 +128,7 @@ export default function FidelidadePainel() {
         <button
           type="submit"
           disabled={gerando}
-          className="inline-flex items-center gap-2 rounded-lg bg-[#7A0019] text-white px-4 py-2 text-sm font-semibold hover:bg-[#9e1734] disabled:opacity-60 cursor-pointer"
+          className="inline-flex items-center gap-2 rounded-lg bg-vinho text-white px-4 py-2 text-sm font-semibold hover:bg-vinho-escuro disabled:opacity-60 cursor-pointer"
         >
           <Plus className="w-4 h-4" />
           {gerando ? 'Gerando...' : 'Gerar Código(s)'}
@@ -140,10 +143,10 @@ export default function FidelidadePainel() {
             <div
               key={c.id}
               className={`rounded-lg border p-2.5 text-center ${
-                c.usado_em ? 'opacity-50 bg-black/5' : 'border-[#7A0019]/40 bg-[#FFE7D6]/40'
+                c.usado_em ? 'opacity-50 bg-black/5' : 'border-vinho/40 bg-creme/40'
               }`}
             >
-              <div className="font-mono text-lg font-bold tracking-widest text-[#7A0019]">{c.codigo}</div>
+              <div className="font-mono text-lg font-bold tracking-widest text-vinho">{c.codigo}</div>
               <div className="text-[11px] opacity-75">{c.usado_em ? `Usado (${c.usado_por_nome || ''})` : 'Disponível'}</div>
             </div>
           ))}
@@ -186,7 +189,7 @@ export default function FidelidadePainel() {
                         <button
                           type="button"
                           onClick={() => aoResgatar(l.id)}
-                          className="inline-flex items-center gap-1 rounded bg-[#F4A300] text-[#4d1420] px-2.5 py-1 text-xs font-semibold cursor-pointer"
+                          className="inline-flex items-center gap-1 rounded bg-dourado text-tinta px-2.5 py-1 text-xs font-semibold cursor-pointer"
                         >
                           <Gift className="w-3.5 h-3.5" /> Resgatar Prêmio
                         </button>
@@ -201,7 +204,7 @@ export default function FidelidadePainel() {
       </section>
 
       {/* Área de impressão A4 com identidade visual La Truffa Doces */}
-      <section id="area-impressao-etiquetas" className="rounded-xl border p-4 bg-white text-[#4d1420]">
+      <section id="area-impressao-etiquetas" className="rounded-xl border p-4 bg-white text-tinta">
         <h2 className="text-xs font-semibold uppercase tracking-wider mb-3 print:hidden">
           Prévia da Folha de Etiquetas (QR Code Fixo: {urlFidelidade})
         </h2>
@@ -209,18 +212,18 @@ export default function FidelidadePainel() {
           {Array.from({ length: 12 }).map((_, idx) => (
             <div
               key={idx}
-              className="border-2 border-[#7A0019] rounded-xl p-3 bg-[#FFE7D6] flex flex-col items-center text-center"
+              className="border-2 border-vinho rounded-xl p-3 bg-creme flex flex-col items-center text-center"
             >
-              <div className="font-serif font-bold text-sm text-[#7A0019]">La Truffa Doces</div>
-              <div className="text-[10px] text-[#5A2E1F] mb-2">Escaneie, digite o código e junte selos!</div>
-              <div className="bg-white p-1.5 rounded-lg border border-[#f3bba5]">
-                <QRCodeSVG value={urlFidelidade} size={84} fgColor="#7A0019" bgColor="#ffffff" />
+              <div className="font-serif font-bold text-sm text-vinho">La Truffa Doces</div>
+              <div className="text-[10px] text-chocolate mb-2">Escaneie, digite o código e junte selos!</div>
+              <div className="bg-white p-1.5 rounded-lg border border-coral-claro">
+                <QRCodeSVG value={urlFidelidade} size={84} fgColor="var(--color-vinho)" bgColor="white" />
               </div>
               <div className="mt-2 flex gap-1.5">
                 {[0, 1, 2, 3].map((box) => (
                   <span
                     key={box}
-                    className="w-5 h-6 border border-[#7A0019] bg-white rounded text-xs inline-block"
+                    className="w-5 h-6 border border-vinho bg-white rounded text-xs inline-block"
                   />
                 ))}
               </div>

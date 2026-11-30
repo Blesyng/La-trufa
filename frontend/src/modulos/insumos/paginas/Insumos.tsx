@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { TituloMarca } from '../../../componentes/marca';
 import { Plus } from 'lucide-react';
 import Modal from '../../../components/Modal';
 import { SkeletonList } from '../../../components/ui/Skeleton';
@@ -256,7 +257,7 @@ const Insumos: React.FC = () => {
     <div className="space-y-6">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
-          <h1 className="text-2xl md:text-3xl font-black tracking-tight text-text-main">Insumos</h1>
+          <TituloMarca>Insumos</TituloMarca>
           <p className="text-sm text-text-muted">Ingredientes da confeitaria, com o preço e o custo por unidade.</p>
         </div>
         {podeEscrever && (

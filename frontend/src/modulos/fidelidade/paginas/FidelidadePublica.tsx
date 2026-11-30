@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import axios from 'axios';
+import { MessageCircle, User } from 'lucide-react';
+import { BotaoPilula, BrilhoDourado, CaldaChocolate, CampoPilula, CartaoMarca, Coracao, LogoMarca, SeloFidelidade, TituloMarca } from '../../../componentes/marca';
 
 interface ConfigFidelidade {
   nome_promocao: string;
@@ -19,36 +21,37 @@ interface ClienteFidelidade {
 
 const CHAVE_STORAGE = 'latruffa_fidelidade_cliente';
 
+/** Lê o cliente guardado neste aparelho (nome e WhatsApp). Storage ausente ou inválido vira vazio. */
+function lerSalvo(): { nome?: string; whatsapp?: string } {
+  try {
+    const salvo = localStorage.getItem(CHAVE_STORAGE);
+    return salvo ? (JSON.parse(salvo) as { nome?: string; whatsapp?: string }) : {};
+  } catch {
+    return {};
+  }
+}
+
 export default function FidelidadePublica() {
   const [config, setConfig] = useState<ConfigFidelidade | null>(null);
   const [cliente, setCliente] = useState<ClienteFidelidade | null>(null);
-  const [nome, setNome] = useState('');
-  const [whatsapp, setWhatsapp] = useState('');
+  const [nome, setNome] = useState(() => lerSalvo().nome ?? '');
+  const [whatsapp, setWhatsapp] = useState(() => lerSalvo().whatsapp ?? '');
   const [codigo, setCodigo] = useState('');
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState('');
   const [sucesso, setSucesso] = useState('');
 
   useEffect(() => {
-    const salvo = localStorage.getItem(CHAVE_STORAGE);
-    if (salvo) {
-      try {
-        const parsed = JSON.parse(salvo) as { nome?: string; whatsapp?: string };
-        if (parsed.nome) setNome(parsed.nome);
-        if (parsed.whatsapp) {
-          setWhatsapp(parsed.whatsapp);
-          axios
-            .get('/api/fidelidade/publico/cartao', { params: { whatsapp: parsed.whatsapp } })
-            .then((r) => {
-              setConfig(r.data.config);
-              if (r.data.cliente) setCliente(r.data.cliente);
-            })
-            .catch(() => {});
-          return;
-        }
-      } catch {
-        // ignora storage inválido
-      }
+    const salvo = lerSalvo();
+    if (salvo.whatsapp) {
+      axios
+        .get('/api/fidelidade/publico/cartao', { params: { whatsapp: salvo.whatsapp } })
+        .then((r) => {
+          setConfig(r.data.config);
+          if (r.data.cliente) setCliente(r.data.cliente);
+        })
+        .catch(() => {});
+      return;
     }
     axios
       .get('/api/fidelidade/publico/config')
@@ -90,75 +93,81 @@ export default function FidelidadePublica() {
   const totalSelos = config?.selos_necessarios ?? 10;
   const selosAtuais = cliente?.selos_atuais ?? 0;
 
+  const faltam = Math.max(totalSelos - selosAtuais, 0);
+
   return (
-    <div className="min-h-screen bg-[#FFE7D6] text-[#4d1420] font-sans flex flex-col">
-      <header className="bg-gradient-to-r from-[#7A0019] to-[#9e1734] text-white px-5 py-6 text-center shadow-md">
-        <h1 className="text-2xl font-serif font-bold tracking-wide">La Truffa Doces</h1>
-        <p className="text-sm opacity-90 mt-1">{config?.nome_promocao || 'Clube Fidelidade'}</p>
+    <div className="relative min-h-screen bg-background text-text-main flex flex-col overflow-hidden">
+      <CaldaChocolate altura={72} className="absolute inset-x-0 top-0" />
+
+      <header className="relative flex flex-col items-center px-5 pt-14 text-center">
+        <LogoMarca variante="positiva" largura={150} />
+        <h1 className="sr-only">La Truffa Doces</h1>
+        <div className="mt-1 flex items-center gap-2">
+          <BrilhoDourado tamanho={28} />
+          <TituloMarca como="p" tamanho="lg">{config?.nome_promocao || 'Cartão Fidelidade'}</TituloMarca>
+          <Coracao tamanho={22} />
+        </div>
       </header>
 
-      <main className="flex-1 max-w-md w-full mx-auto px-4 py-6 space-y-5">
-        <section className="bg-[#fff8f1] border border-[#f3bba5] rounded-2xl p-5 shadow-sm">
+      <main className="relative flex-1 max-w-md w-full mx-auto px-4 py-5 space-y-5">
+        <CartaoMarca>
           <div className="flex items-center justify-between gap-2 mb-3">
-            <h2 className="font-serif text-lg font-bold text-[#7A0019]">Seu Cartão</h2>
-            <span className="text-xs font-semibold bg-[#F4A300] text-[#4d1420] px-2.5 py-1 rounded-full">
+            <TituloMarca como="h2" tamanho="sm">Seu cartão</TituloMarca>
+            <span className="rounded-pilula bg-dourado px-3 py-1 text-xs font-bold text-tinta">
               {selosAtuais} / {totalSelos} selos
             </span>
           </div>
-          <p className="text-xs text-[#5A2E1F] mb-4">
-            Complete {totalSelos} selos e ganhe: <strong>{config?.descricao_premio || '1 Dindim Gourmet Grátis'}</strong>
+          <p className="text-sm text-text-muted mb-4">
+            Complete {totalSelos} selos e ganhe: <strong className="text-text-main">{config?.descricao_premio || '1 Dindim Gourmet Grátis'}</strong>
           </p>
 
-          <div className="grid grid-cols-5 gap-2.5">
+          <div className="grid grid-cols-5 gap-2.5 justify-items-center">
             {Array.from({ length: totalSelos }).map((_, i) => {
+              const ultimo = i === totalSelos - 1;
               const preenchido = i < selosAtuais;
               return (
-                <div
+                <SeloFidelidade
                   key={i}
-                  className={`h-11 rounded-xl border flex items-center justify-center text-sm font-bold transition ${
-                    preenchido
-                      ? 'bg-[#7A0019] border-[#7A0019] text-[#F4A300] shadow-inner'
-                      : 'bg-white border-[#f3bba5] text-[#f3bba5]'
-                  }`}
-                >
-                  {preenchido ? '★' : i + 1}
-                </div>
+                  estado={preenchido ? 'cheio' : ultimo ? 'numero' : 'vazio'}
+                  numero={totalSelos}
+                />
               );
             })}
           </div>
-        </section>
+          {faltam > 0 && (
+            <p className="mt-4 text-center text-sm font-semibold">
+              Faltam {faltam} {faltam === 1 ? 'compra' : 'compras'} para ganhar seu <span className="rounded-pilula bg-dourado/30 px-2 py-0.5 font-bold text-titulo">dindin GRÁTIS!</span>
+            </p>
+          )}
+        </CartaoMarca>
 
-        <form onSubmit={aoPontuar} className="bg-[#fff8f1] border border-[#f3bba5] rounded-2xl p-5 shadow-sm space-y-4">
-          <h2 className="font-serif text-lg font-bold text-[#7A0019]">Registrar Compra</h2>
+        <CartaoMarca como="form" onSubmit={aoPontuar} className="space-y-4">
+          <TituloMarca como="h2" tamanho="sm">Registrar compra</TituloMarca>
 
-          <div>
-            <label className="block text-xs font-semibold mb-1" htmlFor="fid-nome">Seu Nome</label>
-            <input
-              id="fid-nome"
-              type="text"
-              required
-              value={nome}
-              onChange={(e) => setNome(e.target.value)}
-              placeholder="Ex.: Maria Silva"
-              className="w-full rounded-xl border border-[#f3bba5] bg-white px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#7A0019]"
-            />
-          </div>
+          <CampoPilula
+            id="fid-nome"
+            rotulo="Seu Nome"
+            icone={<User size={20} />}
+            type="text"
+            required
+            value={nome}
+            onChange={(e) => setNome(e.target.value)}
+            placeholder="Seu nome"
+          />
 
-          <div>
-            <label className="block text-xs font-semibold mb-1" htmlFor="fid-whatsapp">WhatsApp (com DDD)</label>
-            <input
-              id="fid-whatsapp"
-              type="tel"
-              required
-              value={whatsapp}
-              onChange={(e) => setWhatsapp(e.target.value)}
-              placeholder="(11) 99999-8888"
-              className="w-full rounded-xl border border-[#f3bba5] bg-white px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#7A0019]"
-            />
-          </div>
+          <CampoPilula
+            id="fid-whatsapp"
+            rotulo="WhatsApp (com DDD)"
+            icone={<MessageCircle size={20} />}
+            type="tel"
+            required
+            value={whatsapp}
+            onChange={(e) => setWhatsapp(e.target.value)}
+            placeholder="Seu WhatsApp"
+          />
 
-          <div>
-            <label className="block text-xs font-semibold mb-1" htmlFor="fid-codigo">Código da embalagem (4 dígitos)</label>
+          <div className="space-y-1.5">
+            <label className="block px-4 text-sm font-bold" htmlFor="fid-codigo">Código da embalagem (4 dígitos)</label>
             <input
               id="fid-codigo"
               type="text"
@@ -166,25 +175,21 @@ export default function FidelidadePublica() {
               maxLength={4}
               value={codigo}
               onChange={(e) => setCodigo(e.target.value.toUpperCase())}
-              placeholder="Ex.: K7M9"
-              className="w-full rounded-xl border-2 border-[#7A0019] bg-white px-3 py-3 text-center text-xl font-bold tracking-[0.35em] uppercase focus:outline-none"
+              placeholder="EX: K7M9"
+              className="min-h-14 w-full rounded-pilula border-2 border-vinho bg-surface px-3 text-center font-marca text-2xl uppercase tracking-[0.3em] text-titulo placeholder:font-sans placeholder:text-base placeholder:tracking-normal placeholder:text-text-muted"
             />
           </div>
 
-          {erro && <p className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg p-2.5">{erro}</p>}
-          {sucesso && <p className="text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg p-2.5">{sucesso}</p>}
+          {erro && <p role="alert" className="rounded-card border border-danger bg-surface p-3 text-sm font-semibold text-text-main">{erro}</p>}
+          {sucesso && <p role="status" className="rounded-card border border-dourado bg-dourado/20 p-3 text-sm font-semibold text-text-main">{sucesso}</p>}
 
-          <button
-            type="submit"
-            disabled={carregando}
-            className="w-full rounded-xl bg-[#7A0019] text-white font-semibold py-3 text-sm hover:bg-[#9e1734] disabled:opacity-60 cursor-pointer"
-          >
-            {carregando ? 'Validando...' : 'Pontuar Agora'}
-          </button>
-        </form>
+          <BotaoPilula type="submit" carregando={carregando} textoCarregando="Validando...">
+            Pontuar agora
+          </BotaoPilula>
+        </CartaoMarca>
       </main>
 
-      <footer className="bg-[#7A0019] text-white text-center text-xs py-3 px-4">
+      <footer className="relative rounded-t-[1.75rem] border-t-4 border-dourado bg-vinho px-4 py-4 text-center text-xs text-creme">
         La Truffa Doces · Uma identidade feita para adoçar momentos.
       </footer>
     </div>

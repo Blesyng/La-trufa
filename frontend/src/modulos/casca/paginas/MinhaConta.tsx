@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { TituloMarca } from '../../../componentes/marca';
 import { useNavigate } from 'react-router-dom';
 import Modal from '../../../components/Modal';
 import { useAuth } from '../../../context/AuthContextValue';
@@ -111,7 +112,7 @@ const MinhaConta: React.FC = () => {
   return (
     <div className="space-y-8">
       <header>
-        <h1 className="text-2xl md:text-3xl font-black tracking-tight text-text-main">Minha conta</h1>
+        <TituloMarca>Minha conta</TituloMarca>
       </header>
 
       <section aria-labelledby="titulo-dados" className="bg-surface rounded-card border border-border-subtle p-5 space-y-3">

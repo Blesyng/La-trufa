@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { TituloMarca } from '../../../componentes/marca';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import { SkeletonList } from '../../../components/ui/Skeleton';
@@ -364,7 +365,7 @@ const EditorReceita: React.FC = () => {
   if (novo && !podeEscrever) {
     return (
       <section aria-labelledby="titulo-sem-permissao" className="max-w-lg mx-auto bg-surface rounded-card border border-border-subtle p-8 text-center space-y-4">
-        <h1 id="titulo-sem-permissao" className="text-2xl font-black text-text-main">Nova receita</h1>
+        <TituloMarca id="titulo-sem-permissao">Nova receita</TituloMarca>
         <p className="text-sm text-text-main">{MSG_SEM_PERMISSAO_CRIAR}</p>
         <Link to="/receitas" className={`${CLASSE_BOTAO_PRIMARIO} inline-flex items-center`}>Voltar às receitas</Link>
       </section>
@@ -384,7 +385,7 @@ const EditorReceita: React.FC = () => {
         <ArrowLeft size={18} aria-hidden="true" />
         Voltar às receitas
       </Link>
-      <h1 className="text-2xl md:text-3xl font-black tracking-tight text-text-main break-words">{titulo}</h1>
+      <TituloMarca className="break-words">{titulo}</TituloMarca>
     </header>
   );
 

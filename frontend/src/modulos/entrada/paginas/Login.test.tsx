@@ -34,7 +34,7 @@ describe('tela de login', () => {
 
   it('renderiza com título, campos rotulados e autocomplete corretos', () => {
     montarTela(<Login />, { caminho: '/entrar' });
-    expect(screen.getByRole('heading', { level: 1, name: 'Entrar' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'Bem-vinda de volta!' })).toBeInTheDocument();
     expect(screen.getByLabelText('E-mail')).toHaveAttribute('autocomplete', 'email');
     expect(screen.getByLabelText('Senha')).toHaveAttribute('autocomplete', 'current-password');
   });

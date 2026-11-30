@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from 'react';
-import { Cake } from 'lucide-react';
+import { BrilhoDourado, CaldaChocolate, Coracao, LogoMarca, OndaRodape, TituloMarca } from '../../../componentes/marca';
 import { TEXTOS } from '../textos';
 
 interface LayoutEntradaProps {
@@ -7,35 +7,38 @@ interface LayoutEntradaProps {
   subtitulo?: string;
   children: ReactNode;
   rodape?: ReactNode;
+  /** Mostra o coração vazado ao lado do título (padrão: sim). */
+  coracao?: boolean;
 }
 
-// Cartão centralizado das telas de entrada. Usa só tokens do tema, então claro e
-// escuro funcionam sem código extra. Largura do cartão acompanha a tela (360 px
-// de largura útil com margem de 16 px dos dois lados).
-export default function LayoutEntrada({ titulo, subtitulo, children, rodape }: LayoutEntradaProps) {
+// Tela de entrada no estilo do cartão fidelidade (mockup 03): calda de chocolate no topo,
+// logo centralizada, título em Pacifico e o formulário direto sobre o fundo creme.
+// Só tokens do tema, então claro e escuro funcionam sem código extra.
+export default function LayoutEntrada({ titulo, subtitulo, children, rodape, coracao = true }: LayoutEntradaProps) {
   useEffect(() => {
     document.title = `${titulo} · ${TEXTOS.marca}`;
   }, [titulo]);
 
   return (
-    <main className="min-h-screen bg-background text-text-main flex items-center justify-center px-4 py-8">
-      <div className="w-full max-w-md min-w-0">
-        <div className="flex flex-col items-center text-center mb-6">
-          <span className="flex size-14 items-center justify-center rounded-card bg-primary text-primary-contrast shadow-md">
-            <Cake aria-hidden="true" size={28} />
-          </span>
-          <p className="mt-3 text-2xl font-black tracking-tight text-primary">{TEXTOS.marca}</p>
-          <p className="text-sm text-text-muted">{TEXTOS.tagline}</p>
+    <main className="relative min-h-screen overflow-hidden bg-background text-text-main">
+      <CaldaChocolate altura={72} className="absolute inset-x-0 top-0" />
+      <div className="relative mx-auto flex w-full max-w-md min-w-0 flex-col items-center px-6 pt-14 pb-24">
+        <LogoMarca variante="positiva" largura={168} />
+
+        <div className="mt-2 flex items-center justify-center gap-2 text-center">
+          <BrilhoDourado className="shrink-0" tamanho={30} />
+          <TituloMarca tamanho="lg" centralizado>
+            {titulo}
+            {coracao && <Coracao tamanho={22} className="ml-1.5 align-baseline" />}
+          </TituloMarca>
         </div>
+        {subtitulo && <p className="mt-2 text-center text-sm text-text-muted">{subtitulo}</p>}
 
-        <section className="bg-surface border border-border-subtle rounded-card p-6 sm:p-8 shadow-lg">
-          <h1 className="text-2xl font-black tracking-tight">{titulo}</h1>
-          {subtitulo && <p className="mt-1 text-sm text-text-muted">{subtitulo}</p>}
-          <div className="mt-6">{children}</div>
-        </section>
+        <div className="mt-6 w-full">{children}</div>
 
-        {rodape && <div className="mt-6 space-y-2 text-center text-sm text-text-muted">{rodape}</div>}
+        {rodape && <div className="mt-6 space-y-1 text-center text-sm text-text-muted">{rodape}</div>}
       </div>
+      <OndaRodape className="absolute inset-x-0 bottom-0" />
     </main>
   );
 }

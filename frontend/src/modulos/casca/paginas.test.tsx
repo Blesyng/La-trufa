@@ -35,7 +35,7 @@ describe('Início', () => {
     renderizarCasca({ rotas: rotasCasca, rota: '/' });
     expect(await screen.findByRole('heading', { name: 'Olá, Ana!' })).toBeInTheDocument();
     const atalhos = screen.getByRole('region', { name: 'Atalhos' });
-    expect(within(atalhos).getByRole('link', { name: 'Equipe' })).toBeInTheDocument();
+    expect(within(atalhos).queryByRole('link', { name: 'Equipe' })).not.toBeInTheDocument();
     expect(within(atalhos).getByRole('link', { name: 'Minha conta' })).toBeInTheDocument();
     expect(within(atalhos).queryByRole('link', { name: 'Início' })).not.toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Primeiros passos' })).toBeInTheDocument();

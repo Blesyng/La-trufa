@@ -4,6 +4,7 @@ import { useAuth } from '../../../context/AuthContextValue';
 import { categoriaDoErro, entrar, reenviarConfirmacaoEmail } from '../api';
 import { mensagemPara, TEXTOS, type CategoriaErro } from '../textos';
 import { destinoAposEntrar, erroEmail, erroSenhaLogin, focarCampo } from '../validacao';
+import { Mail } from 'lucide-react';
 import LayoutEntrada from '../componentes/LayoutEntrada';
 import CampoTexto from '../componentes/CampoTexto';
 import CampoSenha from '../componentes/CampoSenha';
@@ -101,8 +102,8 @@ export default function Login() {
 
   return (
     <LayoutEntrada
-      titulo="Entrar"
-      subtitulo="Acesse o painel da sua loja."
+      titulo="Bem-vinda de volta!"
+      subtitulo="Entre para ver suas vendas, receitas e clientes."
       rodape={
         <>
           <p>Ainda não tem conta?</p>
@@ -115,6 +116,7 @@ export default function Login() {
 
         <CampoTexto
           id="login-email"
+          icone={<Mail size={20} />}
           rotulo="E-mail"
           type="email"
           inputMode="email"

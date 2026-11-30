@@ -1,45 +1,18 @@
 import type { InputHTMLAttributes, ReactNode } from 'react';
-import { AlertCircle } from 'lucide-react';
+import { CampoPilula } from '../../../componentes/marca';
 
 export interface CampoTextoProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'id'> {
   id: string;
   rotulo: string;
   erro?: string;
   ajuda?: ReactNode;
+  /** Ícone à esquerda da pílula. */
+  icone?: ReactNode;
 }
 
-// Campo com rótulo visível associado (htmlFor). O erro aparece em texto logo abaixo,
-// com ícone e role="alert", e a borda muda: o erro nunca depende só da cor.
-export default function CampoTexto({ id, rotulo, erro, ajuda, className = '', ...resto }: CampoTextoProps) {
-  const idAjuda = `${id}-ajuda`;
-  const idErro = `${id}-erro`;
-  const descritos = [ajuda ? idAjuda : null, erro ? idErro : null].filter(Boolean).join(' ') || undefined;
-
-  return (
-    <div className="space-y-1.5">
-      <label htmlFor={id} className="block text-sm font-bold text-text-main">
-        {rotulo}
-      </label>
-      <input
-        {...resto}
-        id={id}
-        aria-invalid={erro ? true : undefined}
-        aria-describedby={descritos}
-        className={`w-full min-h-12 min-w-0 rounded-button border-2 bg-background px-4 text-base text-text-main placeholder:text-text-muted ${
-          erro ? 'border-accent' : 'border-text-muted'
-        } ${className}`}
-      />
-      {ajuda && (
-        <div id={idAjuda} className="text-xs text-text-muted">
-          {ajuda}
-        </div>
-      )}
-      {erro && (
-        <p id={idErro} role="alert" className="flex items-start gap-1.5 text-sm font-semibold text-text-main">
-          <AlertCircle aria-hidden="true" size={16} className="mt-0.5 shrink-0 text-accent" />
-          <span>{erro}</span>
-        </p>
-      )}
-    </div>
-  );
+// Campo em pílula com ícone (estilo do mockup do cartão fidelidade). O rótulo existe para o
+// leitor de tela (htmlFor) e aparece também como texto de apoio (placeholder). O erro aparece em
+// texto logo abaixo, com ícone e role="alert": o erro nunca depende só da cor.
+export default function CampoTexto({ placeholder, ...resto }: CampoTextoProps) {
+  return <CampoPilula placeholder={placeholder ?? resto.rotulo} {...resto} />;
 }

@@ -93,10 +93,10 @@ describe('criação e permissões', () => {
     expect(secoes).toEqual(['Dados', 'Ingredientes', 'Tempo e custos', 'Preço', 'Opções de bolo', 'De onde vem o preço']);
   });
 
-  it('título da aba: Nova receita · La-Doces', async () => {
+  it('título da aba: Nova receita · La Truffa Doces', async () => {
     prepararTela(roteiroEditor(), { rota: '/receitas/nova' });
     await esperarEditor('Nova receita');
-    await waitFor(() => expect(document.title).toBe('Nova receita · La-Doces'));
+    await waitFor(() => expect(document.title).toBe('Nova receita · La Truffa Doces'));
   });
 
   it('staff não vê o formulário de nova receita, só a explicação', async () => {
@@ -201,7 +201,7 @@ describe('carregamento da receita', () => {
   it('título da aba passa a ser o nome da receita', async () => {
     prepararTela(roteiroEditor({ 'GET /receitas/7': { status: 200, corpo: receitaDetalhe() } }), { rota: '/receitas/7' });
     await esperarEditor('Trufa de Maracujá');
-    await waitFor(() => expect(document.title).toBe('Trufa de Maracujá · La-Doces'));
+    await waitFor(() => expect(document.title).toBe('Trufa de Maracujá · La Truffa Doces'));
   });
 });
 

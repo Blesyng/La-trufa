@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { categoriaDoErro, redefinirSenha } from '../api';
 import { mensagemPara, TEXTOS } from '../textos';
 import { erroCodigo, erroEmail, erroSenhaNova, focarCampo, normalizarCodigo } from '../validacao';
+import { KeyRound, Mail } from 'lucide-react';
 import LayoutEntrada from '../componentes/LayoutEntrada';
 import CampoTexto from '../componentes/CampoTexto';
 import CampoSenha from '../componentes/CampoSenha';
@@ -99,6 +100,7 @@ export default function RedefinirSenha() {
 
         <CampoTexto
           id={IDS.email}
+          icone={<Mail size={20} />}
           rotulo="E-mail da sua conta"
           type="email"
           inputMode="email"
@@ -112,6 +114,7 @@ export default function RedefinirSenha() {
 
         <CampoTexto
           id={IDS.codigo}
+          icone={<KeyRound size={20} />}
           rotulo="Código de 6 números"
           inputMode="numeric"
           autoComplete="one-time-code"

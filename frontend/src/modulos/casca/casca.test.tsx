@@ -106,11 +106,11 @@ describe('permissões por papel', () => {
     expect(within(menuPrincipal()).getByRole('link', { name: 'Minha conta' })).toBeInTheDocument();
   });
 
-  it('dono enxerga o item Equipe e a rota abre', async () => {
+  it('Equipe fica escondida do menu (v1.2), mas a rota continua abrindo para o dono', async () => {
     instalarApi(roteiroLogado(USUARIO_DONO, undefined, { 'GET /team': { status: 200, corpo: { users: [] } } }));
     renderizarCasca({ rotas: rotasCasca, rota: '/equipe' });
     expect(await screen.findByRole('heading', { name: 'Equipe' })).toBeInTheDocument();
-    expect(within(menuPrincipal()).getByRole('link', { name: 'Equipe' })).toBeInTheDocument();
+    expect(within(menuPrincipal()).queryByRole('link', { name: 'Equipe' })).not.toBeInTheDocument();
   });
 });
 
@@ -153,26 +153,15 @@ describe('bloqueio por plano', () => {
   });
 });
 
-describe('faixa de teste grátis', () => {
+describe('faixa de teste grátis (escondida na v1.2)', () => {
   beforeEach(() => prepararAmbiente());
 
-  it('mostra "Teste grátis até DD/MM" quando a situação é trial', async () => {
+  it('não mostra a faixa nem em teste em andamento nem em teste encerrado', async () => {
     instalarApi(roteiroLogado(USUARIO_DONO, { plano: PLANO_GRATIS, situacao: 'trial', trial_ate: '2026-12-04T15:00:00.000Z' }));
-    renderizarCasca({ rotas: rotasCasca, rota: '/' });
-    expect(await screen.findByText('Teste grátis até 04/12')).toBeInTheDocument();
-  });
-
-  it('mostra aviso de teste encerrado quando a situação é trial_expirado', async () => {
-    instalarApi(roteiroLogado(USUARIO_DONO, { plano: PLANO_GRATIS, situacao: 'trial_expirado', trial_ate: '2026-10-01T00:00:00.000Z' }));
-    renderizarCasca({ rotas: rotasCasca, rota: '/' });
-    expect(await screen.findByText(/Seu teste grátis terminou/)).toBeInTheDocument();
-  });
-
-  it('não mostra faixa quando a assinatura está ativa', async () => {
-    instalarApi(roteiroLogado());
     renderizarCasca({ rotas: rotasCasca, rota: '/' });
     await screen.findByRole('heading', { name: 'Olá, Ana!' });
     expect(screen.queryByText(/Teste grátis/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Seu teste grátis terminou/)).not.toBeInTheDocument();
   });
 });
 
@@ -223,16 +212,35 @@ describe('menu, navegação e acessibilidade', () => {
     expect(principal).toHaveFocus();
   });
 
-  it('celular: até 5 itens na barra e o restante em "Mais"', async () => {
+  it('celular: barra com os slots que existem + "Mais"; o resto vai para a folha', async () => {
     instalarApi(roteiroLogado());
-    const muitas = ['A', 'B', 'C', 'D', 'E', 'F', 'G'].map((letra, i) => rotaComMenu(`/${letra.toLowerCase()}`, `Item ${letra}`, 'principal', i));
-    renderizarCasca({ rotas: muitas, rota: '/a' });
-    await screen.findByText('PAGINA Item A');
+    const rotas = [
+      rotaComMenu('/', 'Início', 'principal', 0),
+      rotaComMenu('/receitas', 'Receitas', 'producao', 2),
+      rotaComMenu('/insumos', 'Insumos', 'producao', 1),
+      rotaComMenu('/relatorios', 'Relatórios', 'vendas', 5),
+      rotaComMenu('/equipe', 'Equipe', 'conta', 1),
+    ];
+    renderizarCasca({ rotas, rota: '/' });
+    await screen.findByText('PAGINA Início');
     const barra = navInferior();
-    expect(within(barra).getAllByRole('link')).toHaveLength(4);
+    // /vender e /fidelidade-painel não existem aqui, então só Início e Receitas aparecem como links.
+    expect(within(barra).getAllByRole('link').map((l) => l.textContent)).toEqual(['Início', 'Receitas']);
     fireEvent.click(within(barra).getByRole('button', { name: 'Mais' }));
-    const maisOpcoes = await screen.findByRole('dialog', { name: 'Mais opções' });
-    expect(within(maisOpcoes).getByRole('link', { name: 'Item G' })).toBeInTheDocument();
+    const folha = await screen.findByRole('dialog', { name: 'Mais opções' });
+    expect(within(folha).getByRole('link', { name: 'Insumos' })).toBeInTheDocument();
+    expect(within(folha).getByRole('link', { name: 'Relatórios' })).toBeInTheDocument();
+    expect(within(folha).queryByRole('link', { name: 'Equipe' })).not.toBeInTheDocument();
+    expect(within(folha).queryByRole('link', { name: 'Receitas' })).not.toBeInTheDocument();
+  });
+
+  it('o botão do cabeçalho "Abrir menu" abre a mesma folha e "Sair" fica nela', async () => {
+    instalarApi(roteiroLogado());
+    renderizarCasca({ rotas: [rotaComMenu('/', 'Início', 'principal', 0), rotaEntrada], rota: '/' });
+    await screen.findByText('PAGINA Início');
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir menu' }));
+    const folha = await screen.findByRole('dialog', { name: 'Mais opções' });
+    expect(within(folha).getByRole('button', { name: 'Sair' })).toBeInTheDocument();
   });
 
   it('a página principal tem <main> com rótulo único', async () => {

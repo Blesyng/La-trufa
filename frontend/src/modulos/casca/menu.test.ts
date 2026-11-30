@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { House, Package, Users, UserRound, ShoppingCart } from 'lucide-react';
-import { agruparPorGrupo, itensDeMenu } from './menu';
+import { agruparPorGrupo, dividirBarraInferior, itensDeMenu } from './menu';
 import { nomeCompleto, papelDoPerfil, nomeDaLoja, primeiroNome, emailDoPerfil } from './perfil';
 import type { RotaModulo } from '../tipos';
 
@@ -21,7 +21,6 @@ describe('itensDeMenu', () => {
       '/',
       '/insumos',
       '/vendas',
-      '/equipe',
       '/conta',
     ]);
   });
@@ -48,11 +47,40 @@ describe('itensDeMenu', () => {
   });
 });
 
+describe('itens escondidos na v1.2', () => {
+  it('Equipe e Loja continuam como rota, mas nunca entram no menu (nem para o dono)', () => {
+    const comLoja: RotaModulo[] = [
+      ...rotas,
+      { caminho: '/loja', elemento, menu: { rotulo: 'Loja', icone: ShoppingCart, grupo: 'vendas', ordem: 9 } },
+    ];
+    const caminhos = itensDeMenu(comLoja, 'owner').map((i) => i.caminho);
+    expect(caminhos).not.toContain('/equipe');
+    expect(caminhos).not.toContain('/loja');
+  });
+});
+
+describe('dividirBarraInferior', () => {
+  const com = (...c: string[]): RotaModulo[] =>
+    c.map((caminho) => ({ caminho, elemento, menu: { rotulo: caminho, icone: House, grupo: 'principal', ordem: 0 } }));
+
+  it('só entram na barra os slots (Início, Vender, Fidelidade, Receitas) cuja rota existe, nessa ordem', () => {
+    const { barra, mais } = dividirBarraInferior(itensDeMenu(com('/receitas', '/', '/insumos', '/fidelidade-painel', '/conta'), 'owner'));
+    expect(barra.map((b) => b.caminho)).toEqual(['/', '/fidelidade-painel', '/receitas']);
+    expect(mais.map((m) => m.caminho).sort()).toEqual(['/conta', '/insumos']);
+  });
+
+  it('uma rota nova /vender se encaixa sozinha no slot Vender', () => {
+    const { barra, mais } = dividirBarraInferior(itensDeMenu(com('/', '/vender', '/relatorios'), 'owner'));
+    expect(barra.map((b) => b.rotulo)).toEqual(['Início', 'Vender']);
+    expect(mais.map((m) => m.caminho)).toEqual(['/relatorios']);
+  });
+});
+
 describe('agruparPorGrupo', () => {
   it('mantém a ordem dos grupos e omite grupos vazios', () => {
     const blocos = agruparPorGrupo(itensDeMenu(rotas, 'owner'));
     expect(blocos.map((b) => b.rotulo)).toEqual(['Principal', 'Produção', 'Vendas', 'Conta']);
-    expect(blocos.find((b) => b.grupo === 'conta')?.itens.map((i) => i.rotulo)).toEqual(['Equipe', 'Minha conta']);
+    expect(blocos.find((b) => b.grupo === 'conta')?.itens.map((i) => i.rotulo)).toEqual(['Minha conta']);
   });
 });
 

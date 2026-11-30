@@ -317,6 +317,27 @@ describe('custos e taxas + ficha do produto por canal', () => {
       assert.equal(lista.json.total, 0);
     });
 
+    it('simular: ficha por canal sem gravar nada, com a mesma conta do produto salvo', async () => {
+      const c = cookieDe(ids.donaA);
+      const antes = await banco.pool.query('SELECT count(*)::int AS n FROM products WHERE organization_id = $1', [ids.orgA]);
+      const r = await chamar(base, 'POST', '/api/produtos/simular', {
+        cookies: c, corpo: { receita_id: receita.id, preco: '6,00', preco_99food: '8,00' },
+      });
+      assert.equal(r.status, 200, r.texto);
+      assert.equal(r.json.canais.whatsapp.lucro_centavos, 451);
+      assert.equal(r.json.canais.food99.lucro_centavos, 479);
+      assert.equal(r.json.partes.custo_unitario_centavos, 138);
+      const depois = await banco.pool.query('SELECT count(*)::int AS n FROM products WHERE organization_id = $1', [ids.orgA]);
+      assert.equal(depois.rows[0].n, antes.rows[0].n);
+      // Receita de outra loja ou sem id: 400.
+      const outra = await chamar(base, 'POST', '/api/produtos/simular', {
+        cookies: cookieDe(ids.donoB), corpo: { receita_id: receita.id, preco: '6,00' },
+      });
+      assert.equal(outra.status, 400);
+      const semId = await chamar(base, 'POST', '/api/produtos/simular', { cookies: c, corpo: { preco: '6,00' } });
+      assert.equal(semId.status, 400);
+    });
+
     it('mudar a configuração muda a ficha na hora (comissão da 99 de 23% para 30%)', async () => {
       const c = cookieDe(ids.donaA);
       await chamar(base, 'PATCH', `/api/produtos/${produto.id}`, { cookies: c, corpo: { preco: '6,00', preco_99food: '8,00' } });

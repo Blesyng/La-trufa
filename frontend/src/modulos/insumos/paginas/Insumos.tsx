@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { TituloMarca } from '../../../componentes/marca';
-import { Plus } from 'lucide-react';
+import { AlertTriangle, Plus, Search } from 'lucide-react';
+import { BotaoPilula, CampoPilula, CartaoMarca, TituloMarca } from '../../../componentes/marca';
 import Modal from '../../../components/Modal';
 import { SkeletonList } from '../../../components/ui/Skeleton';
 import { useConfirm } from '../../../context/ConfirmContextValue';
@@ -14,23 +14,21 @@ import {
   type PaginaInsumos,
   type ParametrosListagem,
 } from '../api';
-import { ORDENACOES, type Direcao, type OrdemInsumos } from '../dominio';
-import { useDebounce, useMediaQuery } from '../ganchos';
-import {
-  EXPLICACAO_EM_USO,
-  MSG_EM_USO,
-  MSG_ERRO_LISTA,
-  mensagemDeFalhaAoAlterar,
-} from '../mensagens';
+import { useDebounce } from '../ganchos';
+import { EXPLICACAO_EM_USO, MSG_EM_USO, MSG_ERRO_LISTA, mensagemDeFalhaAoAlterar } from '../mensagens';
 import FormularioInsumo from '../componentes/FormularioInsumo';
 import ListaInsumos from '../componentes/ListaInsumos';
 
-const LIMITE_POR_PAGINA = 20;
+const LIMITE_POR_PAGINA = 100;
 const ATRASO_BUSCA_MS = 300;
 
-const CLASSE_CAMPO = 'w-full min-h-11 px-4 rounded-button border border-border-subtle bg-background text-text-main';
-const CLASSE_ROTULO = 'block text-sm font-bold text-text-main';
-const CLASSE_BOTAO = 'min-h-11 px-5 rounded-button border border-border-subtle text-text-main font-bold disabled:opacity-60';
+type Filtro = 'todos' | 'ingrediente' | 'embalagem' | 'baixo';
+const FILTROS: readonly { chave: Filtro; rotulo: string }[] = [
+  { chave: 'todos', rotulo: 'Tudo' },
+  { chave: 'ingrediente', rotulo: 'Ingredientes' },
+  { chave: 'embalagem', rotulo: 'Embalagens' },
+  { chave: 'baixo', rotulo: '⚠️ Estoque Baixo' },
+];
 
 /** O que foi pedido à API. Mudou qualquer campo (ou houve recarga), é um pedido novo. */
 interface Pedido {
@@ -41,28 +39,20 @@ interface Pedido {
 /** Resposta de um pedido. Só vale para o pedido que a produziu. */
 type Resultado = { pedido: Pedido; status: 'ok'; pagina: PaginaInsumos } | { pedido: Pedido; status: 'erro' };
 
-/** Formulário aberto: insumo null para criar, o insumo para editar. */
-interface FormularioAberto {
-  insumo: Insumo | null;
-}
-
-/** Tela de insumos (lista). Staff lê; owner e manager também criam, editam e desativam. */
+/** Despensa: ingredientes e embalagens, com preço, custo por unidade e estoque. Staff lê; owner e manager editam. */
 const Insumos: React.FC = () => {
   const { papel } = useCasca();
   const podeEscrever = papel === 'owner' || papel === 'manager';
   const confirmar = useConfirm();
   const { success, error } = useToast();
-  const desktop = useMediaQuery('(min-width: 768px)');
 
   const [busca, setBusca] = useState('');
   const termo = useDebounce(busca, ATRASO_BUSCA_MS);
-  const [numeroPagina, setNumeroPagina] = useState(1);
-  const [ordem, setOrdem] = useState<OrdemInsumos>('nome');
-  const [direcao, setDirecao] = useState<Direcao>('asc');
+  const [filtro, setFiltro] = useState<Filtro>('todos');
   const [incluirInativos, setIncluirInativos] = useState(false);
   const [recarga, setRecarga] = useState(0);
   const [resultado, setResultado] = useState<Resultado | null>(null);
-  const [formulario, setFormulario] = useState<FormularioAberto | null>(null);
+  const [formulario, setFormulario] = useState<{ insumo: Insumo | null } | null>(null);
   const [pendentes, setPendentes] = useState<number[]>([]);
   const [avisoEmUso, setAvisoEmUso] = useState<string | null>(null);
 
@@ -70,15 +60,17 @@ const Insumos: React.FC = () => {
     () => ({
       parametros: {
         q: termo.trim() || undefined,
-        page: numeroPagina,
+        page: 1,
         limit: LIMITE_POR_PAGINA,
-        ordem,
-        direcao,
+        ordem: 'nome',
+        direcao: 'asc',
         incluir_inativos: incluirInativos,
+        ...(filtro === 'ingrediente' || filtro === 'embalagem' ? { tipo: filtro } : {}),
+        ...(filtro === 'baixo' ? { estoque_baixo: true } : {}),
       },
       recarga,
     }),
-    [termo, numeroPagina, ordem, direcao, incluirInativos, recarga]
+    [termo, filtro, incluirInativos, recarga]
   );
 
   // O efeito só faz a consulta; o estado muda nas callbacks da promise.
@@ -96,14 +88,10 @@ const Insumos: React.FC = () => {
     };
   }, [pedido]);
 
-  // Resposta do pedido atual (null = ainda carregando). A última lista boa fica na tela
-  // enquanto a nova chega, para o botão que abriu o formulário continuar no DOM.
   const atual = resultado !== null && resultado.pedido === pedido ? resultado : null;
-  const ultimaLista = resultado?.status === 'ok' ? resultado.pagina : null;
+  const dados = resultado?.status === 'ok' ? resultado.pagina : null;
 
   const fecharFormulario = useCallback(() => setFormulario(null), []);
-  const abrirNovo = useCallback(() => setFormulario({ insumo: null }), []);
-  const abrirEdicao = useCallback((insumo: Insumo) => setFormulario({ insumo }), []);
   const atualizarLista = useCallback(() => setRecarga((r) => r + 1), []);
 
   const aoSalvar = useCallback(
@@ -121,14 +109,14 @@ const Insumos: React.FC = () => {
         insumo.ativo
           ? {
               variant: 'danger',
-              title: 'Desativar insumo?',
-              message: `${insumo.nome} sai da lista principal. Você pode reativá-lo depois, marcando "Mostrar inativos".`,
+              title: 'Desativar item?',
+              message: `${insumo.nome} sai da lista principal. Você pode reativá-lo depois, marcando "Mostrar desativados".`,
               confirmText: 'Sim, desativar',
               cancelText: 'Cancelar',
             }
           : {
               variant: 'default',
-              title: 'Reativar insumo?',
+              title: 'Reativar item?',
               message: `${insumo.nome} volta para a lista principal.`,
               confirmText: 'Sim, reativar',
               cancelText: 'Cancelar',
@@ -157,186 +145,123 @@ const Insumos: React.FC = () => {
     [confirmar, success, error]
   );
 
-  const aoDigitarBusca = (valor: string) => {
-    setBusca(valor);
-    setNumeroPagina(1);
-  };
-
-  const dados = ultimaLista;
-  const totalPaginas = dados ? Math.max(1, Math.ceil(dados.total / LIMITE_POR_PAGINA)) : 1;
-  const filtrando = termo.trim() !== '' || incluirInativos;
+  const quantosBaixos = dados?.items.filter((i) => i.estoque_baixo).length ?? 0;
+  const filtrando = termo.trim() !== '' || incluirInativos || filtro !== 'todos';
 
   const conteudo = (() => {
     if (atual?.status === 'erro') {
       return (
-        <div className="bg-surface rounded-card border border-border-subtle p-6 space-y-3">
+        <CartaoMarca className="space-y-3">
           <p role="alert" className="text-sm font-bold text-text-main">{MSG_ERRO_LISTA}</p>
-          <button type="button" onClick={atualizarLista} className={CLASSE_BOTAO}>
-            Tentar de novo
-          </button>
-        </div>
+          <BotaoPilula variante="secundaria" seta={false} onClick={atualizarLista}>Tentar de novo</BotaoPilula>
+        </CartaoMarca>
       );
     }
     if (dados === null) return <SkeletonList count={4} />;
-
-    if (dados.total === 0) {
+    if (dados.items.length === 0) {
       return (
-        <div className="bg-surface rounded-card border border-border-subtle p-6 space-y-3">
+        <CartaoMarca className="space-y-3">
           {filtrando ? (
-            <p className="text-sm text-text-main">Nenhum insumo encontrado com estes filtros.</p>
+            <p className="text-sm text-text-main">Nada encontrado com estes filtros.</p>
           ) : (
             <>
-              <p className="text-sm text-text-main">Nenhum insumo cadastrado ainda.</p>
+              <p className="text-sm text-text-main">A despensa está vazia. Comece pelo leite condensado, o creme de leite e o saquinho.</p>
               {podeEscrever ? (
-                <button
-                  type="button"
-                  onClick={abrirNovo}
-                  className="min-h-11 px-5 rounded-button bg-primary text-primary-contrast font-bold"
-                >
-                  Cadastrar o primeiro insumo
-                </button>
+                <BotaoPilula onClick={() => setFormulario({ insumo: null })}>Cadastrar o primeiro item</BotaoPilula>
               ) : (
-                <p className="text-sm text-text-muted">Peça ao dono ou ao gerente para cadastrar os insumos.</p>
+                <p className="text-sm text-text-muted">Peça ao dono ou ao gerente para cadastrar os itens.</p>
               )}
             </>
           )}
-        </div>
+        </CartaoMarca>
       );
     }
-
-    if (dados.items.length === 0) {
-      return (
-        <div className="bg-surface rounded-card border border-border-subtle p-6 space-y-3">
-          <p className="text-sm text-text-main">Nenhum insumo nesta página.</p>
-          <button type="button" onClick={() => setNumeroPagina(1)} className={CLASSE_BOTAO}>
-            Voltar para a primeira página
-          </button>
-        </div>
-      );
-    }
-
     return (
-      <div aria-busy={atual === null} className={atual === null ? 'opacity-60 space-y-4' : 'space-y-4'}>
+      <div aria-busy={atual === null} className={atual === null ? 'space-y-3 opacity-60' : 'space-y-3'}>
         {atual === null && <p role="status" className="sr-only">Atualizando a lista</p>}
         <ListaInsumos
           itens={dados.items}
-          desktop={desktop}
           podeEscrever={podeEscrever}
           pendentes={pendentes}
-          onEditar={abrirEdicao}
+          onEditar={(insumo) => setFormulario({ insumo })}
           onAlternarAtivo={alternarAtivo}
         />
-        <nav aria-label="Paginação" className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-sm text-text-muted">
-            Página {numeroPagina} de {totalPaginas} · {dados.total} {dados.total === 1 ? 'insumo' : 'insumos'}
-          </p>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              disabled={numeroPagina <= 1}
-              onClick={() => setNumeroPagina((p) => Math.max(1, p - 1))}
-              className={CLASSE_BOTAO}
-            >
-              Anterior
-            </button>
-            <button
-              type="button"
-              disabled={numeroPagina >= totalPaginas}
-              onClick={() => setNumeroPagina((p) => p + 1)}
-              className={CLASSE_BOTAO}
-            >
-              Próxima
-            </button>
-          </div>
-        </nav>
+        <p className="text-center text-sm text-text-muted">
+          {dados.total} {dados.total === 1 ? 'item' : 'itens'}
+        </p>
       </div>
     );
   })();
 
   return (
-    <div className="space-y-6">
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1">
-          <TituloMarca>Insumos</TituloMarca>
-          <p className="text-sm text-text-muted">Ingredientes da confeitaria, com o preço e o custo por unidade.</p>
-        </div>
-        {podeEscrever && (
-          <button
-            type="button"
-            onClick={abrirNovo}
-            className="min-h-11 px-5 rounded-button bg-primary text-primary-contrast font-bold inline-flex items-center gap-2"
-          >
-            <Plus size={18} aria-hidden="true" />
-            Novo insumo
-          </button>
-        )}
+    <div className="space-y-5">
+      <header className="space-y-1">
+        <TituloMarca>Despensa</TituloMarca>
+        <p className="text-sm text-text-muted">Ingredientes e embalagens, com o preço, o custo por unidade e o estoque.</p>
       </header>
 
-      <div role="search" className="bg-surface rounded-card border border-border-subtle p-4 grid gap-3 md:grid-cols-[1fr_auto_auto_auto] md:items-end">
-        <div className="space-y-1">
-          <label htmlFor="insumos-busca" className={CLASSE_ROTULO}>Buscar pelo nome</label>
-          <input
-            id="insumos-busca"
-            type="search"
-            autoComplete="off"
-            value={busca}
-            onChange={(e) => aoDigitarBusca(e.target.value)}
-            className={CLASSE_CAMPO}
-          />
+      {quantosBaixos > 0 && filtro !== 'baixo' && (
+        <button
+          type="button"
+          onClick={() => setFiltro('baixo')}
+          className="flex min-h-12 w-full items-center gap-3 rounded-card border-2 border-danger bg-surface px-4 text-left text-sm font-extrabold text-text-main"
+        >
+          <AlertTriangle size={20} aria-hidden="true" className="shrink-0 text-danger" />
+          <span>
+            ⚠️ {quantosBaixos} {quantosBaixos === 1 ? 'item com' : 'itens com'} Estoque Baixo. Toque para ver.
+          </span>
+        </button>
+      )}
+
+      {podeEscrever && (
+        <BotaoPilula icone={<Plus size={20} aria-hidden="true" />} onClick={() => setFormulario({ insumo: null })}>
+          Novo item
+        </BotaoPilula>
+      )}
+
+      <div role="search" className="space-y-3">
+        <CampoPilula
+          id="despensa-busca"
+          type="search"
+          rotulo="Buscar pelo nome"
+          placeholder="Buscar na despensa"
+          icone={<Search size={20} />}
+          autoComplete="off"
+          value={busca}
+          onChange={(e) => setBusca(e.target.value)}
+        />
+        <div role="group" aria-label="Filtrar a despensa" className="flex flex-wrap gap-2">
+          {FILTROS.map((opcao) => (
+            <button
+              key={opcao.chave}
+              type="button"
+              aria-pressed={filtro === opcao.chave}
+              onClick={() => setFiltro(opcao.chave)}
+              className={`min-h-12 rounded-pilula border-2 px-4 text-sm font-bold ${
+                filtro === opcao.chave ? 'border-vinho bg-vinho text-white' : 'border-coral-claro bg-surface text-text-main'
+              }`}
+            >
+              {opcao.rotulo}
+            </button>
+          ))}
         </div>
-        <div className="space-y-1">
-          <label htmlFor="insumos-ordem" className={CLASSE_ROTULO}>Ordenar por</label>
-          <select
-            id="insumos-ordem"
-            value={ordem}
-            onChange={(e) => {
-              setOrdem(e.target.value as OrdemInsumos);
-              setNumeroPagina(1);
-            }}
-            className={CLASSE_CAMPO}
-          >
-            {ORDENACOES.map((opcao) => (
-              <option key={opcao.chave} value={opcao.chave}>{opcao.rotulo}</option>
-            ))}
-          </select>
-        </div>
-        <div className="space-y-1">
-          <label htmlFor="insumos-sentido" className={CLASSE_ROTULO}>Sentido</label>
-          <select
-            id="insumos-sentido"
-            value={direcao}
-            onChange={(e) => {
-              setDirecao(e.target.value as Direcao);
-              setNumeroPagina(1);
-            }}
-            className={CLASSE_CAMPO}
-          >
-            <option value="asc">Crescente</option>
-            <option value="desc">Decrescente</option>
-          </select>
-        </div>
-        <label className="flex items-center gap-3 min-h-11 text-sm font-bold text-text-main">
+        <label className="flex min-h-12 items-center gap-3 px-2 text-sm font-bold text-text-main">
           <input
             type="checkbox"
             checked={incluirInativos}
-            onChange={(e) => {
-              setIncluirInativos(e.target.checked);
-              setNumeroPagina(1);
-            }}
-            className="w-5 h-5 accent-primary"
+            onChange={(e) => setIncluirInativos(e.target.checked)}
+            className="h-5 w-5 accent-vinho"
           />
-          Mostrar inativos
+          Mostrar desativados
         </label>
       </div>
 
       {avisoEmUso && (
-        <div className="bg-surface rounded-card border border-danger p-4 space-y-2">
+        <CartaoMarca className="space-y-2 border-danger">
           <p role="alert" className="font-black text-danger">{MSG_EM_USO}</p>
           <p className="text-sm text-text-main">“{avisoEmUso}”. {EXPLICACAO_EM_USO}</p>
-          <button type="button" onClick={() => setAvisoEmUso(null)} className={CLASSE_BOTAO}>
-            Entendi
-          </button>
-        </div>
+          <BotaoPilula variante="secundaria" seta={false} onClick={() => setAvisoEmUso(null)}>Entendi</BotaoPilula>
+        </CartaoMarca>
       )}
 
       {conteudo}
@@ -344,7 +269,8 @@ const Insumos: React.FC = () => {
       <Modal
         open={formulario !== null}
         onClose={fecharFormulario}
-        label={formulario?.insumo ? 'Editar insumo' : 'Novo insumo'}
+        label={formulario?.insumo ? 'Editar item' : 'Novo item da despensa'}
+        posicao="baixo"
       >
         {formulario && (
           <FormularioInsumo

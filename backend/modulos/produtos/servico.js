@@ -647,6 +647,32 @@ async function listarProdutos(pool, organizationId, consulta) {
   };
 }
 
+/**
+ * Simulação (sem gravar): ficha de custo e canais para uma receita e dois preços. A tela chama
+ * enquanto a Camila digita o preço, antes de salvar. Mesma conta da ficha do produto salvo.
+ * Corpo: { receita_id, preco, preco_99food } (reais como texto; preco_99food null = igual ao WhatsApp).
+ */
+async function simularFicha(pool, organizationId, corpo) {
+  const obj = objetoSimples(corpo);
+  if (!obj) throw regraDeNegocio(MSG_DADOS);
+  const receitaId = receitaIdValido(obj.receita_id);
+  if (receitaId === null) throw regraDeNegocio(MSG_RECEITA_INVALIDA);
+  const preco = dinheiroEmReais(obj.preco === undefined ? '0,00' : obj.preco, 'Preço');
+  const preco99 = obj.preco_99food === undefined || obj.preco_99food === null
+    ? null
+    : dinheiroEmReais(obj.preco_99food, 'Preço na 99Food');
+  const estado = {
+    receita_id: receitaId,
+    custo_manual_centavos: null,
+    preco_centavos: preco,
+    preco_99food_centavos: preco99,
+    margem_minima_percentual: '0',
+  };
+  const avaliacao = await avaliarEstado(pool, organizationId, estado);
+  if (!avaliacao.ficha) throw regraDeNegocio(MSG_RECEITA_INVALIDA);
+  return avaliacao.ficha;
+}
+
 /** Um produto da loja com custo, canais e faixa de preço com opções, ou null. */
 async function buscarProduto(pool, organizationId, id) {
   const { rows } = await pool.query(
@@ -933,6 +959,7 @@ module.exports = {
   erroTrava,
   // Casos de uso
   listarProdutos,
+  simularFicha,
   buscarProduto,
   criarProduto,
   atualizarProduto,

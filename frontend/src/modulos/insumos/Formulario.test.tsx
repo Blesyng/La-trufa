@@ -25,16 +25,16 @@ import {
 
 /** Abre o formulário de criação (owner). */
 async function abrirNovo(): Promise<HTMLElement> {
-  const botao = await screen.findByRole('button', { name: 'Novo insumo' });
+  const botao = await screen.findByRole('button', { name: 'Novo item' });
   botao.focus();
   fireEvent.click(botao);
-  return screen.findByRole('dialog', { name: 'Novo insumo' });
+  return screen.findByRole('dialog', { name: 'Novo item da despensa' });
 }
 
 /** Abre a edição do insumo `nome` (owner). */
 async function abrirEdicao(nome: string): Promise<HTMLElement> {
   fireEvent.click(await screen.findByRole('button', { name: `Editar ${nome}` }));
-  return screen.findByRole('dialog', { name: 'Editar insumo' });
+  return screen.findByRole('dialog', { name: 'Editar item' });
 }
 
 function preencher(rotulo: string, valor: string) {
@@ -42,12 +42,12 @@ function preencher(rotulo: string, valor: string) {
 }
 
 function enviarNovo(): void {
-  fireEvent.click(screen.getByRole('button', { name: 'Cadastrar insumo' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Cadastrar item' }));
 }
 
 /** Preenche um insumo válido completo: nome, 1,5 kg, R$ 12,50, Leite e 500 g de mínimo. */
 function preencherCompleto(): void {
-  preencher('Nome do insumo', 'Farinha de trigo');
+  preencher('Nome do item', 'Farinha de trigo');
   preencher('Quantidade', '1,5');
   preencher('Unidade', 'kg');
   preencher('Preço da embalagem (R$)', '1250');
@@ -72,6 +72,7 @@ describe('criar insumo: corpo enviado', () => {
     await waitFor(() => expect(chamadasDe(registro, 'POST')).toHaveLength(1));
     expect(chamadasDe(registro, 'POST')[0].corpo).toEqual({
       nome: 'Farinha de trigo',
+      tipo: 'ingrediente',
       embalagem: { quantidade: '1.5', unidade: 'kg' },
       preco: '12,50',
       alergenos: ['leite'],
@@ -82,13 +83,14 @@ describe('criar insumo: corpo enviado', () => {
   it('sem estoque mínimo preenchido, o corpo não traz estoque_minimo', async () => {
     const registro = prepararTela(roteiroCriacao());
     await abrirNovo();
-    preencher('Nome do insumo', 'Sal');
+    preencher('Nome do item', 'Sal');
     preencher('Quantidade', '1');
     preencher('Preço da embalagem (R$)', '500');
     enviarNovo();
     await waitFor(() => expect(chamadasDe(registro, 'POST')).toHaveLength(1));
     expect(chamadasDe(registro, 'POST')[0].corpo).toEqual({
       nome: 'Sal',
+      tipo: 'ingrediente',
       embalagem: { quantidade: '1', unidade: 'g' },
       preco: '5,00',
       alergenos: [],
@@ -98,7 +100,7 @@ describe('criar insumo: corpo enviado', () => {
   it('quantidade com vírgula e com ponto viram o mesmo texto "2.5"', async () => {
     const registro = prepararTela(roteiroCriacao());
     await abrirNovo();
-    preencher('Nome do insumo', 'Manteiga');
+    preencher('Nome do item', 'Manteiga');
     preencher('Preço da embalagem (R$)', '1000');
     preencher('Quantidade', '2,5');
     enviarNovo();
@@ -109,7 +111,7 @@ describe('criar insumo: corpo enviado', () => {
   it('quantidade com ponto decimal (2.5) também fica "2.5", sem tratar como milhar', async () => {
     const registro = prepararTela(roteiroCriacao());
     await abrirNovo();
-    preencher('Nome do insumo', 'Manteiga');
+    preencher('Nome do item', 'Manteiga');
     preencher('Preço da embalagem (R$)', '1000');
     preencher('Quantidade', '2.5');
     enviarNovo();
@@ -120,7 +122,7 @@ describe('criar insumo: corpo enviado', () => {
   it('a máscara de preço: digitar 123456 mostra 1.234,56 e envia "1234,56"', async () => {
     const registro = prepararTela(roteiroCriacao());
     await abrirNovo();
-    preencher('Nome do insumo', 'Chocolate');
+    preencher('Nome do item', 'Chocolate');
     preencher('Quantidade', '1');
     preencher('Preço da embalagem (R$)', '123456');
     expect(screen.getByLabelText('Preço da embalagem (R$)')).toHaveValue('1.234,56');
@@ -132,7 +134,7 @@ describe('criar insumo: corpo enviado', () => {
   it('preço zero é válido e envia "0,00"', async () => {
     const registro = prepararTela(roteiroCriacao());
     await abrirNovo();
-    preencher('Nome do insumo', 'Brinde');
+    preencher('Nome do item', 'Brinde');
     preencher('Quantidade', '1');
     preencher('Preço da embalagem (R$)', '0');
     expect(screen.getByLabelText('Preço da embalagem (R$)')).toHaveValue('0,00');
@@ -154,7 +156,7 @@ describe('criar insumo: corpo enviado', () => {
   it('alérgenos marcados são enviados na ordem da lista do backend', async () => {
     const registro = prepararTela(roteiroCriacao());
     await abrirNovo();
-    preencher('Nome do insumo', 'Mix');
+    preencher('Nome do item', 'Mix');
     preencher('Quantidade', '1');
     preencher('Preço da embalagem (R$)', '100');
     fireEvent.click(screen.getByRole('checkbox', { name: 'Ovos' }));
@@ -194,15 +196,15 @@ describe('criar insumo: validação no cliente', () => {
     enviarNovo();
     const alerta = await screen.findByText(MSG_NOME_INVALIDO);
     expect(alerta).toHaveAttribute('role', 'alert');
-    expect(screen.getByLabelText('Nome do insumo')).toHaveAttribute('aria-invalid', 'true');
-    expect(screen.getByLabelText('Nome do insumo')).toHaveFocus();
+    expect(screen.getByLabelText('Nome do item')).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByLabelText('Nome do item')).toHaveFocus();
     expect(chamadasDe(registro, 'POST')).toHaveLength(0);
   });
 
   it('o foco vai para o primeiro campo com erro (quantidade, com o nome preenchido)', async () => {
     prepararTela(roteiroCriacao());
     await abrirNovo();
-    preencher('Nome do insumo', 'Sal');
+    preencher('Nome do item', 'Sal');
     enviarNovo();
     await screen.findByText(MSG_QUANTIDADE_INVALIDA);
     expect(screen.getByLabelText('Quantidade')).toHaveFocus();
@@ -211,7 +213,7 @@ describe('criar insumo: validação no cliente', () => {
   it('nome com mais de 120 caracteres é recusado', async () => {
     prepararTela(roteiroCriacao());
     await abrirNovo();
-    preencher('Nome do insumo', 'a'.repeat(121));
+    preencher('Nome do item', 'a'.repeat(121));
     preencher('Quantidade', '1');
     preencher('Preço da embalagem (R$)', '100');
     enviarNovo();
@@ -221,7 +223,7 @@ describe('criar insumo: validação no cliente', () => {
   it('quantidade zero: erro e nada enviado', async () => {
     const registro = prepararTela(roteiroCriacao());
     await abrirNovo();
-    preencher('Nome do insumo', 'Sal');
+    preencher('Nome do item', 'Sal');
     preencher('Quantidade', '0');
     preencher('Preço da embalagem (R$)', '100');
     enviarNovo();
@@ -232,7 +234,7 @@ describe('criar insumo: validação no cliente', () => {
   it('quantidade com 4 casas decimais é recusada', async () => {
     prepararTela(roteiroCriacao());
     await abrirNovo();
-    preencher('Nome do insumo', 'Sal');
+    preencher('Nome do item', 'Sal');
     preencher('Quantidade', '1,2345');
     preencher('Preço da embalagem (R$)', '100');
     enviarNovo();
@@ -242,7 +244,7 @@ describe('criar insumo: validação no cliente', () => {
   it('quantidade grande demais para a base (kg com 11 dígitos) é recusada', async () => {
     prepararTela(roteiroCriacao());
     await abrirNovo();
-    preencher('Nome do insumo', 'Sal');
+    preencher('Nome do item', 'Sal');
     preencher('Quantidade', '99999999999');
     preencher('Unidade', 'kg');
     preencher('Preço da embalagem (R$)', '100');
@@ -253,7 +255,7 @@ describe('criar insumo: validação no cliente', () => {
   it('preço vazio: erro no campo preço', async () => {
     const registro = prepararTela(roteiroCriacao());
     await abrirNovo();
-    preencher('Nome do insumo', 'Sal');
+    preencher('Nome do item', 'Sal');
     preencher('Quantidade', '1');
     enviarNovo();
     expect(await screen.findByText(MSG_PRECO_VAZIO)).toBeInTheDocument();
@@ -263,7 +265,7 @@ describe('criar insumo: validação no cliente', () => {
   it('estoque mínimo com texto inválido é recusado', async () => {
     prepararTela(roteiroCriacao());
     await abrirNovo();
-    preencher('Nome do insumo', 'Sal');
+    preencher('Nome do item', 'Sal');
     preencher('Quantidade', '1');
     preencher('Preço da embalagem (R$)', '100');
     preencher('Quantidade mínima', 'abc');
@@ -326,18 +328,19 @@ describe('editar insumo', () => {
       'PATCH /insumos/1': { status: 200, corpo: insumo({ nome: 'Farinha integral' }) },
     });
     const dialogo = await abrirEdicao('Farinha de trigo');
-    expect(within(dialogo).getByLabelText('Nome do insumo')).toHaveValue('Farinha de trigo');
+    expect(within(dialogo).getByLabelText('Nome do item')).toHaveValue('Farinha de trigo');
     expect(within(dialogo).getByLabelText('Quantidade')).toHaveValue('1,5');
     expect(within(dialogo).getByLabelText('Unidade')).toHaveValue('kg');
     expect(within(dialogo).getByLabelText('Preço da embalagem (R$)')).toHaveValue('12,50');
     expect(within(dialogo).getByLabelText('Quantidade mínima')).toHaveValue('500');
     expect(within(dialogo).getByRole('checkbox', { name: 'Trigo' })).toBeChecked();
 
-    preencher('Nome do insumo', 'Farinha integral');
+    preencher('Nome do item', 'Farinha integral');
     fireEvent.click(screen.getByRole('button', { name: 'Salvar alterações' }));
     await waitFor(() => expect(chamadasDe(registro, 'PATCH', '/insumos/1')).toHaveLength(1));
     expect(chamadasDe(registro, 'PATCH', '/insumos/1')[0].corpo).toEqual({
       nome: 'Farinha integral',
+      tipo: 'ingrediente',
       embalagem: { quantidade: '1.5', unidade: 'kg' },
       preco: '12,50',
       alergenos: ['trigo'],
@@ -367,11 +370,11 @@ describe('editar insumo', () => {
       'PATCH /insumos/1': { status: 409, corpo: { error: 'Já existe um insumo com este nome.' } },
     });
     await abrirEdicao('Farinha de trigo');
-    preencher('Nome do insumo', 'Sal');
+    preencher('Nome do item', 'Sal');
     fireEvent.click(screen.getByRole('button', { name: 'Salvar alterações' }));
     expect(await screen.findByText(MSG_NOME_EM_USO)).toHaveAttribute('role', 'alert');
-    expect(screen.getByLabelText('Nome do insumo')).toHaveFocus();
-    expect(screen.getByLabelText('Nome do insumo')).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByLabelText('Nome do item')).toHaveFocus();
+    expect(screen.getByLabelText('Nome do item')).toHaveAttribute('aria-invalid', 'true');
   });
 
   it('404 ao salvar: avisa que o insumo sumiu e atualiza a lista', async () => {
@@ -429,7 +432,7 @@ describe('respostas de erro do servidor', () => {
     const registro = prepararTela(roteiroCriacao({ 'POST /insumos': () => new Promise(() => {}) }));
     await abrirNovo();
     preencherCompleto();
-    const botao = screen.getByRole('button', { name: 'Cadastrar insumo' });
+    const botao = screen.getByRole('button', { name: 'Cadastrar item' });
     fireEvent.click(botao);
     // Com o envio em andamento o botão vira "Salvando..." (desabilitado): o segundo envio chega pelo formulário.
     fireEvent.submit(botao.closest('form') as HTMLFormElement);
@@ -451,7 +454,7 @@ describe('foco na janela', () => {
   it('a janela de edição tem nome, quantidade, preço e botões com rótulo visível', async () => {
     prepararTela({ ...sessaoLogada(), 'GET /insumos': paginaDe([insumo()]) });
     const dialogo = await abrirEdicao('Farinha de trigo');
-    for (const rotulo of ['Nome do insumo', 'Quantidade', 'Unidade', 'Preço da embalagem (R$)', 'Quantidade mínima', 'Unidade do mínimo']) {
+    for (const rotulo of ['Nome do item', 'Quantidade', 'Unidade', 'Preço da embalagem (R$)', 'Quantidade mínima', 'Unidade do mínimo']) {
       expect(within(dialogo).getByLabelText(rotulo)).toBeInTheDocument();
     }
     expect(within(dialogo).getByRole('button', { name: 'Salvar alterações' })).toBeInTheDocument();

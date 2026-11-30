@@ -1,6 +1,6 @@
 import { api } from '../../services/apiClient';
 import type { Direcao, OrdemReceitas, UnidadeBase, UnidadeEmbalagem, GrupoOpcao } from './dominio';
-import type { CorpoReceita } from './validacao';
+import type { CorpoReceita } from './corpo';
 import { MSG_RESPOSTA_PREVIA } from './mensagens';
 
 // Chamadas da tela de receitas. Tudo passa pelo apiClient (cookie httpOnly, sem token).
@@ -34,6 +34,8 @@ function booleano(valor: unknown): boolean {
 export interface ReceitaResumo {
   id: number;
   nome: string;
+  categoria: string;
+  validade_dias: number | null;
   rendimento_unidades: number;
   custo_unitario_ultimo_centavos: number | null;
   /** Alerta: o preço de algum insumo mudou desde a última gravação. */
@@ -45,6 +47,8 @@ export interface ReceitaResumo {
 /** Ficha no formato que a API devolve (GET /:id e POST /calcular). Centavos inteiros. */
 export interface FichaReceita {
   insumos: { nome: string; custo_centavos: number }[];
+  /** Embalagens da despensa (saquinho, palito...): custo no lote e por unidade produzida. */
+  embalagens: { nome: string; custo_centavos: number; custo_por_unidade_centavos: number }[];
   embalagem_centavos: number;
   total_insumos_centavos: number;
   mao_de_obra_centavos: number;
@@ -66,6 +70,7 @@ export interface ItemReceita {
   unidade: UnidadeEmbalagem;
   perda_percentual: number;
   insumo_ativo: boolean;
+  tipo: 'ingrediente' | 'embalagem';
 }
 
 export interface OpcaoReceita {
@@ -87,6 +92,8 @@ export interface ReceitaDetalhe extends ReceitaResumo {
   itens: ItemReceita[];
   opcoes: OpcaoReceita[];
   ficha: FichaReceita | null;
+  /** União dos alérgenos dos ingredientes. */
+  alergenos: string[];
 }
 
 export interface PaginaReceitas {
@@ -123,6 +130,11 @@ export function lerFicha(valor: unknown): FichaReceita | null {
       nome: texto(item.nome),
       custo_centavos: numero(item.custo_centavos),
     })),
+    embalagens: (Array.isArray(valor.embalagens) ? valor.embalagens : []).filter(ehDicionario).map((item) => ({
+      nome: texto(item.nome),
+      custo_centavos: numero(item.custo_centavos),
+      custo_por_unidade_centavos: numero(item.custo_por_unidade_centavos),
+    })),
     embalagem_centavos: numero(valor.embalagem_centavos),
     total_insumos_centavos: numero(valor.total_insumos_centavos),
     mao_de_obra_centavos: numero(valor.mao_de_obra_centavos),
@@ -140,6 +152,8 @@ export function lerResumo(valor: unknown): ReceitaResumo {
   return {
     id: numero(dados.id),
     nome: texto(dados.nome),
+    categoria: texto(dados.categoria) || 'Outros',
+    validade_dias: numeroOuNulo(dados.validade_dias),
     rendimento_unidades: numero(dados.rendimento_unidades),
     custo_unitario_ultimo_centavos: numeroOuNulo(dados.custo_unitario_ultimo_centavos),
     custo_mudou: booleano(dados.custo_mudou),
@@ -169,6 +183,7 @@ export function lerDetalhe(valor: unknown): ReceitaDetalhe {
       unidade: UNIDADES_VALIDAS.includes(texto(item.unidade)) ? (texto(item.unidade) as UnidadeEmbalagem) : 'g',
       perda_percentual: numero(item.perda_percentual),
       insumo_ativo: booleano(item.insumo_ativo),
+      tipo: item.tipo === 'embalagem' ? 'embalagem' : 'ingrediente',
     })),
     opcoes: opcoes.map((opcao) => ({
       id: numero(opcao.id),
@@ -178,6 +193,7 @@ export function lerDetalhe(valor: unknown): ReceitaDetalhe {
       preco_adicional_centavos: numero(opcao.preco_adicional_centavos),
     })),
     ficha: lerFicha(dados.ficha),
+    alergenos: Array.isArray(dados.alergenos) ? dados.alergenos.filter((a): a is string => typeof a === 'string') : [],
   };
 }
 
@@ -243,24 +259,30 @@ export async function desativarReceita(id: number): Promise<void> {
  * Prévia da ficha sem gravar: mesmo corpo do POST, resposta { ficha } no formato do GET.
  * Resposta sem ficha válida vira erro (a tela mostra "tentar de novo").
  */
-export async function calcularPrevia(corpo: CorpoReceita, signal: AbortSignal): Promise<FichaReceita> {
+export async function calcularPrevia(
+  corpo: CorpoReceita,
+  signal: AbortSignal
+): Promise<{ ficha: FichaReceita; alergenos: string[] }> {
   const { data } = await api.post('/receitas/calcular', corpo, { signal });
-  const ficha = lerFicha(ehDicionario(data) ? data.ficha : null);
+  const dados = ehDicionario(data) ? data : {};
+  const ficha = lerFicha(dados.ficha);
   if (ficha === null) throw new Error(MSG_RESPOSTA_PREVIA);
-  return ficha;
+  const alergenos = Array.isArray(dados.alergenos) ? dados.alergenos.filter((a): a is string => typeof a === 'string') : [];
+  return { ficha, alergenos };
 }
 
-/** Insumos ATIVOS para o seletor de ingredientes (receita nova nunca usa insumo desativado). */
-export async function buscarInsumos(q: string, signal?: AbortSignal): Promise<InsumoBusca[]> {
+export interface ItemDespensa {
+  id: number;
+  nome: string;
+  tipo: 'ingrediente' | 'embalagem';
+  unidade_base: UnidadeBase;
+  tamanho_embalagem_base: number;
+}
+
+/** Despensa inteira (itens ATIVOS) para os seletores da receita: ingredientes e embalagens. */
+export async function listarDespensa(signal?: AbortSignal): Promise<ItemDespensa[]> {
   const { data } = await api.get('/insumos', {
-    params: {
-      page: 1,
-      limit: 10,
-      ordem: 'nome',
-      direcao: 'asc',
-      incluir_inativos: 'false',
-      ...(q ? { q } : {}),
-    },
+    params: { page: 1, limit: 100, ordem: 'nome', direcao: 'asc', incluir_inativos: 'false' },
     signal,
   });
   const dados = ehDicionario(data) ? data : {};
@@ -270,6 +292,8 @@ export async function buscarInsumos(q: string, signal?: AbortSignal): Promise<In
     .map((item) => ({
       id: numero(item.id),
       nome: texto(item.nome),
+      tipo: item.tipo === 'embalagem' ? 'embalagem' : 'ingrediente',
       unidade_base: item.unidade_base === 'ml' || item.unidade_base === 'un' ? item.unidade_base : 'g',
+      tamanho_embalagem_base: numero(item.tamanho_embalagem_base),
     }));
 }

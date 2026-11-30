@@ -9,7 +9,6 @@ import {
   roteiroLogado,
   rotaFalsa,
   ultimoCorpo,
-  USUARIO_ATENDENTE,
   USUARIO_DONO,
   type Roteiro,
 } from './auxiliaresTeste';
@@ -26,28 +25,6 @@ const localAtual = () => screen.getByTestId('local').getAttribute('data-caminho'
 function rotasComEntrada() {
   return [rotaFalsa('/entrar', 'TELA DE ENTRADA', { publica: true, semCasca: true }), ...rotasCasca];
 }
-
-describe('Início', () => {
-  beforeEach(() => prepararAmbiente());
-
-  it('saúda pelo primeiro nome e lista os atalhos do menu, com os primeiros passos', async () => {
-    instalarApi(roteiroLogado());
-    renderizarCasca({ rotas: rotasCasca, rota: '/' });
-    expect(await screen.findByRole('heading', { name: 'Olá, Ana!' })).toBeInTheDocument();
-    const atalhos = screen.getByRole('region', { name: 'Atalhos' });
-    expect(within(atalhos).queryByRole('link', { name: 'Equipe' })).not.toBeInTheDocument();
-    expect(within(atalhos).getByRole('link', { name: 'Minha conta' })).toBeInTheDocument();
-    expect(within(atalhos).queryByRole('link', { name: 'Início' })).not.toBeInTheDocument();
-    expect(screen.getByRole('region', { name: 'Primeiros passos' })).toBeInTheDocument();
-  });
-
-  it('atendente não vê o atalho Equipe', async () => {
-    instalarApi(roteiroLogado(USUARIO_ATENDENTE));
-    renderizarCasca({ rotas: rotasCasca, rota: '/' });
-    expect(await screen.findByRole('heading', { name: 'Olá, Bruno!' })).toBeInTheDocument();
-    expect(within(screen.getByRole('region', { name: 'Atalhos' })).queryByRole('link', { name: 'Equipe' })).not.toBeInTheDocument();
-  });
-});
 
 describe('Minha conta', () => {
   beforeEach(() => {

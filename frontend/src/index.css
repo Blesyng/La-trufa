@@ -115,6 +115,35 @@
   --tw-shadow-color: rgba(0, 0, 0, 0.9) !important;
 }
 
+/*
+ * Alto contraste: fundo branco, texto preto, vinho bem fechado e bordas pretas (todos os pares de
+ * texto passam de 7:1). Redefine também a paleta fixa que muda de papel aqui: vinho mais escuro
+ * (botões e cartões de destaque com texto branco), coral claro vira cinza médio (bordas visíveis).
+ */
+[data-theme='contrast'] {
+  --bg-main: #ffffff;
+  --bg-card: #ffffff;
+  --text-main: #000000;
+  --text-muted: #1a1a1a;
+  --text-title: #4a000f;
+  --border-color: #000000;
+  --brand-primary: #4a000f;
+  --brand-primary-contrast: #ffffff;
+  --brand-accent: #ffd400;
+  --brand-accent-contrast: #000000;
+  --brand-danger: #a00000;
+  --brand-danger-contrast: #ffffff;
+  --focus-ring: #000000;
+  --color-vinho: #4a000f;
+  --color-vinho-escuro: #2b0008;
+  --color-coral-claro: #8f8f8f;
+  --color-tinta: #000000;
+}
+
+[data-theme='contrast'] * {
+  --tw-shadow-color: rgba(0, 0, 0, 0.6) !important;
+}
+
 body {
   background-color: var(--bg-main);
   color: var(--text-main);

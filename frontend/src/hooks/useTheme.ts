@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 
-export type Theme = 'light' | 'dark' | 'black';
+export type Theme = 'light' | 'dark' | 'black' | 'contrast';
 export type ThemeMode = Theme | 'system';
 
 const getSystemTheme = (): Theme =>

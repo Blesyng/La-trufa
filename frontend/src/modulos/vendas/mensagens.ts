@@ -36,7 +36,7 @@ Agradecemos a preferência!`;
 export function reciboComSinal50(p: PedidoTexto): string {
   const metade = p.total_centavos / 2;
   let texto = `Olá, *${p.cliente}*! Tudo bem? 🧁\n\n`;
-  texto += 'Aqui está o resumo da sua encomenda na *La-Doces*:\n\n';
+  texto += 'Aqui está o resumo da sua encomenda na *La Truffa Doces*:\n\n';
   for (const i of p.itens) texto += `▫️ ${i.quantidade}x ${i.nome} - ${formatarReais(i.total_centavos)}\n`;
   texto += `\n📅 *Data de Entrega:* ${formatarData(p.entrega_em) || 'A combinar'}\n`;
   texto += `💰 *Valor Total:* ${formatarReais(p.total_centavos)}\n\n`;

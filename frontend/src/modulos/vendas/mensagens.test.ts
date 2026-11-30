@@ -35,7 +35,7 @@ Agradecemos a preferência!`);
   it('recibo com sinal de 50%', () => {
     expect(reciboComSinal50(PEDIDO)).toBe(
       'Olá, *Maria*! Tudo bem? 🧁\n\n' +
-        'Aqui está o resumo da sua encomenda na *La-Doces*:\n\n' +
+        'Aqui está o resumo da sua encomenda na *La Truffa Doces*:\n\n' +
         '▫️ 10x Ninho - R$ 60,00\n' +
         '▫️ 5x Oreo - R$ 30,00\n' +
         '\n📅 *Data de Entrega:* 20/12/2026\n' +

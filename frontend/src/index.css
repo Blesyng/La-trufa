@@ -1,23 +1,43 @@
+@import "@fontsource/pacifico/400.css";
+@import "@fontsource/montserrat/400.css";
+@import "@fontsource/montserrat/500.css";
+@import "@fontsource/montserrat/600.css";
+@import "@fontsource/montserrat/700.css";
+@import "@fontsource/montserrat/800.css";
 @import "tailwindcss";
 
 /*
- * Tokens de cor e de raio do La-Doces.
- * Todo nome de cor usado nas classes (bg-primary, text-primary-contrast, ...)
- * PRECISA existir aqui dentro de @theme. Se não existir, o Tailwind não gera o
- * CSS e a classe some sem erro (classe "fantasma").
+ * Tokens de cor, fonte e raio do La Truffa Doces (manual da marca).
+ * Todo nome de cor usado nas classes PRECISA existir aqui dentro de @theme. Se
+ * não existir, o Tailwind não gera o CSS e a classe some sem erro ("classe fantasma").
  *
- * Os valores das cores ficam em variáveis (--bg-main etc.), redefinidas por
- * tema (claro, escuro, black) abaixo. As classes de @theme apontam para essas
- * variáveis, então trocar o tema não exige mudar nenhum componente.
+ * Dois grupos:
+ *  1. Cores FIXAS da marca (bg-vinho, text-dourado, bg-creme, border-coral-claro...):
+ *     mesmo valor em qualquer tema. Use para elementos de identidade (calda, selos, logo).
+ *  2. Cores SEMÂNTICAS (bg-primary, bg-background, bg-surface, text-text-main,
+ *     text-titulo...): apontam para variáveis redefinidas por tema (claro, escuro, black).
+ *     As telas usam estas; trocar o tema não exige mexer em componente.
  */
 @theme {
+  /* 1. Paleta fixa da marca */
+  --color-vinho: #7a0019;
+  --color-vinho-escuro: #5c0013;
+  --color-coral: #ff8a76;
+  --color-coral-claro: #f3bba5;
+  --color-creme: #ffe7d6;
+  --color-creme-claro: #fff8f1;
+  --color-dourado: #f4a300;
+  --color-chocolate: #5a2e1f;
+  --color-tinta: #4d1420;
+
+  /* 2. Semânticas (variam por tema) */
   --color-background: var(--bg-main);
   --color-surface: var(--bg-card);
   --color-text-main: var(--text-main);
   --color-text-muted: var(--text-muted);
   --color-border-subtle: var(--border-color);
+  --color-titulo: var(--text-title);
 
-  /* Marca: cacau (primária) e rosa-doce (acento). */
   --color-primary: var(--brand-primary);
   --color-primary-contrast: var(--brand-primary-contrast);
   --color-accent: var(--brand-accent);
@@ -25,41 +45,50 @@
   --color-danger: var(--brand-danger);
   --color-danger-contrast: var(--brand-danger-contrast);
 
+  /* Fontes: Pacifico (logo e títulos de tela) e Montserrat (todo o resto). */
+  --font-marca: 'Pacifico', cursive;
+  --font-sans: 'Montserrat', ui-sans-serif, system-ui, sans-serif;
+
   /* Raios padronizados */
   --radius-button: 1rem;
-  --radius-card: 2rem;
-  --radius-modal: 2.5rem;
+  --radius-card: 1.5rem;
+  --radius-modal: 2rem;
+  --radius-pilula: 9999px;
+
+  --shadow-marca: 0 6px 18px -8px rgb(122 0 25 / 0.35);
 }
 
-/* Tema claro (padrão). Paleta de confeitaria: cacau, rosa-doce e creme. */
+/* Tema claro (padrão): creme, vinho e dourado do manual da marca. */
 :root {
-  --bg-main: #fff8f0;            /* creme */
-  --bg-card: #ffffff;
-  --text-main: #2b1a14;          /* cacau bem escuro: ~16:1 sobre o creme */
-  --text-muted: #5c4033;         /* ~8,9:1 sobre o creme */
-  --border-color: #e7d5c7;
-  --brand-primary: #6b3e2e;      /* cacau: ~8,9:1 com texto branco */
+  --bg-main: #ffe7d6;            /* creme */
+  --bg-card: #fff8f1;            /* creme claro */
+  --text-main: #4d1420;          /* tinta vinho: ~11:1 sobre o creme */
+  --text-muted: #7a4a4f;         /* ~6,2:1 sobre o creme */
+  --text-title: #7a0019;         /* vinho: ~9:1 sobre o creme */
+  --border-color: #f3bba5;       /* coral claro */
+  --brand-primary: #7a0019;      /* vinho: texto branco ~11:1 */
   --brand-primary-contrast: #ffffff;
-  --brand-accent: #e8788a;       /* rosa-doce: só com texto escuro (~5,9:1) */
-  --brand-accent-contrast: #2b1a14;
-  --brand-danger: #b3261e;        /* erro: ~6:1 sobre o creme; texto branco ~6,5:1 */
+  --brand-accent: #ff8a76;       /* coral: só com texto escuro (~5,5:1) */
+  --brand-accent-contrast: #4d1420;
+  --brand-danger: #b3261e;
   --brand-danger-contrast: #ffffff;
-  --focus-ring: #6b3e2e;         /* foco visível com contraste sobre o creme */
+  --focus-ring: #7a0019;
 }
 
 [data-theme='dark'] {
-  --bg-main: #1a1210;
-  --bg-card: #2a1e19;
-  --text-main: #fff8f0;          /* ~17:1 sobre o fundo escuro */
-  --text-muted: #d7c3b5;         /* ~9,6:1 sobre o card */
-  --border-color: #4a3730;
-  --brand-primary: #e0a98c;      /* caramelo claro: texto escuro sobre ele (~9:1) */
-  --brand-primary-contrast: #1a1210;
-  --brand-accent: #e8788a;
-  --brand-accent-contrast: #1a1210;
-  --brand-danger: #ff8a80;        /* erro no escuro: ~8:1 sobre o fundo */
-  --brand-danger-contrast: #1a1210;
-  --focus-ring: #e8788a;
+  --bg-main: #2a0a10;            /* vinho muito escuro */
+  --bg-card: #3b1119;
+  --text-main: #ffe7d6;          /* creme: ~13:1 sobre o fundo */
+  --text-muted: #e5bfae;
+  --text-title: #ffb8a6;
+  --border-color: #66303a;
+  --brand-primary: #c42a4d;      /* vinho mais vivo p/ ter contraste no escuro; branco ~5,3:1 */
+  --brand-primary-contrast: #ffffff;
+  --brand-accent: #ff8a76;
+  --brand-accent-contrast: #2a0a10;
+  --brand-danger: #ff8a80;
+  --brand-danger-contrast: #2a0a10;
+  --focus-ring: #f4a300;
 }
 
 [data-theme='dark'] * {
@@ -67,18 +96,19 @@
 }
 
 [data-theme='black'] {
-  --bg-main: #000000;
-  --bg-card: #0a0a0a;
-  --text-main: #fff8f0;
-  --text-muted: #c8b6aa;
-  --border-color: #2a1f1a;
-  --brand-primary: #e0a98c;
-  --brand-primary-contrast: #1a1210;
-  --brand-accent: #e8788a;
-  --brand-accent-contrast: #1a1210;
+  --bg-main: #0d0204;
+  --bg-card: #1b0a0e;
+  --text-main: #ffe7d6;
+  --text-muted: #d8b3a2;
+  --text-title: #ffb8a6;
+  --border-color: #4a2229;
+  --brand-primary: #c42a4d;
+  --brand-primary-contrast: #ffffff;
+  --brand-accent: #ff8a76;
+  --brand-accent-contrast: #0d0204;
   --brand-danger: #ff8a80;
-  --brand-danger-contrast: #1a1210;
-  --focus-ring: #e8788a;
+  --brand-danger-contrast: #0d0204;
+  --focus-ring: #f4a300;
 }
 
 [data-theme='black'] * {

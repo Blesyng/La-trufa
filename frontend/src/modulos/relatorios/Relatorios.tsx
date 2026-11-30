@@ -90,7 +90,7 @@ const Conteudo: React.FC<{
   return (
     <>
       <section aria-labelledby="titulo-veredito" className="space-y-2 rounded-card bg-vinho p-5 text-white shadow-marca">
-        <h2 id="titulo-veredito" className="text-xs font-extrabold uppercase tracking-wider text-coral-claro">
+        <h2 id="titulo-veredito" className="text-xs font-extrabold uppercase tracking-wider text-creme">
           A 99 compensa? · {dataParaExibir(relatorio.de)} a {dataParaExibir(relatorio.ate)}
         </h2>
         <p className="text-lg font-bold leading-snug" data-testid="veredito">{frase.texto}</p>

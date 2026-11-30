@@ -145,7 +145,7 @@ const Financeiro: React.FC = () => {
                   <li key={g.id}>
                     <CartaoMarca compacto como="div" className="flex items-center gap-2">
                       <div className="min-w-0 flex-1">
-                        <p className="truncate font-bold text-text-main">{g.descricao}</p>
+                        <p className="break-words font-bold text-text-main">{g.descricao}</p>
                         <p className="text-xs text-text-muted">{dataParaExibir(g.data)} · {g.categoria}</p>
                       </div>
                       <p className="font-extrabold text-titulo">{reais(g.valor_centavos)}</p>

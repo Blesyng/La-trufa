@@ -5,6 +5,9 @@
  * Todos os papéis da loja (owner, manager, staff) criam, leem e editam a entrega e as observações.
  * Desconto é só de owner e manager (staff recebe 403). Todo acesso passa por escopo(req).organizationId:
  * pedido de outra loja responde 404, igual a inexistente.
+ *
+ * B8b: pagamentos (POST /:id/pagamentos), status (POST /:id/status) e cancelamento (POST /:id/cancelar,
+ * só owner e manager). Custo e lucro só aparecem na resposta para owner e manager (R-085).
  */
 const express = require('express');
 const { criarExigeLogin, exigePapel } = require('../../middlewares/auth');
@@ -54,7 +57,7 @@ function criarRotasPedidos({ pool } = {}) {
     const { organizationId } = escopo(req);
     const id = idDoParametro(req.params.id);
     if (id === null) return res.status(400).json({ error: servico.MSG_DADOS });
-    const pedido = await servico.buscarPedido(pool, organizationId, id);
+    const pedido = await servico.buscarPedido(pool, organizationId, id, { papel: req.user.papel });
     if (!pedido) return res.status(404).json({ error: servico.MSG_NAO_ENCONTRADO });
     return res.status(200).json(pedido);
   });
@@ -69,6 +72,55 @@ function criarRotasPedidos({ pool } = {}) {
         papel: req.user.papel,
       });
       return res.status(200).json(pedido);
+    } catch (erro) {
+      return responder(res, erro);
+    }
+  });
+
+  // B8b: pagamentos (sinal e saldo para todos; reembolso só owner e manager, na regra do serviço).
+  router.post('/:id/pagamentos', TODOS_OS_PAPEIS, async (req, res) => {
+    try {
+      const { organizationId } = escopo(req);
+      const id = idDoParametro(req.params.id);
+      if (id === null) return res.status(400).json({ error: servico.MSG_DADOS });
+      const resultado = await servico.registrarPagamento(pool, organizationId, id, req.body, {
+        usuarioId: req.user.id,
+        papel: req.user.papel,
+      });
+      if (resultado.repetido) return res.status(200).json({ repetido: true, pagamento: resultado.pagamento });
+      return res.status(201).json({ repetido: false, pagamento: resultado.pagamento, pedido: resultado.pedido });
+    } catch (erro) {
+      return responder(res, erro);
+    }
+  });
+
+  // B8b: mudança de status. Cancelar tem rota própria (abaixo).
+  router.post('/:id/status', TODOS_OS_PAPEIS, async (req, res) => {
+    try {
+      const { organizationId } = escopo(req);
+      const id = idDoParametro(req.params.id);
+      if (id === null) return res.status(400).json({ error: servico.MSG_DADOS });
+      const resultado = await servico.mudarStatusPedido(pool, organizationId, id, req.body, {
+        usuarioId: req.user.id,
+        papel: req.user.papel,
+      });
+      return res.status(200).json(resultado);
+    } catch (erro) {
+      return responder(res, erro);
+    }
+  });
+
+  // B8b: cancelamento. Só owner e manager. Não reembolsa: devolve reembolso_pendente_centavos.
+  router.post('/:id/cancelar', exigePapel('owner', 'manager'), async (req, res) => {
+    try {
+      const { organizationId } = escopo(req);
+      const id = idDoParametro(req.params.id);
+      if (id === null) return res.status(400).json({ error: servico.MSG_DADOS });
+      const resultado = await servico.cancelarPedido(pool, organizationId, id, req.body, {
+        usuarioId: req.user.id,
+        papel: req.user.papel,
+      });
+      return res.status(200).json(resultado);
     } catch (erro) {
       return responder(res, erro);
     }

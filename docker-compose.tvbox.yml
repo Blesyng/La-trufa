@@ -25,7 +25,7 @@ services:
     ports: !reset []            # só o nginx do frontend fala com ele (rede interna)
     environment:
       NODE_OPTIONS: "--max-old-space-size=160"
-      APP_URL: https://la-doces.andersonfsantos.com
+      APP_URL: https://la-truffas.andersonfsantos.com
       COOKIE_SECURE: "true"
     deploy:
       resources:

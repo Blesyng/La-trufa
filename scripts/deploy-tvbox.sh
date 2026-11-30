@@ -32,12 +32,25 @@ else
   [ -f frontend/dist/index.html ] || { echo "[erro] dist sem index.html" >&2; exit 1; }
 fi
 
+echo "==> (a2) Dependências de produção do backend no notebook (npm ci no ARM morre por falta de RAM)"
+if [ "$DRY" = 1 ]; then
+  echo "[dry-run] npm ci --omit=dev em cópia temporária -> backend/node_modules.prod"
+else
+  TMPDEP="$(mktemp -d)"
+  cp "$RAIZ/backend/package.json" "$RAIZ/backend/package-lock.json" "$TMPDEP/"
+  npm ci --omit=dev --ignore-scripts --prefix "$TMPDEP"
+  [ -f "$TMPDEP/node_modules/bcrypt/prebuilds/linux-arm64/bcrypt.musl.node" ] || { echo "[erro] bcrypt sem binário linux-arm64/musl" >&2; exit 1; }
+  rm -rf "$RAIZ/backend/node_modules.prod" && mv "$TMPDEP/node_modules" "$RAIZ/backend/node_modules.prod" && rm -rf "$TMPDEP"
+fi
+
 echo "==> (b) Clone/atualização do repositório na box (branch $BRANCH)"
 box "set -e; if [ ! -d $DESTINO/.git ]; then git clone --branch $BRANCH $REPO_URL $DESTINO; else cd $DESTINO && git fetch origin && git checkout $BRANCH && git merge --ff-only origin/$BRANCH; fi"
 
 echo "==> (c) Envio do dist por rsync"
 box "mkdir -p $DESTINO/frontend/dist"
 local_cmd rsync -az --delete "$RAIZ/frontend/dist/" "$BOX:la-trufa/frontend/dist/"
+box "mkdir -p $DESTINO/backend/node_modules.prod"
+local_cmd rsync -az --delete "$RAIZ/backend/node_modules.prod/" "$BOX:la-trufa/backend/node_modules.prod/"
 
 echo "==> (d) .env (só cria se não existir; valores nunca são impressos)"
 box "set -e; cd $DESTINO; if [ ! -f .env ]; then umask 077; { echo \"DB_PASSWORD=\$(openssl rand -hex 32)\"; echo \"TOKEN_SECRET=\$(openssl rand -hex 32)\"; echo \"REFRESH_SECRET=\$(openssl rand -hex 32)\"; echo \"ENCRYPTION_KEY=\$(openssl rand -hex 32)\"; echo COOKIE_SECURE=true; echo APP_URL=$APP_URL; } > .env; chmod 600 .env; echo '.env criado (600)'; else echo '.env já existe, mantido'; fi"

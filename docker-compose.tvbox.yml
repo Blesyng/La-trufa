@@ -18,6 +18,10 @@ services:
 
   backend:
     container_name: ladoces-backend
+    # Sem npm ci no ARM (morre por falta de RAM): usa backend/node_modules.prod enviado pelo deploy.
+    build: !override
+      context: ./backend
+      dockerfile: Dockerfile.prebuilt
     ports: !reset []            # só o nginx do frontend fala com ele (rede interna)
     environment:
       NODE_OPTIONS: "--max-old-space-size=160"

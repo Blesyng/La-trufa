@@ -47,3 +47,4 @@ frontend/src/**/*.js
 frontend/src/**/*.js.map
 frontend/vite.config.js
 !frontend/src/**/*.config.js
+backend/node_modules.prod/

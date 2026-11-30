@@ -1,0 +1,21 @@
+# Backend La-Doces para a tv box ARM: dependências de produção PRÉ-INSTALADAS no
+# notebook (scripts/deploy-tvbox.sh gera backend/node_modules.prod), porque o
+# `npm ci` dentro da box morre por falta de memória. O bcrypt traz binário
+# pronto para linux-arm64/musl, e o resto é JavaScript puro.
+FROM node:20-alpine
+
+WORKDIR /app
+
+ARG APP_VERSION
+ENV APP_VERSION=$APP_VERSION
+
+COPY package*.json ./
+COPY node_modules.prod ./node_modules
+COPY . .
+# Falha o build se as dependências não estiverem completas (evita imagem quebrada).
+RUN rm -rf node_modules.prod && node -e "require('dotenv'); require('bcrypt'); require('pg'); require('express')" \
+ && chown -R node:node /app
+USER node
+
+EXPOSE 3100
+CMD ["node", "index.js"]

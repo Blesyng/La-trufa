@@ -9,7 +9,7 @@ ARG APP_VERSION
 ENV APP_VERSION=$APP_VERSION
 
 COPY package*.json ./
-RUN npm ci --omit=dev
+RUN npm ci --omit=dev && node -e "require('dotenv')"
 
 COPY . .
 

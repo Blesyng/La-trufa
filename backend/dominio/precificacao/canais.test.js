@@ -141,3 +141,18 @@ describe('custo por unidade com embalagem por unidade e indireto (cadeia complet
     assert.equal(motor.precoSugeridoWhatsapp(custo, CONFIG), 203);
   });
 });
+
+describe('sugerido na 99 iguala o lucro do preço PRATICADO no WhatsApp', () => {
+  test('CU 262, WhatsApp praticado 600, pagamento 2%, entrega 500/10 un, comissão 23%: lucro 99 == lucro WhatsApp (±1 centavo)', () => {
+    const config = { margemDesejadaBp: 3000, taxaPagamentoBp: 200, entregaPropriaCentavos: 500, unidadesPorPedido: 10, comissao99Bp: 2300 };
+    const custo = cu(262);
+    const lw = canais.lucroWhatsappExato(600, custo, config); // 588 - 50 - 262 = 276
+    assert.equal(racional.fracao(lw), '276/1');
+    const s99 = canais.precoSugerido99(custo, config, 600);
+    assert.equal(s99, 699); // (276 + 262) / 0,77 = 698,70 -> 699
+    const l99 = canais.lucro99Exato(s99, custo, config);
+    assert.ok(racional.compara(l99, lw) >= 0 && racional.compara(racional.subtrai(l99, lw), cu(1)) < 0);
+    const r = canais.precificarCanais({ custoUnitario: custo, config, precoWhatsapp: 600, preco99: 800 });
+    assert.equal(r.food99.precoSugeridoCentavos, 699);
+  });
+});

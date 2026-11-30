@@ -17,7 +17,7 @@
  * 99Food (comissão c, pagamento online t e cupom bancado k, todos sobre o preço de tabela)
  *   lucro(P)     = P x (1 - c - t - k) - fixa / n - CU
  *   sugerido     = teto( (L_whats + CU + fixa / n) / (1 - c - t - k) )
- *   onde L_whats é o lucro por unidade do WhatsApp NO PREÇO SUGERIDO JÁ ARREDONDADO: a 99 só
+ *   onde L_whats é o lucro por unidade do WhatsApp NO PREÇO PRATICADO (sem preço praticado, no sugerido): a 99 só
  *   "empata" com o WhatsApp se devolver ao bolso o mesmo valor em reais por unidade.
  *
  * Arredondamento: preço sugerido sempre PARA CIMA (teto) ao centavo, para nunca ficar abaixo da
@@ -96,8 +96,11 @@ function precoSugeridoWhatsapp(cu, config) {
   return tetoCentavos(racional.divide(racional.soma(custo, c.entrega), denominador));
 }
 
-/** Preço sugerido na 99: o que dá o MESMO lucro por unidade do WhatsApp no preço sugerido dele. */
-function precoSugerido99(cu, config) {
+/**
+ * Preço sugerido na 99: o que dá o MESMO lucro por unidade que a Camila tem no WhatsApp no preço
+ * PRATICADO (`precoWhatsapp`, centavos). Sem preço praticado, usa o preço sugerido do WhatsApp.
+ */
+function precoSugerido99(cu, config, precoWhatsapp = null) {
   const c = normalizarConfig(config);
   const custo = exigeRacional(cu, 'Custo unitário');
   const taxas = racional.soma(racional.soma(c.comissao99, c.pagamento99), c.cupom99);
@@ -105,7 +108,8 @@ function precoSugerido99(cu, config) {
   if (denominador.n <= 0n) {
     throw new RangeError('Comissão, pagamento online e cupom da 99 somam 100% ou mais: não existe preço que feche a conta.');
   }
-  const lucroAlvo = lucroWhatsappExato(precoSugeridoWhatsapp(custo, config), custo, config);
+  const base = precoWhatsapp === null ? precoSugeridoWhatsapp(custo, config) : precoWhatsapp;
+  const lucroAlvo = lucroWhatsappExato(base, custo, config);
   const alvo = racional.compara(lucroAlvo, racional.criar(0n)) < 0 ? racional.criar(0n) : lucroAlvo;
   return tetoCentavos(racional.divide(racional.soma(racional.soma(alvo, custo), c.fixa99), denominador));
 }
@@ -130,7 +134,7 @@ function resultadoDoCanal(precoCentavos, lucroExato) {
 function precificarCanais({ custoUnitario, config = {}, precoWhatsapp = null, preco99 = null } = {}) {
   const cu = exigeRacional(custoUnitario, 'Custo unitário');
   const sugeridoWhatsapp = precoSugeridoWhatsapp(cu, config);
-  const sugerido99 = precoSugerido99(cu, config);
+  const sugerido99 = precoSugerido99(cu, config, precoWhatsapp);
   const pw = precoWhatsapp === null ? sugeridoWhatsapp : precoWhatsapp;
   const p99 = preco99 === null ? sugerido99 : preco99;
   return {

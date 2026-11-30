@@ -34,7 +34,7 @@ export const FICHA_PRODUTO = {
   },
   canais: {
     whatsapp: CANAL_OK,
-    food99: { preco_centavos: 800, preco_sugerido_centavos: 259, lucro_centavos: 479, margem_percentual: 59.81, aviso: null },
+    food99: { preco_centavos: 800, preco_sugerido_centavos: 764, lucro_centavos: 479, margem_percentual: 59.81, aviso: null },
   },
   erro_canais: null,
 };

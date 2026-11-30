@@ -110,7 +110,7 @@ const ComparacaoCanais: React.FC<Props> = ({
         <h3 id="canal-99" className="text-base font-extrabold text-titulo">99Food</h3>
         <Sugerido canal={food} onUsar={onPreco99} podeEscrever={podeEscrever} />
         <p className="text-xs text-text-muted">
-          O sugerido é o preço que dá o mesmo lucro por unidade do WhatsApp, depois da comissão e das taxas da 99.
+          O sugerido é o preço que dá o mesmo lucro por unidade do seu preço no WhatsApp, depois da comissão e das taxas da 99.
         </p>
         <label className="flex min-h-12 items-center gap-3 text-sm font-bold text-text-main">
           <input

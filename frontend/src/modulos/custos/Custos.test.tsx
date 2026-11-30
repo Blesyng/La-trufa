@@ -115,7 +115,7 @@ describe('Ficha do produto', () => {
     expect(within(whats).getByText('R$ 4,79')).toBeInTheDocument();
     expect(within(whats).getByText('59,81%')).toBeInTheDocument();
     expect(within(whats).getByText('R$ 2,03')).toBeInTheDocument(); // sugerido WhatsApp
-    expect(within(whats).getByText('R$ 2,59')).toBeInTheDocument(); // sugerido 99
+    expect(within(whats).getByText('R$ 7,64')).toBeInTheDocument(); // sugerido 99
     expect(screen.getByText(/Na 99 você ganha R\$ 0,28 a mais/)).toBeInTheDocument();
     expect(screen.queryByText(/Abaixo de 10%/)).not.toBeInTheDocument();
   });
@@ -125,7 +125,7 @@ describe('Ficha do produto', () => {
       ...FICHA_PRODUTO,
       canais: {
         ...FICHA_PRODUTO.canais,
-        food99: { preco_centavos: 150, preco_sugerido_centavos: 259, lucro_centavos: -22, margem_percentual: -14.67, aviso: 'prejuizo' },
+        food99: { preco_centavos: 150, preco_sugerido_centavos: 764, lucro_centavos: -22, margem_percentual: -14.67, aviso: 'prejuizo' },
       },
     };
     abrir('/sabores/7', { ...roteiro, 'GET /produtos/7': { status: 200, corpo: { ...PRODUTO, ficha } }, 'POST /produtos/simular': { status: 200, corpo: ficha } });
@@ -137,7 +137,7 @@ describe('Ficha do produto', () => {
       ...FICHA_PRODUTO,
       canais: {
         ...FICHA_PRODUTO.canais,
-        food99: { preco_centavos: 200, preco_sugerido_centavos: 259, lucro_centavos: 17, margem_percentual: 8.25, aviso: 'margem_baixa' },
+        food99: { preco_centavos: 200, preco_sugerido_centavos: 764, lucro_centavos: 17, margem_percentual: 8.25, aviso: 'margem_baixa' },
       },
     };
     abrir('/sabores/7', { ...roteiro, 'GET /produtos/7': { status: 200, corpo: { ...PRODUTO, ficha } }, 'POST /produtos/simular': { status: 200, corpo: ficha } });

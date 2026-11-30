@@ -6,7 +6,7 @@
  * Cenário "Dindin de Ninho" (rende 20), números conferidos à mão:
  *   ingredientes 1200 centavos (leite condensado 600 + Ninho 600), embalagem (saquinho 10 + palito 5) x 20 = 300,
  *   mão de obra 30 min a R$ 20/h = 1000, indireto 10% sobre (1200 + 300 + 1000) = 250  =>  total 2750, CU 137,5.
- *   WhatsApp: margem 30%, pagamento 2% => sugerido 203. 99: comissão 23% => sugerido 259.
+ *   WhatsApp: margem 30%, pagamento 2% => sugerido 203. 99: iguala o lucro do preço praticado (R$ 6,00): (450,5 + 137,5) / 0,77 = 763,6 => 764.
  *   Produto a R$ 6,00 no WhatsApp: lucro 600 x 0,98 - 137,5 = 450,5 => 451 (75,08%).
  *   Produto a R$ 8,00 na 99:      lucro 800 x 0,77 - 137,5 = 478,5 => 479 (59,81%).
  */
@@ -267,7 +267,7 @@ describe('custos e taxas + ficha do produto por canal', () => {
         preco_centavos: 600, preco_sugerido_centavos: 203, lucro_centavos: 451, margem_percentual: 75.08, aviso: null,
       });
       assert.deepEqual(canais.food99, {
-        preco_centavos: 800, preco_sugerido_centavos: 259, lucro_centavos: 479, margem_percentual: 59.81, aviso: null,
+        preco_centavos: 800, preco_sugerido_centavos: 764, lucro_centavos: 479, margem_percentual: 59.81, aviso: null,
       });
     });
 
@@ -346,8 +346,8 @@ describe('custos e taxas + ficha do produto por canal', () => {
       const r = await chamar(base, 'GET', `/api/produtos/${produto.id}`, { cookies: c });
       // 800 x 0,70 - 137,5 = 422,5 => 423
       assert.equal(r.json.ficha.canais.food99.lucro_centavos, 423);
-      // sugerido: (61,44 + 137,5) / 0,70 = 284,2 => 285
-      assert.equal(r.json.ficha.canais.food99.preco_sugerido_centavos, 285);
+      // sugerido: (450,5 + 137,5) / 0,70 = 840
+      assert.equal(r.json.ficha.canais.food99.preco_sugerido_centavos, 840);
     });
   });
 });

@@ -1,0 +1,46 @@
+# Override para a tv box (ARM, ~1,8 GB RAM compartilhada com Showtime e lava-jato).
+# Uso: docker compose -f docker-compose.yml -f docker-compose.tvbox.yml up -d --build
+# Listas (ports) são SOMADAS no merge; por isso usamos !override / !reset
+# (exige Compose >= 2.24; a box tem 2.36).
+
+services:
+  db:
+    container_name: ladoces-db
+    ports: !reset []            # sem porta no host
+    command: postgres -c shared_buffers=64MB -c max_connections=20 -c work_mem=2MB -c effective_cache_size=128MB
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 320M
+        reservations:
+          memory: 128M
+
+  backend:
+    container_name: ladoces-backend
+    ports: !reset []            # só o nginx do frontend fala com ele (rede interna)
+    environment:
+      NODE_OPTIONS: "--max-old-space-size=160"
+      APP_URL: https://la-doces.andersonfsantos.com
+      COOKIE_SECURE: "true"
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+        reservations:
+          memory: 96M
+
+  frontend:
+    container_name: ladoces-frontend
+    # Sem npm ci/vite no ARM: usa o frontend/dist enviado pelo deploy.
+    build: !override
+      context: ./frontend
+      dockerfile: Dockerfile.prebuilt
+    ports: !override
+      - "127.0.0.1:3000:80"     # o túnel de produção continua apontando para 127.0.0.1:3000
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 64M

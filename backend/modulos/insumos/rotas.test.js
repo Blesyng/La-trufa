@@ -21,7 +21,7 @@ const {
 } = require('../../tests/tenant/ambiente');
 
 const CAMPOS_RESPOSTA = [
-  'id', 'nome', 'unidade_base', 'tamanho_embalagem_base', 'preco_embalagem_centavos',
+  'id', 'nome', 'tipo', 'unidade_base', 'tamanho_embalagem_base', 'preco_embalagem_centavos',
   'custo_por_unidade_base', 'alergenos', 'estoque_minimo_base', 'ativo', 'created_at', 'updated_at',
 ].sort();
 

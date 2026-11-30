@@ -167,7 +167,7 @@ describe('prévia da ficha: POST /api/receitas/calcular', () => {
   describe('ficha e cálculo', () => {
     it('Trufa de Maracujá: custo 5170, unitário 207 em centavos, preço 414, margem 50,05; margem_abaixo_do_minimo null', async () => {
       const r = await previaOk(corpoTrufa());
-      assert.deepEqual(Object.keys(r).sort(), ['ficha', 'margem_abaixo_do_minimo']);
+      assert.deepEqual(Object.keys(r).sort(), ['alergenos', 'ficha', 'margem_abaixo_do_minimo']);
       assert.equal(r.margem_abaixo_do_minimo, null);
       assert.deepEqual(r.ficha.insumos, [
         { nome: 'Chocolate meio amargo', custo_centavos: 2000 },

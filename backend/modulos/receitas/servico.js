@@ -21,6 +21,17 @@ const UNIDADES = Object.freeze(['g', 'kg', 'ml', 'L', 'un']);
 // Unidade da entrada -> unidade base do insumo (massa com massa, volume com volume, contagem com contagem).
 const BASE_DA_UNIDADE = Object.freeze({ g: 'g', kg: 'g', ml: 'ml', L: 'ml', un: 'un' });
 const GRUPOS = Object.freeze(['tamanho', 'massa', 'recheio', 'cobertura']);
+// Categorias do cardápio da confeitaria (texto gravado em recipes.categoria; 'Outros' é o padrão antigo).
+const CATEGORIAS = Object.freeze([
+  'Dindins — Tradicionais',
+  'Dindins — Esquimós',
+  'Dindins — Especiais',
+  'Trufas e bombons',
+  'Bolos e bolos de pote',
+  'Sorvetes e outros',
+  'Outros',
+]);
+const MAX_VALIDADE_DIAS = 3650;
 // Ordenação só por esta lista fixa: a chave da entrada nunca chega ao SQL.
 const ORDENACOES = Object.freeze({
   nome: 'lower(nome)',
@@ -36,6 +47,7 @@ const MAX_OPCOES = 50;
 const MAX_NOME = 120;
 const MAX_NOME_OPCAO = 80;
 const MAX_HORAS = 999;
+const MAX_MINUTOS_TOTAIS = MAX_HORAS * 60 + 59;
 // Teto dos numeric(12,3) e numeric(14,3), em milésimos (9 e 11 dígitos inteiros).
 const MAX_MILESIMOS_12_3 = 10n ** 12n - 1n;
 const MAX_MILESIMOS_14_3 = 10n ** 14n - 1n;
@@ -57,7 +69,7 @@ const MSG_LIMITE = 'Limite do seu plano atingido';
 // Colunas da receita devolvidas à API. organization_id nunca sai daqui.
 const COLUNAS_RECEITA = `id, nome, rendimento_unidades, peso_por_unidade_g, horas, minutos,
   valor_hora_centavos, indiretos_percentual, markup_percentual, embalagem_por_unidade_centavos,
-  custo_unitario_ultimo_centavos, ativo, created_at, updated_at`;
+  custo_unitario_ultimo_centavos, categoria, validade_dias, ativo, created_at, updated_at`;
 
 const SQL_OPCOES = `
   SELECT id, recipe_id, grupo, nome, custo_adicional_centavos, preco_adicional_centavos
@@ -196,8 +208,19 @@ function validarReceitaEntrada(corpo) {
     peso = formatarMilesimos(milesimos);
   }
 
-  const horas = obj.horas === undefined ? 0 : inteiroEntre(obj.horas, 0, MAX_HORAS);
-  const minutos = obj.minutos === undefined ? 0 : inteiroEntre(obj.minutos, 0, 59);
+  // "Tempo de trabalho" da tela vem em minutos totais (tempo_minutos); horas e minutos continuam aceitos.
+  let horas = obj.horas === undefined ? 0 : inteiroEntre(obj.horas, 0, MAX_HORAS);
+  let minutos = obj.minutos === undefined ? 0 : inteiroEntre(obj.minutos, 0, 59);
+  if (obj.tempo_minutos !== undefined) {
+    const total = typeof obj.tempo_minutos === 'number' && Number.isSafeInteger(obj.tempo_minutos)
+      ? obj.tempo_minutos
+      : NaN;
+    if (!(total >= 0 && total <= MAX_MINUTOS_TOTAIS)) {
+      throw regraDeNegocio('Tempo de trabalho inválido: informe os minutos (de 0 a 59.939).');
+    }
+    horas = Math.floor(total / 60);
+    minutos = total % 60;
+  }
   if (horas === null || minutos === null) {
     throw regraDeNegocio('Tempo de preparo inválido: horas de 0 a 999 e minutos de 0 a 59.');
   }
@@ -207,8 +230,21 @@ function validarReceitaEntrada(corpo) {
     : percentualValido(obj.indiretos_percentual, { maximo: 1000, casas: 2 });
   if (indiretos === null) throw regraDeNegocio('Indiretos inválidos: informe um percentual de 0 a 1000.');
 
-  const markup = percentualValido(obj.markup_percentual, { maximo: 99999.99, casas: 2 });
+  // Markup é opcional: com "Custos e taxas" configurado, quem manda é a margem desejada.
+  const markup = obj.markup_percentual === undefined
+    ? '0'
+    : percentualValido(obj.markup_percentual, { maximo: 99999.99, casas: 2 });
   if (markup === null) throw regraDeNegocio('Markup inválido: informe um percentual maior ou igual a zero.');
+
+  const categoria = obj.categoria === undefined ? 'Outros' : obj.categoria;
+  if (typeof categoria !== 'string' || !CATEGORIAS.includes(categoria)) {
+    throw regraDeNegocio('Categoria inválida: escolha uma da lista.');
+  }
+  let validadeDias = null;
+  if (obj.validade_dias !== undefined && obj.validade_dias !== null && obj.validade_dias !== '') {
+    validadeDias = inteiroEntre(obj.validade_dias, 1, MAX_VALIDADE_DIAS);
+    if (validadeDias === null) throw regraDeNegocio('Validade inválida: informe os dias de 1 a 3650.');
+  }
 
   return {
     nome,
@@ -219,6 +255,8 @@ function validarReceitaEntrada(corpo) {
     valor_hora_centavos: dinheiroEmReais(obj.valor_hora, 'Valor da hora'),
     indiretos_percentual: indiretos,
     markup_percentual: markup,
+    categoria,
+    validade_dias: validadeDias,
     embalagem_por_unidade_centavos: dinheiroEmReais(obj.embalagem_por_unidade, 'Embalagem por unidade'),
     itens: validarItensEntrada(obj.itens),
     opcoes: validarOpcoesEntrada(obj.opcoes),
@@ -295,6 +333,12 @@ function fichaParaApi(ficha) {
       nome: item.nome,
       custo_centavos: item.custo.centavos,
     })),
+    // Embalagens da despensa (saquinho, palito...): custo no lote e custo por unidade produzida.
+    embalagens: ficha.embalagens.map((item) => ({
+      nome: item.nome,
+      custo_centavos: item.custo.centavos,
+      custo_por_unidade_centavos: item.custoPorUnidade.centavos,
+    })),
     embalagem_centavos: ficha.embalagem.centavos,
     total_insumos_centavos: ficha.totalInsumos.centavos,
     mao_de_obra_centavos: ficha.maoDeObra.centavos,
@@ -312,8 +356,8 @@ function fichaParaApi(ficha) {
  * Ficha da receita para a API. `receita` usa os nomes das colunas; `linhas` são os itens com os
  * dados do insumo (saída de servicos/custo). Preço zero dá margem null (não é erro).
  */
-function calcularFicha(receita, linhas) {
-  return fichaParaApi(custo.calcularCustoReceita(receita, linhas, { mensagemErro: MSG_CALCULO }).ficha);
+function calcularFicha(receita, linhas, config = null) {
+  return fichaParaApi(custo.calcularCustoReceita(receita, linhas, { mensagemErro: MSG_CALCULO, config }).ficha);
 }
 
 // ---------------------------------------------------------------------------
@@ -370,7 +414,7 @@ async function carregarInsumos(cliente, organizationId, ids) {
   const mapa = new Map();
   if (ids.length === 0) return mapa;
   const { rows } = await cliente.query(
-    `SELECT id, nome, unidade_base, preco_embalagem_centavos, tamanho_embalagem_base, ativo
+    `SELECT id, nome, unidade_base, preco_embalagem_centavos, tamanho_embalagem_base, tipo, alergenos, ativo
        FROM ingredients
       WHERE organization_id = $1 AND id = ANY($2::bigint[])
       FOR SHARE`,
@@ -382,6 +426,8 @@ async function carregarInsumos(cliente, organizationId, ids) {
       unidade_base: linha.unidade_base,
       preco_embalagem_centavos: Number(linha.preco_embalagem_centavos),
       tamanho_embalagem_base: String(linha.tamanho_embalagem_base),
+      tipo: linha.tipo,
+      alergenos: linha.alergenos,
       ativo: linha.ativo,
     });
   }
@@ -403,6 +449,8 @@ function montarLinhas(itens, insumos, idsAtuais) {
       preco_embalagem_centavos: insumo.preco_embalagem_centavos,
       tamanho_embalagem_base: insumo.tamanho_embalagem_base,
       unidade_base: insumo.unidade_base,
+      tipo: insumo.tipo,
+      alergenos: insumo.alergenos,
       quantidade: item.quantidade,
       unidade: item.unidade,
       perda_percentual: item.perda_percentual,
@@ -462,13 +510,14 @@ async function inserirCabecalho(cliente, organizationId, dados, custoCentavos) {
       `INSERT INTO recipes
          (organization_id, nome, rendimento_unidades, peso_por_unidade_g, horas, minutos,
           valor_hora_centavos, indiretos_percentual, markup_percentual,
-          embalagem_por_unidade_centavos, custo_unitario_ultimo_centavos)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+          embalagem_por_unidade_centavos, custo_unitario_ultimo_centavos, categoria, validade_dias)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
        RETURNING id`,
       [
         organizationId, dados.nome, dados.rendimento_unidades, dados.peso_por_unidade_g,
         dados.horas, dados.minutos, dados.valor_hora_centavos, dados.indiretos_percentual,
         dados.markup_percentual, dados.embalagem_por_unidade_centavos, custoCentavos,
+        dados.categoria, dados.validade_dias,
       ]
     );
     return Number(rows[0].id);
@@ -484,13 +533,14 @@ async function atualizarCabecalho(cliente, organizationId, id, dados, custoCenta
           SET nome = $1, rendimento_unidades = $2, peso_por_unidade_g = $3, horas = $4, minutos = $5,
               valor_hora_centavos = $6, indiretos_percentual = $7, markup_percentual = $8,
               embalagem_por_unidade_centavos = $9, custo_unitario_ultimo_centavos = $10,
-              updated_at = now()
+              categoria = $13, validade_dias = $14, updated_at = now()
         WHERE id = $11 AND organization_id = $12
         RETURNING id`,
       [
         dados.nome, dados.rendimento_unidades, dados.peso_por_unidade_g, dados.horas, dados.minutos,
         dados.valor_hora_centavos, dados.indiretos_percentual, dados.markup_percentual,
         dados.embalagem_por_unidade_centavos, custoCentavos, id, organizationId,
+        dados.categoria, dados.validade_dias,
       ]
     );
     if (!rows[0]) throw regraDeNegocio(MSG_NAO_ENCONTRADA, 404);
@@ -530,7 +580,7 @@ async function gravarNova(cliente, organizationId, dados, { usuarioId, acao, det
   const ids = [...new Set(dados.itens.map((item) => item.ingrediente_id))];
   const insumos = await carregarInsumos(cliente, organizationId, ids);
   const linhas = montarLinhas(dados.itens, insumos, new Set());
-  const ficha = calcularFicha(dados, linhas);
+  const ficha = calcularFicha(dados, linhas, await custo.carregarConfig(cliente, organizationId));
   const id = await inserirCabecalho(cliente, organizationId, dados, ficha.custo_unitario_centavos);
   await gravarFilhos(cliente, organizationId, id, dados);
   await registrarAtividade(cliente, {
@@ -558,6 +608,8 @@ function publicarReceita(linha, ficha) {
     indiretos_percentual: Number(linha.indiretos_percentual),
     markup_percentual: Number(linha.markup_percentual),
     embalagem_por_unidade_centavos: Number(linha.embalagem_por_unidade_centavos),
+    categoria: linha.categoria,
+    validade_dias: linha.validade_dias === null ? null : Number(linha.validade_dias),
     custo_unitario_ultimo_centavos: linha.custo_unitario_ultimo_centavos === null
       ? null
       : Number(linha.custo_unitario_ultimo_centavos),
@@ -568,8 +620,9 @@ function publicarReceita(linha, ficha) {
   };
 }
 
-function montarDetalhe(linha, itens, opcoes) {
-  const ficha = calcularFicha(linha, itens);
+function montarDetalhe(linha, itens, opcoes, config = null) {
+  const ficha = calcularFicha(linha, itens, config);
+  const alergenos = [...new Set(itens.flatMap((i) => i.alergenos ?? []))].sort();
   return {
     ...publicarReceita(linha, ficha),
     itens: itens.map((i) => ({
@@ -580,7 +633,10 @@ function montarDetalhe(linha, itens, opcoes) {
       unidade: i.unidade,
       perda_percentual: Number(i.perda_percentual),
       insumo_ativo: i.insumo_ativo,
+      tipo: i.tipo ?? 'ingrediente',
     })),
+    // Alérgenos da receita: união dos alérgenos de todos os ingredientes usados.
+    alergenos,
     opcoes: opcoes.map((o) => ({
       id: Number(o.id),
       grupo: o.grupo,
@@ -599,7 +655,7 @@ async function carregarDetalhe(cliente, organizationId, id) {
   );
   if (!rows[0]) return null;
   const { itens, opcoes } = await carregarFilhos(cliente, organizationId, [id]);
-  return montarDetalhe(rows[0], itens.get(id) ?? [], opcoes.get(id) ?? []);
+  return montarDetalhe(rows[0], itens.get(id) ?? [], opcoes.get(id) ?? [], await custo.carregarConfig(cliente, organizationId));
 }
 
 // ---------------------------------------------------------------------------
@@ -629,8 +685,9 @@ async function listarReceitas(pool, organizationId, consulta) {
   );
 
   const { itens } = await carregarFilhos(pool, organizationId, rows.map((r) => Number(r.id)));
+  const config = await custo.carregarConfig(pool, organizationId);
   return {
-    items: rows.map((r) => publicarReceita(r, calcularFicha(r, itens.get(Number(r.id)) ?? []))),
+    items: rows.map((r) => publicarReceita(r, calcularFicha(r, itens.get(Number(r.id)) ?? [], config))),
     total: contagem[0].total,
     page,
     limit,
@@ -645,7 +702,7 @@ async function buscarReceita(pool, organizationId, id) {
   );
   if (!rows[0]) return null;
   const { itens, opcoes } = await carregarFilhos(pool, organizationId, [id]);
-  return montarDetalhe(rows[0], itens.get(id) ?? [], opcoes.get(id) ?? []);
+  return montarDetalhe(rows[0], itens.get(id) ?? [], opcoes.get(id) ?? [], await custo.carregarConfig(pool, organizationId));
 }
 
 /** Cria a receita. Limite do plano (receitas ativas) conferido sob trava da loja. */
@@ -674,7 +731,7 @@ async function atualizarReceita(pool, organizationId, id, corpo, usuarioId) {
     const ids = [...new Set(dados.itens.map((item) => item.ingrediente_id))];
     const insumos = await carregarInsumos(cliente, organizationId, ids);
     const linhas = montarLinhas(dados.itens, insumos, idsAtuais);
-    const ficha = calcularFicha(dados, linhas);
+    const ficha = calcularFicha(dados, linhas, await custo.carregarConfig(cliente, organizationId));
 
     await atualizarCabecalho(cliente, organizationId, id, dados, ficha.custo_unitario_centavos);
     await cliente.query(
@@ -735,6 +792,8 @@ async function duplicarReceita(pool, organizationId, id, usuarioId) {
       valor_hora_centavos: Number(origem.valor_hora_centavos),
       indiretos_percentual: String(origem.indiretos_percentual),
       markup_percentual: String(origem.markup_percentual),
+      categoria: origem.categoria,
+      validade_dias: origem.validade_dias === null ? null : Number(origem.validade_dias),
       embalagem_por_unidade_centavos: Number(origem.embalagem_por_unidade_centavos),
       itens: (itens.get(id) ?? []).map((i) => ({
         ingrediente_id: Number(i.ingredient_id),
@@ -768,8 +827,9 @@ async function calcularPrevia(pool, organizationId, corpo) {
   const ids = [...new Set(dados.itens.map((item) => item.ingrediente_id))];
   const insumos = await carregarInsumos(pool, organizationId, ids);
   const linhas = montarLinhas(dados.itens, insumos, new Set());
-  const ficha = calcularFicha(dados, linhas);
-  return { ficha, margem_abaixo_do_minimo: null };
+  const ficha = calcularFicha(dados, linhas, await custo.carregarConfig(pool, organizationId));
+  const alergenos = [...new Set(linhas.flatMap((l) => l.alergenos ?? []))].sort();
+  return { ficha, alergenos, margem_abaixo_do_minimo: null };
 }
 
 module.exports = {
@@ -780,6 +840,7 @@ module.exports = {
   custoMudou,
   calcularFicha,
   percentualValido,
+  CATEGORIAS,
   // Casos de uso
   listarReceitas,
   buscarReceita,

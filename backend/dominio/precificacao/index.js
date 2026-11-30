@@ -6,9 +6,11 @@
 const unidades = require('./unidades');
 const custo = require('./custo');
 const preco = require('./preco');
+const canais = require('./canais');
 
 module.exports = {
   ...unidades,
   ...custo,
   ...preco,
+  ...canais,
 };

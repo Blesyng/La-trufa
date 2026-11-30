@@ -1130,7 +1130,8 @@ function formatarFalta(milesimos) {
 
 /**
  * Necessidade de insumos do pedido, por (insumo, unidade da receita). Para cada item com produto
- * que tem receita: quantidade × (1 + perda%) × quantidade do item ÷ rendimento, em fração exata.
+ * que tem receita: quantidade × (1 + perda%) × quantidade do item ÷ rendimento, em fração exata
+ * (embalagem é por unidade: sem dividir pelo rendimento).
  * A soma é feita ANTES do arredondamento, que acontece uma vez por grupo, a 3 casas, na unidade
  * do recipe_item. Grupo que arredonda para zero não entra.
  */
@@ -1156,10 +1157,9 @@ async function necessidadesDoPedido(q, organizationId, pedidoId) {
       const usada = racional.decimal(String(ri.quantidade), 'Quantidade da receita');
       const perda = racional.decimal(String(ri.perda_percentual), 'Perda');
       const fator = racional.soma(racional.criar(1n), racional.divide(perda, racional.criar(100n)));
-      const necessaria = racional.divide(
-        racional.produto(usada, fator, racional.criar(BigInt(linha.quantidade))),
-        rendimento
-      );
+      const bruta = racional.produto(usada, fator, racional.criar(BigInt(linha.quantidade)));
+      // Embalagem é por unidade produzida (1 saquinho por dindin): não se divide pelo rendimento.
+      const necessaria = ri.tipo === 'embalagem' ? bruta : racional.divide(bruta, rendimento);
       const chave = `${ri.ingredient_id}|${ri.unidade}`;
       const atual = acumulado.get(chave) ?? {
         insumoId: Number(ri.ingredient_id),

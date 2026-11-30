@@ -192,6 +192,19 @@ describe('baixa de estoque: cálculo', () => {
     assert.equal(await amb.contarMovimentosDaOrigem(p.id), 0);
   });
 
+  it('embalagem é por unidade: 5 dindins com 1 saquinho por unidade baixam 5 saquinhos, não 5 ÷ rendimento', async () => {
+    const r = await amb.http('POST', '/api/insumos', dona, {
+      nome: nomeUnico('Saquinho'), tipo: 'embalagem', embalagem: { quantidade: '100', unidade: 'un' }, preco: '2,40',
+    });
+    assert.equal(r.status, 201, r.texto);
+    const saquinho = r.json.id;
+    await amb.entrada(dona, saquinho, '100', 'un');
+    const rec = await receita('Dindin com saquinho', '20', [{ ingrediente_id: saquinho, quantidade: '1', unidade: 'un' }]);
+    const p = await pedidoDe(dona, await produtoDeReceita(rec, '6,00'), 5);
+    await emProducao(dona, p.id);
+    assert.deepEqual(await amb.deltasDaOrigem(p.id), [{ item_id: saquinho, delta: '-5000' }]);
+  });
+
   it('produto com receita sem ingredientes não baixa nada (só o custo das opções)', async () => {
     const vazia = await receita('Receita vazia', '10', []);
     const p = await pedidoDe(dona, await produtoDeReceita(vazia, '30,00'), 2);

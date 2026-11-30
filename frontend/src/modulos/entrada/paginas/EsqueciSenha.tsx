@@ -2,6 +2,7 @@ import { useRef, useState, type FormEvent } from 'react';
 import { pedirCodigoRedefinicao, categoriaDoErro } from '../api';
 import { mensagemPara, TEXTOS } from '../textos';
 import { erroEmail, focarCampo } from '../validacao';
+import { Mail } from 'lucide-react';
 import LayoutEntrada from '../componentes/LayoutEntrada';
 import CampoTexto from '../componentes/CampoTexto';
 import Aviso from '../componentes/Aviso';
@@ -57,6 +58,7 @@ export default function EsqueciSenha() {
           {erroGeral && <Aviso tipo="erro">{erroGeral}</Aviso>}
           <CampoTexto
             id="esqueci-email"
+          icone={<Mail size={20} />}
             rotulo="E-mail da sua conta"
             type="email"
             inputMode="email"

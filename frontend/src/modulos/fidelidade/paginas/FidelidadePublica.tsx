@@ -1,192 +1,356 @@
-import { useEffect, useState } from 'react';
-import axios from 'axios';
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { MessageCircle, ScanBarcode, User } from 'lucide-react';
+import {
+  BotaoPilula, BrilhoDourado, CaixasCodigo, CaldaChocolate, CampoPilula, Coracao, LogoMarca, OndaRodape, SeloFidelidade, TituloMarca,
+} from '../../../componentes/marca';
+import { mensagemDeErro } from '../../../utils/apiError';
+import {
+  cadastrarCliente, lerCartao, lerConfigPublica, resgatarPremio, validarCodigo,
+  type Cartao, type ConfigPublica, type ResgateAberto,
+} from '../api';
+import { mascararWhatsapp } from '../formatacao';
+import CodigoGrande from '../componentes/CodigoGrande';
+import Presente from '../componentes/Presente';
 
-interface ConfigFidelidade {
-  nome_promocao: string;
-  selos_necessarios: number;
-  descricao_premio: string;
-  ativo: boolean;
+const CHAVE_TOKEN = 'latruffa_fidelidade_token';
+
+function lerTokenSalvo(): string | null {
+  try {
+    return localStorage.getItem(CHAVE_TOKEN);
+  } catch {
+    return null;
+  }
 }
 
-interface ClienteFidelidade {
-  id: number;
-  nome: string;
-  whatsapp: string;
-  selos_atuais: number;
-  total_selos_historico: number;
-  total_resgates: number;
+function salvarToken(token: string | null) {
+  try {
+    if (token) localStorage.setItem(CHAVE_TOKEN, token);
+    else localStorage.removeItem(CHAVE_TOKEN);
+  } catch {
+    /* armazenamento bloqueado: segue sem guardar */
+  }
 }
 
-const CHAVE_STORAGE = 'latruffa_fidelidade_cliente';
+/** Token vindo do link de acesso (?acesso=...) que a loja manda para quem trocou de aparelho. */
+function tokenDoLink(): string | null {
+  const params = new URLSearchParams(window.location.search);
+  const acesso = params.get('acesso');
+  if (acesso) {
+    params.delete('acesso');
+    const resto = params.toString();
+    window.history.replaceState(null, '', `${window.location.pathname}${resto ? `?${resto}` : ''}`);
+  }
+  return acesso;
+}
 
-export default function FidelidadePublica() {
-  const [config, setConfig] = useState<ConfigFidelidade | null>(null);
-  const [cliente, setCliente] = useState<ClienteFidelidade | null>(null);
-  const [nome, setNome] = useState('');
-  const [whatsapp, setWhatsapp] = useState('');
-  const [codigo, setCodigo] = useState('');
-  const [carregando, setCarregando] = useState(false);
-  const [erro, setErro] = useState('');
-  const [sucesso, setSucesso] = useState('');
+function Moldura({ children }: { children: ReactNode }) {
+  return (
+    <main className="relative min-h-dvh overflow-hidden bg-background text-text-main">
+      <CaldaChocolate altura={72} className="absolute inset-x-0 top-0" />
+      <div className="relative mx-auto flex w-full max-w-md min-w-0 flex-col items-center px-6 pt-14 pb-28">{children}</div>
+      <OndaRodape altura={56} className="absolute inset-x-0 bottom-0" />
+    </main>
+  );
+}
 
-  useEffect(() => {
-    const salvo = localStorage.getItem(CHAVE_STORAGE);
-    if (salvo) {
-      try {
-        const parsed = JSON.parse(salvo) as { nome?: string; whatsapp?: string };
-        if (parsed.nome) setNome(parsed.nome);
-        if (parsed.whatsapp) {
-          setWhatsapp(parsed.whatsapp);
-          axios
-            .get('/api/fidelidade/publico/cartao', { params: { whatsapp: parsed.whatsapp } })
-            .then((r) => {
-              setConfig(r.data.config);
-              if (r.data.cliente) setCliente(r.data.cliente);
-            })
-            .catch(() => {});
-          return;
-        }
-      } catch {
-        // ignora storage inválido
-      }
-    }
-    axios
-      .get('/api/fidelidade/publico/config')
-      .then((r) => setConfig(r.data.config))
-      .catch(() => {});
-  }, []);
+function Destaque({ children }: { children: ReactNode }) {
+  return <span className="rounded-pilula bg-coral-claro px-2 py-0.5 font-extrabold text-vinho-escuro">{children}</span>;
+}
 
-  async function aoPontuar(e: React.FormEvent) {
-    e.preventDefault();
-    setErro('');
-    setSucesso('');
-    setCarregando(true);
+type Estado =
+  | { fase: 'carregando' }
+  | { fase: 'cadastro'; config: ConfigPublica | null }
+  | { fase: 'cartao'; cartao: Cartao; token: string }
+  | { fase: 'erro-loja'; mensagem: string };
+
+/** Decide a tela inicial: cartão (token do aparelho ou do link de acesso) ou cadastro. */
+async function descobrirEstado(loja: string | undefined): Promise<Estado> {
+  const doLink = tokenDoLink();
+  if (doLink) salvarToken(doLink);
+  const token = lerTokenSalvo();
+  if (token) {
     try {
-      const { data } = await axios.post('/api/fidelidade/publico/pontuar', {
-        nome,
-        whatsapp,
-        codigo: codigo.trim().toUpperCase(),
-      });
-      setConfig(data.config);
-      setCliente(data.cliente);
-      setCodigo('');
-      localStorage.setItem(CHAVE_STORAGE, JSON.stringify({ nome: data.cliente.nome, whatsapp: data.cliente.whatsapp }));
-      setSucesso(
-        data.premio_disponivel
-          ? `Parabéns! Você completou ${data.config.selos_necessarios} selos e ganhou: ${data.config.descricao_premio}!`
-          : 'Selo registrado com sucesso!'
-      );
-    } catch (err: unknown) {
-      if (axios.isAxiosError(err) && err.response?.data?.error) {
-        setErro(String(err.response.data.error));
-      } else {
-        setErro('Não foi possível validar o código agora. Tente novamente.');
+      return { fase: 'cartao', cartao: await lerCartao(token), token };
+    } catch (erro) {
+      const status = (erro as { response?: { status?: number } }).response?.status;
+      if (status !== 401) {
+        return { fase: 'erro-loja', mensagem: mensagemDeErro(erro, 'Não foi possível abrir seu cartão agora. Tente de novo em instantes.') };
       }
-    } finally {
-      setCarregando(false);
+      salvarToken(null);
     }
   }
+  try {
+    const { config } = await lerConfigPublica(loja);
+    return { fase: 'cadastro', config };
+  } catch (erro) {
+    return { fase: 'erro-loja', mensagem: mensagemDeErro(erro, 'Não foi possível abrir o cartão agora. Tente de novo em instantes.') };
+  }
+}
 
-  const totalSelos = config?.selos_necessarios ?? 10;
-  const selosAtuais = cliente?.selos_atuais ?? 0;
+export default function FidelidadePublica() {
+  const [estado, setEstado] = useState<Estado>({ fase: 'carregando' });
+  const [loja] = useState<string | undefined>(() => new URLSearchParams(window.location.search).get('l') ?? undefined);
+
+  const iniciar = useCallback(() => {
+    setEstado({ fase: 'carregando' });
+    void descobrirEstado(loja).then(setEstado);
+  }, [loja]);
+
+  useEffect(() => {
+    document.title = 'Cartão Fidelidade · La Truffa Doces';
+    let vivo = true;
+    void descobrirEstado(loja).then((e) => {
+      if (vivo) setEstado(e);
+    });
+    return () => {
+      vivo = false;
+    };
+  }, [loja]);
+
+  if (estado.fase === 'carregando') {
+    return (
+      <Moldura>
+        <LogoMarca variante="auto" largura={176} />
+        <p role="status" className="mt-8 text-text-muted">Abrindo seu cartão...</p>
+      </Moldura>
+    );
+  }
+  if (estado.fase === 'erro-loja') {
+    return (
+      <Moldura>
+        <LogoMarca variante="auto" largura={176} />
+        <p role="alert" className="mt-8 text-center font-semibold">{estado.mensagem}</p>
+        <div className="mt-6 w-full"><BotaoPilula onClick={iniciar}>Tentar de novo</BotaoPilula></div>
+      </Moldura>
+    );
+  }
+  if (estado.fase === 'cadastro') {
+    return (
+      <TelaCadastro
+        loja={loja}
+        pausado={estado.config?.ativo === false}
+        aoCadastrar={(token, cartao) => {
+          salvarToken(token);
+          setEstado({ fase: 'cartao', cartao, token });
+        }}
+      />
+    );
+  }
+  return (
+    <TelaCartao
+      cartao={estado.cartao}
+      token={estado.token}
+      aoAtualizar={(cartao) => setEstado({ fase: 'cartao', cartao, token: estado.token })}
+      aoExpirarSessao={() => {
+        salvarToken(null);
+        iniciar();
+      }}
+    />
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Tela 1: cadastro
+// ---------------------------------------------------------------------------
+
+function TelaCadastro({ loja, pausado, aoCadastrar }: { loja?: string; pausado: boolean; aoCadastrar: (token: string, cartao: Cartao) => void }) {
+  const [nome, setNome] = useState('');
+  const [whatsapp, setWhatsapp] = useState('');
+  const [erro, setErro] = useState('');
+  const [enviando, setEnviando] = useState(false);
+
+  const enviar = async (e: FormEvent) => {
+    e.preventDefault();
+    setErro('');
+    if (nome.trim().length < 2) return setErro('Informe seu nome.');
+    if (whatsapp.replace(/\D/g, '').length < 10) return setErro('Informe seu WhatsApp com DDD.');
+    setEnviando(true);
+    try {
+      const r = await cadastrarCliente({ nome: nome.trim(), whatsapp, loja });
+      aoCadastrar(r.token, { cliente: r.cliente, config: r.config, resgate_aberto: r.resgate_aberto });
+    } catch (err) {
+      setErro(mensagemDeErro(err, 'Não foi possível cadastrar agora. Tente de novo.'));
+    } finally {
+      setEnviando(false);
+    }
+  };
 
   return (
-    <div className="min-h-screen bg-[#FFE7D6] text-[#4d1420] font-sans flex flex-col">
-      <header className="bg-gradient-to-r from-[#7A0019] to-[#9e1734] text-white px-5 py-6 text-center shadow-md">
-        <h1 className="text-2xl font-serif font-bold tracking-wide">La Truffa Doces</h1>
-        <p className="text-sm opacity-90 mt-1">{config?.nome_promocao || 'Clube Fidelidade'}</p>
-      </header>
+    <Moldura>
+      <LogoMarca variante="auto" largura={176} />
+      <div className="relative mt-3 w-full">
+        <Coracao tamanho={28} className="text-titulo absolute -top-8 left-0 -rotate-12" />
+        <TituloMarca como="h1" tamanho="lg" className="pr-2">
+          Bem-vindo(a) ao Cartão Fidelidade! <Coracao tamanho={20} className="text-titulo" />
+        </TituloMarca>
+        <p className="mt-3 max-w-[17rem] text-sm leading-snug text-text-main">
+          Cadastre-se para começar a acumular suas compras e ganhar sabores incríveis!
+        </p>
+      </div>
+      <form onSubmit={enviar} noValidate className="mt-6 w-full space-y-3">
+        <CampoPilula id="fid-nome" rotulo="Seu nome" placeholder="Seu nome" autoComplete="name" icone={<User size={20} />} value={nome} onChange={(e) => setNome(e.target.value)} maxLength={120} />
+        <CampoPilula
+          id="fid-whatsapp" rotulo="Seu WhatsApp" placeholder="Seu WhatsApp" type="tel" inputMode="tel" autoComplete="tel-national"
+          icone={<MessageCircle size={20} />} value={whatsapp} onChange={(e) => setWhatsapp(mascararWhatsapp(e.target.value))}
+        />
+        {pausado && <p role="alert" className="px-4 text-sm font-semibold">O Cartão Fidelidade está pausado no momento.</p>}
+        {erro && <p role="alert" className="px-4 text-sm font-semibold text-danger">{erro}</p>}
+        <div className="pt-3">
+          <BotaoPilula type="submit" carregando={enviando} textoCarregando="Cadastrando..." disabled={pausado}>Cadastrar e continuar</BotaoPilula>
+        </div>
+      </form>
+    </Moldura>
+  );
+}
 
-      <main className="flex-1 max-w-md w-full mx-auto px-4 py-6 space-y-5">
-        <section className="bg-[#fff8f1] border border-[#f3bba5] rounded-2xl p-5 shadow-sm">
-          <div className="flex items-center justify-between gap-2 mb-3">
-            <h2 className="font-serif text-lg font-bold text-[#7A0019]">Seu Cartão</h2>
-            <span className="text-xs font-semibold bg-[#F4A300] text-[#4d1420] px-2.5 py-1 rounded-full">
-              {selosAtuais} / {totalSelos} selos
-            </span>
-          </div>
-          <p className="text-xs text-[#5A2E1F] mb-4">
-            Complete {totalSelos} selos e ganhe: <strong>{config?.descricao_premio || '1 Dindim Gourmet Grátis'}</strong>
-          </p>
+// ---------------------------------------------------------------------------
+// Telas 2 e 3: cartão e prêmio
+// ---------------------------------------------------------------------------
 
-          <div className="grid grid-cols-5 gap-2.5">
-            {Array.from({ length: totalSelos }).map((_, i) => {
-              const preenchido = i < selosAtuais;
-              return (
-                <div
-                  key={i}
-                  className={`h-11 rounded-xl border flex items-center justify-center text-sm font-bold transition ${
-                    preenchido
-                      ? 'bg-[#7A0019] border-[#7A0019] text-[#F4A300] shadow-inner'
-                      : 'bg-white border-[#f3bba5] text-[#f3bba5]'
-                  }`}
-                >
-                  {preenchido ? '★' : i + 1}
-                </div>
-              );
-            })}
-          </div>
+function TelaCartao({ cartao, token, aoAtualizar, aoExpirarSessao }: { cartao: Cartao; token: string; aoAtualizar: (c: Cartao) => void; aoExpirarSessao: () => void }) {
+  const [resgate, setResgate] = useState<ResgateAberto | null>(cartao.resgate_aberto);
+
+  if (cartao.cliente.premio_disponivel || resgate) {
+    return (
+      <TelaPremio
+        cartao={cartao}
+        token={token}
+        resgate={resgate}
+        aoResgatar={(r, novo) => {
+          setResgate(r);
+          aoAtualizar(novo);
+        }}
+        aoVoltar={() => setResgate(null)}
+        aoExpirarSessao={aoExpirarSessao}
+      />
+    );
+  }
+  return <TelaProgresso cartao={cartao} token={token} aoAtualizar={aoAtualizar} aoExpirarSessao={aoExpirarSessao} />;
+}
+
+function TelaProgresso({ cartao, token, aoAtualizar, aoExpirarSessao }: { cartao: Cartao; token: string; aoAtualizar: (c: Cartao) => void; aoExpirarSessao: () => void }) {
+  const [codigo, setCodigo] = useState('');
+  const [erro, setErro] = useState('');
+  const [aviso, setAviso] = useState('');
+  const [enviando, setEnviando] = useState(false);
+  const { selos_atuais, faltam } = cartao.cliente;
+  const total = cartao.config.selos_necessarios;
+
+  const validar = async (valor: string) => {
+    if (enviando) return;
+    setErro('');
+    setAviso('');
+    if (valor.length !== 4) return setErro('Digite os 4 caracteres do código da sua compra.');
+    setEnviando(true);
+    try {
+      const novo = await validarCodigo(token, valor);
+      setCodigo('');
+      setAviso('Compra validada! Mais um selo no seu cartão.');
+      aoAtualizar(novo);
+    } catch (err) {
+      const status = (err as { response?: { status?: number } }).response?.status;
+      if (status === 401) return aoExpirarSessao();
+      setErro(mensagemDeErro(err, 'Não foi possível validar agora. Tente de novo.'));
+    } finally {
+      setEnviando(false);
+    }
+  };
+
+  return (
+    <Moldura>
+      <LogoMarca variante="auto" largura={176} />
+      <div className="mt-4 flex items-center justify-center gap-3">
+        <ScanBarcode aria-hidden="true" size={44} strokeWidth={1.6} className="shrink-0 text-titulo" />
+        <TituloMarca como="h1" tamanho="md">Digite o código<br />da sua compra</TituloMarca>
+      </div>
+
+      <form onSubmit={(e) => { e.preventDefault(); void validar(codigo); }} className="mt-5 w-full space-y-3">
+        <CaixasCodigo valor={codigo} modo="entrada" onChange={(v) => { setCodigo(v); setErro(''); }} desabilitado={enviando} focoAutomatico={false} />
+        <div aria-live="polite" className="text-center text-sm font-semibold">
+          {erro && <p role="alert" className="text-danger">{erro}</p>}
+          {aviso && <p className="text-titulo">{aviso}</p>}
+        </div>
+        <BotaoPilula type="submit" carregando={enviando} textoCarregando="Validando...">Validar compra</BotaoPilula>
+      </form>
+
+      <section aria-label="Seu progresso" className="mt-6 flex w-full flex-col items-center">
+        <h2 className="rounded-pilula bg-vinho px-6 py-1 text-sm font-bold text-white shadow-marca">Seu progresso</h2>
+        <ol className="mt-4 grid grid-cols-5 gap-x-3 gap-y-3" aria-label={`${selos_atuais} de ${total} selos`}>
+          {Array.from({ length: total }, (_, i) => (
+            <li key={i}>
+              <SeloFidelidade estado={i < selos_atuais ? 'cheio' : i === total - 1 ? 'numero' : 'vazio'} numero={total} tamanho={50} />
+            </li>
+          ))}
+        </ol>
+        <p className="mt-4 text-center text-sm font-semibold leading-relaxed">
+          {faltam === 1 ? 'Falta 1 compra' : `Faltam ${faltam} compras`} para<br />ganhar seu <Destaque>dindin GRÁTIS!</Destaque>
+        </p>
+      </section>
+    </Moldura>
+  );
+}
+
+function TelaPremio({
+  cartao, token, resgate, aoResgatar, aoVoltar, aoExpirarSessao,
+}: {
+  cartao: Cartao; token: string; resgate: ResgateAberto | null;
+  aoResgatar: (r: ResgateAberto, c: Cartao) => void; aoVoltar: () => void; aoExpirarSessao: () => void;
+}) {
+  const [erro, setErro] = useState('');
+  const [enviando, setEnviando] = useState(false);
+  const total = cartao.config.selos_necessarios;
+
+  const resgatar = async () => {
+    setErro('');
+    setEnviando(true);
+    try {
+      const r = await resgatarPremio(token);
+      aoResgatar(r.resgate, r);
+    } catch (err) {
+      const status = (err as { response?: { status?: number } }).response?.status;
+      if (status === 401) return aoExpirarSessao();
+      setErro(mensagemDeErro(err, 'Não foi possível resgatar agora. Tente de novo.'));
+    } finally {
+      setEnviando(false);
+    }
+  };
+
+  return (
+    <Moldura>
+      <LogoMarca variante="auto" largura={132} />
+      <div className="-mt-1"><Presente tamanho={112} /></div>
+      <div className="flex items-center justify-center gap-2">
+        <TituloMarca como="h1" tamanho="xl" centralizado>Parabéns!</TituloMarca>
+        <Coracao tamanho={26} className="text-titulo" />
+      </div>
+      <p className="mt-1 text-center text-base font-semibold leading-snug">
+        Você completou<br />{total} compras e ganhou
+      </p>
+      <p className="mt-3 w-fit rounded-pilula bg-vinho px-14 py-2 text-center font-extrabold leading-tight text-white shadow-marca">
+        <span className="block text-2xl">1 dindin</span>
+        <span className="block text-4xl text-dourado">GRÁTIS!</span>
+      </p>
+
+      {resgate ? (
+        <section aria-label="Código de resgate" className="mt-5 w-full space-y-3 text-center">
+          <p className="text-sm font-semibold">Mostre este código no balcão:</p>
+          <CodigoGrande codigo={resgate.codigo} rotulo="Código de resgate" />
+          <p className="text-xs text-text-muted">Uso único. Depois que a loja der baixa, seu cartão volta a acumular selos.</p>
+          {cartao.cliente.premio_disponivel ? null : <BotaoPilula variante="secundaria" onClick={aoVoltar}>Voltar ao cartão</BotaoPilula>}
         </section>
-
-        <form onSubmit={aoPontuar} className="bg-[#fff8f1] border border-[#f3bba5] rounded-2xl p-5 shadow-sm space-y-4">
-          <h2 className="font-serif text-lg font-bold text-[#7A0019]">Registrar Compra</h2>
-
-          <div>
-            <label className="block text-xs font-semibold mb-1" htmlFor="fid-nome">Seu Nome</label>
-            <input
-              id="fid-nome"
-              type="text"
-              required
-              value={nome}
-              onChange={(e) => setNome(e.target.value)}
-              placeholder="Ex.: Maria Silva"
-              className="w-full rounded-xl border border-[#f3bba5] bg-white px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#7A0019]"
-            />
+      ) : (
+        <>
+          <p className="mt-4 text-center text-sm leading-snug">
+            Apresente esta tela no seu<br />próximo pedido e escolha<br />o seu sabor favorito!
+          </p>
+          {erro && <p role="alert" className="mt-2 text-sm font-semibold text-danger">{erro}</p>}
+          <div className="mt-4 w-full">
+            <BotaoPilula onClick={resgatar} carregando={enviando} textoCarregando="Gerando código...">Resgatar prêmio</BotaoPilula>
           </div>
-
-          <div>
-            <label className="block text-xs font-semibold mb-1" htmlFor="fid-whatsapp">WhatsApp (com DDD)</label>
-            <input
-              id="fid-whatsapp"
-              type="tel"
-              required
-              value={whatsapp}
-              onChange={(e) => setWhatsapp(e.target.value)}
-              placeholder="(11) 99999-8888"
-              className="w-full rounded-xl border border-[#f3bba5] bg-white px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#7A0019]"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold mb-1" htmlFor="fid-codigo">Código da embalagem (4 dígitos)</label>
-            <input
-              id="fid-codigo"
-              type="text"
-              required
-              maxLength={4}
-              value={codigo}
-              onChange={(e) => setCodigo(e.target.value.toUpperCase())}
-              placeholder="Ex.: K7M9"
-              className="w-full rounded-xl border-2 border-[#7A0019] bg-white px-3 py-3 text-center text-xl font-bold tracking-[0.35em] uppercase focus:outline-none"
-            />
-          </div>
-
-          {erro && <p className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg p-2.5">{erro}</p>}
-          {sucesso && <p className="text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg p-2.5">{sucesso}</p>}
-
-          <button
-            type="submit"
-            disabled={carregando}
-            className="w-full rounded-xl bg-[#7A0019] text-white font-semibold py-3 text-sm hover:bg-[#9e1734] disabled:opacity-60 cursor-pointer"
-          >
-            {carregando ? 'Validando...' : 'Pontuar Agora'}
-          </button>
-        </form>
-      </main>
-
-      <footer className="bg-[#7A0019] text-white text-center text-xs py-3 px-4">
-        La Truffa Doces · Uma identidade feita para adoçar momentos.
-      </footer>
-    </div>
+        </>
+      )}
+      <BrilhoDourado className="absolute left-3 top-24" tamanho={30} />
+      <BrilhoDourado lado="direita" className="absolute right-3 top-24" tamanho={30} />
+    </Moldura>
   );
 }

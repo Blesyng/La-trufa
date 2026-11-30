@@ -1,587 +1,323 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft } from 'lucide-react';
+import { BotaoPilula, CampoPilula, CartaoMarca, TituloMarca } from '../../../componentes/marca';
 import { SkeletonList } from '../../../components/ui/Skeleton';
-import { useConfirm } from '../../../context/ConfirmContextValue';
 import { useToast } from '../../../context/ToastContextValue';
 import { mensagemDeErro } from '../../../utils/apiError';
+import { milesimosDeNumero, milesimosParaTexto } from '../../../utils/entradaNumerica';
 import { useCasca } from '../../casca/contextos';
-import { useTituloPagina } from '../../casca/useTituloPagina';
+import { buscarConfig, CONFIG_PADRAO, type ConfigCustos } from '../../custos/api';
 import {
   atualizarReceita,
   buscarReceita,
   calcularPrevia,
   criarReceita,
+  listarDespensa,
   statusDoErro,
   type FichaReceita,
-  type InsumoBusca,
+  type ItemDespensa,
+  type ReceitaDetalhe,
 } from '../api';
-import { ATRASO_PREVIA_MS, MAX_ITENS, UNIDADES_POR_BASE, type UnidadeEmbalagem } from '../dominio';
-import { ehCancelamento } from '../ganchos';
-import { campoDeReceita, camposVazios, chaveDoCorpo, linhaIngredienteVazia, linhaOpcaoVazia } from '../editorCampos';
+import {
+  camposVazios,
+  centavosParaReais,
+  montarCorpo,
+  novaLinha,
+  type CamposReceita,
+  type ContextoCorpo,
+  type ErrosReceita,
+} from '../corpo';
+import { ATRASO_PREVIA_MS, CATEGORIAS, type UnidadeEmbalagem } from '../dominio';
 import {
   EXPLICACAO_PLANO,
-  EXPLICACAO_VER_PLANOS,
-  MSG_ERRO_PREVIA,
   MSG_FALHA_CARREGAR,
   MSG_FALHA_SALVAR,
-  MSG_NAO_ENCONTRADA,
   MSG_NOME_EM_USO,
   MSG_PLANO,
-  MSG_SEM_PERMISSAO_CRIAR,
   MSG_SEM_PERMISSAO_SALVAR,
   MSG_SUMIU,
 } from '../mensagens';
-import { CampoReais, CampoTexto, CLASSE_AJUDA } from '../componentes/Campos';
-import PainelFicha, { type PreviaVisual } from '../componentes/PainelFicha';
-import SecaoIngredientes, { ID_BOTAO_ADICIONAR_INGREDIENTE } from '../componentes/SecaoIngredientes';
-import SecaoOpcoes, { ID_BOTAO_ADICIONAR_OPCAO } from '../componentes/SecaoOpcoes';
-import {
-  idCampoIngrediente,
-  idCampoOpcao,
-  validarReceita,
-  type CamposReceita,
-  type ErrosReceita,
-  type LinhaIngrediente,
-  type LinhaOpcao,
-} from '../validacao';
+import FichaVivo from '../componentes/FichaVivo';
+import LinhasItens from '../componentes/LinhasItens';
 
-// Editor de receita (criar e editar). Seções na ordem de uso da confeiteira: Dados, Ingredientes,
-// Tempo e custos, Preço, Opções de bolo. A ficha ao vivo vem SEMPRE do servidor (POST /calcular).
-// Staff vê tudo desabilitado: sem edição, sem prévia (a API responderia 403).
+// Editor de receita (nova e existente): categoria, ingredientes com quantidade, embalagens por
+// unidade, rendimento, tempo de trabalho, validade e alérgenos. A ficha ao vivo vem do servidor
+// (POST /api/receitas/calcular) enquanto se digita. Valor da hora e gás/luz/água vêm de "Custos e taxas".
 
-type Estado = 'carregando' | 'ok' | 'nao_encontrada' | 'erro';
-
-interface Salva {
-  chave: string | null;
-  ficha: FichaReceita | null;
-  nome: string;
+interface Carregado {
+  receita: ReceitaDetalhe | null;
+  despensa: ItemDespensa[];
+  config: ConfigCustos;
 }
 
-interface ResultadoPrevia {
-  chave: string;
-  tentativa: number;
-  ficha: FichaReceita | null;
-  mensagem: string | null;
-}
-
-/** Erro que veio do servidor, guardado com a versão do formulário que o causou. */
-interface ErroServidor {
-  assinatura: string;
-  erros: ErrosReceita;
-}
-
-const CLASSE_BOTAO = 'min-h-11 px-5 rounded-button border border-border-subtle text-text-main font-bold disabled:opacity-60';
-const CLASSE_BOTAO_PRIMARIO = 'min-h-11 px-5 rounded-button bg-primary text-primary-contrast font-bold disabled:opacity-60';
-const CLASSE_SECAO = 'bg-surface rounded-card border border-border-subtle p-5 md:p-6 space-y-5 min-w-0';
-
-/** Id de rota (/receitas/:id) válido ou null. */
-function idDeRota(valor: string | undefined): number | null {
-  if (valor === undefined || !/^\d{1,15}$/.test(valor)) return null;
-  const numero = Number(valor);
-  return numero > 0 ? numero : null;
-}
-
-function mensagemDePrevia(erro: unknown): string {
-  return statusDoErro(erro) === 400 ? mensagemDeErro(erro, MSG_ERRO_PREVIA) : MSG_ERRO_PREVIA;
-}
-
-function focarPrimeiroCampo(erros: ErrosReceita): void {
-  const primeiro = Object.keys(erros)[0];
-  if (primeiro !== undefined) document.getElementById(primeiro)?.focus();
-}
-
-const EditorReceita: React.FC = () => {
-  const { id } = useParams();
-  const navigate = useNavigate();
-  const { papel } = useCasca();
-  const confirmar = useConfirm();
-  const { success } = useToast();
-  const podeEscrever = papel === 'owner' || papel === 'manager';
-  const novo = id === undefined;
-  const idNumero = novo ? null : idDeRota(id);
-
-  const [estado, setEstado] = useState<Estado>(() => {
-    if (novo) return 'ok';
-    return idNumero === null ? 'nao_encontrada' : 'carregando';
-  });
-  const [recargaCarga, setRecargaCarga] = useState(0);
-  const [campos, setCampos] = useState<CamposReceita>(camposVazios);
-  const [snapshot, setSnapshot] = useState<string>(() => JSON.stringify(camposVazios()));
-  const [salva, setSalva] = useState<Salva>({ chave: null, ficha: null, nome: '' });
-  const [tentouSalvar, setTentouSalvar] = useState(false);
-  const [erroServidor, setErroServidor] = useState<ErroServidor | null>(null);
-  const [erroGeral, setErroGeral] = useState<string | null>(null);
-  const [bloqueioPlano, setBloqueioPlano] = useState(false);
-  const [explicaPlanos, setExplicaPlanos] = useState(false);
-  const [enviando, setEnviando] = useState(false);
-  // Ref além do estado: impede dois envios seguidos antes de o botão desabilitar.
-  const enviandoRef = useRef(false);
-  const [tentativa, setTentativa] = useState(0);
-  const [resultadoPrevia, setResultadoPrevia] = useState<ResultadoPrevia | null>(null);
-  const [recolhido, setRecolhido] = useState(false);
-  const [avisoIngredientes, setAvisoIngredientes] = useState('');
-  const [avisoOpcoes, setAvisoOpcoes] = useState('');
-  // Elemento que recebe o foco depois da próxima renderização (linha nova ou removida).
-  const focoPendente = useRef<string | null>(null);
-
-  const resultado = useMemo(() => validarReceita(campos), [campos]);
-  const corpo = resultado.corpo;
-  const chave = useMemo(() => (corpo === null ? null : JSON.stringify(corpo)), [corpo]);
-  const assinatura = useMemo(() => JSON.stringify(campos), [campos]);
-  const erros: ErrosReceita = {
-    ...(tentouSalvar ? resultado.erros : {}),
-    ...(erroServidor !== null && erroServidor.assinatura === assinatura ? erroServidor.erros : {}),
+function camposDaReceita(r: ReceitaDetalhe): CamposReceita {
+  const linha = (i: ReceitaDetalhe['itens'][number]) =>
+    novaLinha({
+      itemId: String(i.ingrediente_id),
+      quantidade: milesimosParaTexto(milesimosDeNumero(i.quantidade)),
+      unidade: i.unidade as UnidadeEmbalagem,
+      perda: String(i.perda_percentual),
+    });
+  return {
+    nome: r.nome,
+    categoria: r.categoria,
+    rendimento: milesimosParaTexto(milesimosDeNumero(r.rendimento_unidades)),
+    tempoMinutos: r.horas * 60 + r.minutos === 0 ? '' : String(r.horas * 60 + r.minutos),
+    validadeDias: r.validade_dias === null ? '' : String(r.validade_dias),
+    ingredientes: r.itens.filter((i) => i.tipo !== 'embalagem').map(linha),
+    embalagens: r.itens.filter((i) => i.tipo === 'embalagem').map(linha),
   };
-  const sujo = estado === 'ok' && podeEscrever && assinatura !== snapshot;
-  const titulo = novo ? 'Nova receita' : (estado === 'ok' && salva.nome) || 'Receita';
-  useTituloPagina(titulo);
+}
 
-  const pronta = estado === 'ok' && podeEscrever;
-  const salvaChave = salva.chave;
+function contextoDaReceita(r: ReceitaDetalhe | null, config: ConfigCustos): ContextoCorpo {
+  const opcoes = (r?.opcoes ?? []).map((o) => ({
+    grupo: o.grupo,
+    nome: o.nome,
+    custo_adicional: centavosParaReais(o.custo_adicional_centavos),
+    preco_adicional: centavosParaReais(o.preco_adicional_centavos),
+  }));
+  if (config.configurado) {
+    return { valorHora: centavosParaReais(config.valor_hora_centavos), indiretosPercentual: (config.gas_luz_agua_bp / 100).toFixed(2), opcoes };
+  }
+  return {
+    valorHora: centavosParaReais(r?.valor_hora_centavos ?? 0),
+    indiretosPercentual: String(r?.indiretos_percentual ?? 0),
+    opcoes,
+  };
+}
 
-  // Carrega a receita (edição). `vivo` descarta a resposta se a tela já saiu.
+const Formulario: React.FC<Carregado & { podeEscrever: boolean }> = ({ receita, despensa, config, podeEscrever }) => {
+  const navegar = useNavigate();
+  const { success } = useToast();
+  const [campos, setCampos] = useState<CamposReceita>(() => (receita ? camposDaReceita(receita) : camposVazios()));
+  const [erros, setErros] = useState<ErrosReceita>({ linhas: {} });
+  const [erroServidor, setErroServidor] = useState<string | null>(null);
+  const [salvando, setSalvando] = useState(false);
+  const [previa, setPrevia] = useState<{ chave: string; ficha: FichaReceita; alergenos: string[] } | null>(
+    receita?.ficha ? { chave: '', ficha: receita.ficha, alergenos: receita.alergenos } : null
+  );
+
+  const contexto = useMemo(() => contextoDaReceita(receita, config), [receita, config]);
+  const mapaDespensa = useMemo(() => new Map(despensa.map((d) => [d.id, d])), [despensa]);
+  const ingredientesDisponiveis = useMemo(() => despensa.filter((d) => d.tipo === 'ingrediente'), [despensa]);
+  const embalagensDisponiveis = useMemo(() => despensa.filter((d) => d.tipo === 'embalagem'), [despensa]);
+
+  // Ficha ao vivo: chave = o corpo da prévia. Só pede ao servidor quando o corpo muda.
+  const corpoPrevia = useMemo(() => montarCorpo(campos, mapaDespensa, contexto, { modoPrevia: true }).corpo, [campos, mapaDespensa, contexto]);
+  const chavePrevia = corpoPrevia ? JSON.stringify(corpoPrevia) : '';
+  const corpoRef = useRef(corpoPrevia);
   useEffect(() => {
-    if (novo || idNumero === null) return;
-    let vivo = true;
-    buscarReceita(idNumero)
-      .then((receita) => {
-        if (!vivo) return;
-        const doFormulario = campoDeReceita(receita);
-        setCampos(doFormulario);
-        setSnapshot(JSON.stringify(doFormulario));
-        setSalva({ chave: chaveDoCorpo(doFormulario), ficha: receita.ficha, nome: receita.nome });
-        setEstado('ok');
-      })
-      .catch((falha: unknown) => {
-        if (!vivo) return;
-        setEstado(statusDoErro(falha) === 404 ? 'nao_encontrada' : 'erro');
-      });
-    return () => {
-      vivo = false;
-    };
-  }, [novo, idNumero, recargaCarga]);
+    corpoRef.current = corpoPrevia;
+  }, [corpoPrevia]);
 
-  // Ficha ao vivo: 600 ms depois da última mudança, com AbortController. Resposta de um corpo
-  // antigo nunca aparece (o resultado guarda a chave do corpo que pediu).
   useEffect(() => {
-    if (!pronta || corpo === null || chave === null || chave === salvaChave) return;
+    if (chavePrevia === '' || !corpoRef.current) return undefined;
     const controle = new AbortController();
-    const timer = window.setTimeout(() => {
+    const relogio = window.setTimeout(() => {
+      const corpo = corpoRef.current;
+      if (!corpo) return;
       calcularPrevia(corpo, controle.signal)
-        .then((ficha) => {
-          if (!controle.signal.aborted) setResultadoPrevia({ chave, tentativa, ficha, mensagem: null });
-        })
-        .catch((falha: unknown) => {
-          if (controle.signal.aborted || ehCancelamento(falha)) return;
-          setResultadoPrevia({ chave, tentativa, ficha: null, mensagem: mensagemDePrevia(falha) });
+        .then(({ ficha, alergenos }) => setPrevia({ chave: chavePrevia, ficha, alergenos }))
+        .catch(() => {
+          // Falha ao calcular: mantém a última ficha; o erro de verdade aparece ao salvar.
         });
     }, ATRASO_PREVIA_MS);
     return () => {
-      window.clearTimeout(timer);
+      window.clearTimeout(relogio);
       controle.abort();
     };
-  }, [pronta, corpo, chave, tentativa, salvaChave]);
+  }, [chavePrevia]);
 
-  // Foco para a linha criada ou para o vizinho da linha removida.
-  useEffect(() => {
-    const alvo = focoPendente.current;
-    if (alvo === null) return;
-    focoPendente.current = null;
-    document.getElementById(alvo)?.focus();
-  }, [campos.ingredientes, campos.opcoes]);
+  const atualizar = (parcial: Partial<CamposReceita>) => setCampos((atual) => ({ ...atual, ...parcial }));
 
-  // Dados não salvos: aviso do navegador ao fechar ou recarregar a aba.
-  useEffect(() => {
-    if (!sujo) return;
-    const aoSair = (evento: BeforeUnloadEvent) => {
-      evento.preventDefault();
-      evento.returnValue = '';
-    };
-    window.addEventListener('beforeunload', aoSair);
-    return () => window.removeEventListener('beforeunload', aoSair);
-  }, [sujo]);
-
-  const previa: PreviaVisual = (() => {
-    if (!podeEscrever) return { status: 'ok', ficha: salva.ficha };
-    if (corpo === null) return { status: 'invalido' };
-    if (chave === salvaChave) return { status: 'ok', ficha: salva.ficha };
-    if (resultadoPrevia !== null && resultadoPrevia.chave === chave && resultadoPrevia.tentativa === tentativa) {
-      return resultadoPrevia.ficha !== null
-        ? { status: 'ok', ficha: resultadoPrevia.ficha }
-        : { status: 'erro', mensagem: resultadoPrevia.mensagem ?? MSG_ERRO_PREVIA };
-    }
-    return { status: 'calculando' };
-  })();
-
-  // ---- Alterações do formulário ----------------------------------------------------------
-
-  const alterarTexto = (campo: 'nome' | 'rendimento' | 'peso' | 'horas' | 'minutos' | 'indiretos' | 'markup') =>
-    (valor: string) => setCampos((atual) => ({ ...atual, [campo]: valor }));
-
-  const alterarDigitos = (campo: 'valorHoraDigitos' | 'embalagemDigitos') =>
-    (digitos: string) => setCampos((atual) => ({ ...atual, [campo]: digitos }));
-
-  const alterarIngrediente = (chaveLinha: string, patch: Partial<LinhaIngrediente>) =>
-    setCampos((atual) => ({
-      ...atual,
-      ingredientes: atual.ingredientes.map((linha) => (linha.chave === chaveLinha ? { ...linha, ...patch } : linha)),
-    }));
-
-  const escolherInsumo = (chaveLinha: string, insumo: InsumoBusca) =>
-    setCampos((atual) => ({
-      ...atual,
-      ingredientes: atual.ingredientes.map((linha) => {
-        if (linha.chave !== chaveLinha) return linha;
-        const permitidas = UNIDADES_POR_BASE[insumo.unidade_base];
-        // Unidade já escolhida só fica se for da mesma família do insumo novo.
-        const unidade: UnidadeEmbalagem | '' = linha.unidade === ''
-          ? ''
-          : permitidas.includes(linha.unidade) ? linha.unidade : permitidas[0];
-        return {
-          ...linha,
-          ingredienteId: insumo.id,
-          nome: insumo.nome,
-          base: insumo.unidade_base,
-          ativo: true,
-          unidade,
-        };
-      }),
-    }));
-
-  const trocarInsumo = (chaveLinha: string) => {
-    focoPendente.current = idCampoIngrediente(chaveLinha, 'insumo');
-    alterarIngrediente(chaveLinha, { ingredienteId: null, nome: '', base: null, ativo: true });
-  };
-
-  const adicionarIngrediente = () => {
-    const nova = linhaIngredienteVazia();
-    focoPendente.current = idCampoIngrediente(nova.chave, 'insumo');
-    setAvisoIngredientes('Ingrediente adicionado.');
-    setCampos((atual) => ({ ...atual, ingredientes: [...atual.ingredientes, nova] }));
-  };
-
-  const removerIngrediente = (chaveLinha: string) => {
-    const indice = campos.ingredientes.findIndex((linha) => linha.chave === chaveLinha);
-    const restantes = campos.ingredientes.filter((linha) => linha.chave !== chaveLinha);
-    const vizinho = restantes[Math.max(0, indice - 1)];
-    focoPendente.current = vizinho ? idCampoIngrediente(vizinho.chave, 'remover') : ID_BOTAO_ADICIONAR_INGREDIENTE;
-    setAvisoIngredientes('Ingrediente removido.');
-    setCampos((atual) => ({ ...atual, ingredientes: restantes }));
-  };
-
-  const alterarOpcao = (chaveLinha: string, patch: Partial<LinhaOpcao>) =>
-    setCampos((atual) => ({
-      ...atual,
-      opcoes: atual.opcoes.map((linha) => (linha.chave === chaveLinha ? { ...linha, ...patch } : linha)),
-    }));
-
-  const adicionarOpcao = () => {
-    const nova = linhaOpcaoVazia();
-    focoPendente.current = idCampoOpcao(nova.chave, 'nome');
-    setAvisoOpcoes('Opção adicionada.');
-    setCampos((atual) => ({ ...atual, opcoes: [...atual.opcoes, nova] }));
-  };
-
-  const removerOpcao = (chaveLinha: string) => {
-    const indice = campos.opcoes.findIndex((linha) => linha.chave === chaveLinha);
-    const restantes = campos.opcoes.filter((linha) => linha.chave !== chaveLinha);
-    const vizinho = restantes[Math.max(0, indice - 1)];
-    focoPendente.current = vizinho ? idCampoOpcao(vizinho.chave, 'remover') : ID_BOTAO_ADICIONAR_OPCAO;
-    setAvisoOpcoes('Opção removida.');
-    setCampos((atual) => ({ ...atual, opcoes: restantes }));
-  };
-
-  // ---- Salvar -----------------------------------------------------------------------------
-
-  const salvar = async (evento: React.FormEvent<HTMLFormElement>) => {
+  const salvar = async (evento: React.FormEvent) => {
     evento.preventDefault();
-    if (!podeEscrever || enviandoRef.current) return;
-    setTentouSalvar(true);
-    setErroGeral(null);
-    setBloqueioPlano(false);
-    setExplicaPlanos(false);
-    if (corpo === null || chave === null) {
-      focarPrimeiroCampo(resultado.erros);
+    setErroServidor(null);
+    const { erros: novos, corpo } = montarCorpo(campos, mapaDespensa, contexto);
+    setErros(novos);
+    if (!corpo) {
+      document.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
       return;
     }
-
-    const assinaturaEnviada = assinatura;
-    enviandoRef.current = true;
-    setEnviando(true);
+    setSalvando(true);
     try {
-      const gravada = idNumero === null ? await criarReceita(corpo) : await atualizarReceita(idNumero, corpo);
-      setSnapshot(assinaturaEnviada);
-      setSalva({ chave, ficha: gravada.ficha, nome: gravada.nome });
-      success(novo ? 'Receita cadastrada.' : 'Receita salva.');
-      if (novo) navigate(`/receitas/${gravada.id}`, { replace: true });
-    } catch (falha) {
-      const status = statusDoErro(falha);
-      if (status === 409) {
-        setErroServidor({ assinatura: assinaturaEnviada, erros: { 'receita-nome': MSG_NOME_EM_USO } });
-        document.getElementById('receita-nome')?.focus();
-      } else if (status === 402) {
-        setBloqueioPlano(true);
-      } else if (status === 400) {
-        setErroGeral(mensagemDeErro(falha, 'Confira os dados da receita.'));
-      } else if (status === 403) {
-        setErroGeral(MSG_SEM_PERMISSAO_SALVAR);
-      } else if (status === 404) {
-        setErroGeral(MSG_SUMIU);
-      } else {
-        setErroGeral(MSG_FALHA_SALVAR);
-      }
+      const salva = receita ? await atualizarReceita(receita.id, corpo) : await criarReceita(corpo);
+      success(receita ? `${salva.nome} atualizada.` : `${salva.nome} criada.`);
+      navegar('/receitas');
+    } catch (erro) {
+      const status = statusDoErro(erro);
+      if (status === 409) setErros({ linhas: {}, nome: MSG_NOME_EM_USO });
+      else if (status === 402) setErroServidor(`${MSG_PLANO}. ${EXPLICACAO_PLANO}`);
+      else if (status === 403) setErroServidor(MSG_SEM_PERMISSAO_SALVAR);
+      else if (status === 404) setErroServidor(MSG_SUMIU);
+      else if (status === 400) setErroServidor(mensagemDeErro(erro, 'Confira os dados da receita.'));
+      else setErroServidor(MSG_FALHA_SALVAR);
     } finally {
-      enviandoRef.current = false;
-      setEnviando(false);
+      setSalvando(false);
     }
   };
 
-  /** Sair pelos botões da tela: com dados não salvos, pede confirmação antes. */
-  const sairDaTela = (destino: string) => {
-    if (!sujo) {
-      navigate(destino);
-      return;
-    }
-    void confirmar({
-      variant: 'danger',
-      title: 'Sair sem salvar?',
-      message: 'As alterações desta receita ainda não foram salvas. Se você sair agora, elas se perdem.',
-      confirmText: 'Sair sem salvar',
-      cancelText: 'Continuar editando',
-    }).then((ok) => {
-      if (ok) navigate(destino);
-    });
-  };
-
-  const tentarCarregarDeNovo = () => {
-    setEstado('carregando');
-    setRecargaCarga((n) => n + 1);
-  };
-
-  // ---- Renderização -----------------------------------------------------------------------
-
-  if (novo && !podeEscrever) {
-    return (
-      <section aria-labelledby="titulo-sem-permissao" className="max-w-lg mx-auto bg-surface rounded-card border border-border-subtle p-8 text-center space-y-4">
-        <h1 id="titulo-sem-permissao" className="text-2xl font-black text-text-main">Nova receita</h1>
-        <p className="text-sm text-text-main">{MSG_SEM_PERMISSAO_CRIAR}</p>
-        <Link to="/receitas" className={`${CLASSE_BOTAO_PRIMARIO} inline-flex items-center`}>Voltar às receitas</Link>
-      </section>
-    );
-  }
-
-  const cabecalho = (
-    <header className="space-y-2 min-w-0">
-      <Link
-        to="/receitas"
-        onClick={(evento) => {
-          evento.preventDefault();
-          sairDaTela('/receitas');
-        }}
-        className="inline-flex min-h-11 items-center gap-2 text-sm font-bold text-text-main"
-      >
-        <ArrowLeft size={18} aria-hidden="true" />
-        Voltar às receitas
-      </Link>
-      <h1 className="text-2xl md:text-3xl font-black tracking-tight text-text-main break-words">{titulo}</h1>
-    </header>
-  );
-
-  if (estado === 'carregando') {
-    return (
-      <div className="space-y-6">
-        {cabecalho}
-        <SkeletonList count={3} />
-      </div>
-    );
-  }
-
-  if (estado === 'nao_encontrada') {
-    return (
-      <div className="space-y-6">
-        {cabecalho}
-        <section className="bg-surface rounded-card border border-border-subtle p-6 space-y-3">
-          <p role="alert" className="text-sm font-bold text-text-main">{MSG_NAO_ENCONTRADA}</p>
-          <Link to="/receitas" className={`${CLASSE_BOTAO} inline-flex items-center`}>Voltar à lista</Link>
-        </section>
-      </div>
-    );
-  }
-
-  if (estado === 'erro') {
-    return (
-      <div className="space-y-6">
-        {cabecalho}
-        <section className="bg-surface rounded-card border border-border-subtle p-6 space-y-3">
-          <p role="alert" className="text-sm font-bold text-text-main">{MSG_FALHA_CARREGAR}</p>
-          <button type="button" onClick={tentarCarregarDeNovo} className={CLASSE_BOTAO}>Tentar de novo</button>
-        </section>
-      </div>
-    );
-  }
 
   return (
-    <div className="space-y-6 min-w-0">
-      {cabecalho}
-      {!podeEscrever && (
-        <p role="status" className={CLASSE_AJUDA}>
-          Você pode consultar esta receita. Só o dono ou o gerente altera receitas.
+    <form onSubmit={salvar} noValidate className="space-y-5">
+      {erroServidor && <p role="alert" className="rounded-card border-2 border-danger bg-surface p-3 text-sm font-bold text-text-main">{erroServidor}</p>}
+      {erros.geral && <p role="alert" className="rounded-card border-2 border-danger bg-surface p-3 text-sm font-bold text-text-main">{erros.geral}</p>}
+      {!config.configurado && (
+        <p role="status" className="rounded-card border-2 border-dourado bg-creme-claro p-3 text-sm font-bold text-vinho-escuro">
+          Preencha <Link to="/custos" className="underline">Custos e taxas</Link> para o custo incluir o valor da sua hora e o gás, luz e água.
         </p>
       )}
 
-      <div className="md:grid md:grid-cols-[minmax(0,1fr)_340px] md:gap-6 md:items-start min-w-0">
-        <form onSubmit={salvar} noValidate aria-label="Receita" className="space-y-6 min-w-0 pb-44 md:pb-0">
-          {erroGeral && <p role="alert" className="text-sm font-bold text-danger">{erroGeral}</p>}
-          {bloqueioPlano && (
-            <div className="rounded-card border border-danger p-4 space-y-2">
-              <p role="alert" className="font-black text-danger">{MSG_PLANO}</p>
-              <p className="text-sm text-text-main">{EXPLICACAO_PLANO}</p>
-              {explicaPlanos ? (
-                <p className="text-sm text-text-main">{EXPLICACAO_VER_PLANOS}</p>
-              ) : (
-                <button type="button" onClick={() => setExplicaPlanos(true)} className={CLASSE_BOTAO}>
-                  Ver planos
-                </button>
-              )}
-            </div>
-          )}
-
-          <fieldset disabled={!podeEscrever} className="space-y-6 min-w-0">
-            <section aria-labelledby="secao-dados" className={CLASSE_SECAO}>
-              <h2 id="secao-dados" className="text-xl font-black text-text-main">Dados</h2>
-              <div className="grid gap-4 sm:grid-cols-2 min-w-0">
-                <div className="sm:col-span-2">
-                  <CampoTexto
-                    id="receita-nome"
-                    rotulo="Nome da receita"
-                    valor={campos.nome}
-                    onChange={alterarTexto('nome')}
-                    erro={erros['receita-nome']}
-                  />
-                </div>
-                <CampoTexto
-                  id="receita-rendimento"
-                  rotulo="Rendimento (quantas unidades rende)"
-                  valor={campos.rendimento}
-                  onChange={alterarTexto('rendimento')}
-                  erro={erros['receita-rendimento']}
-                  ajuda="Ex.: 25 trufas. Use vírgula ou ponto para fração."
-                  inputMode="decimal"
-                />
-                <CampoTexto
-                  id="receita-peso"
-                  rotulo="Peso por unidade (g), opcional"
-                  valor={campos.peso}
-                  onChange={alterarTexto('peso')}
-                  erro={erros['receita-peso']}
-                  ajuda="Use só se quiser conferir o peso de cada unidade."
-                  inputMode="decimal"
-                />
-              </div>
-            </section>
-
-            <SecaoIngredientes
-              linhas={campos.ingredientes}
-              erros={erros}
-              desabilitado={!podeEscrever}
-              aviso={avisoIngredientes}
-              limiteAtingido={campos.ingredientes.length >= MAX_ITENS}
-              onEscolher={escolherInsumo}
-              onTrocar={trocarInsumo}
-              onAlterar={alterarIngrediente}
-              onAdicionar={adicionarIngrediente}
-              onRemover={removerIngrediente}
-            />
-
-            <section aria-labelledby="secao-tempo" className={CLASSE_SECAO}>
-              <h2 id="secao-tempo" className="text-xl font-black text-text-main">Tempo e custos</h2>
-              <div className="grid gap-4 sm:grid-cols-2 min-w-0">
-                <CampoTexto
-                  id="receita-horas"
-                  rotulo="Horas de preparo"
-                  valor={campos.horas}
-                  onChange={alterarTexto('horas')}
-                  erro={erros['receita-horas']}
-                  inputMode="numeric"
-                />
-                <CampoTexto
-                  id="receita-minutos"
-                  rotulo="Minutos de preparo (0 a 59)"
-                  valor={campos.minutos}
-                  onChange={alterarTexto('minutos')}
-                  erro={erros['receita-minutos']}
-                  inputMode="numeric"
-                />
-                <CampoReais
-                  id="receita-valor-hora"
-                  rotulo="Valor da sua hora (R$)"
-                  digitos={campos.valorHoraDigitos}
-                  onDigitos={alterarDigitos('valorHoraDigitos')}
-                  ajuda="Digite só os números: 1500 vira 15,00."
-                />
-                <CampoTexto
-                  id="receita-indiretos"
-                  rotulo="Custos indiretos (%)"
-                  valor={campos.indiretos}
-                  onChange={alterarTexto('indiretos')}
-                  erro={erros['receita-indiretos']}
-                  ajuda="Luz, gás, água e aluguel, em % sobre ingredientes e mão de obra."
-                  inputMode="decimal"
-                />
-                <CampoReais
-                  id="receita-embalagem"
-                  rotulo="Embalagem por unidade (R$)"
-                  digitos={campos.embalagemDigitos}
-                  onDigitos={alterarDigitos('embalagemDigitos')}
-                  ajuda="Pote, caixa ou papel de cada unidade."
-                />
-              </div>
-            </section>
-
-            <section aria-labelledby="secao-preco" className={CLASSE_SECAO}>
-              <h2 id="secao-preco" className="text-xl font-black text-text-main">Preço</h2>
-              <CampoTexto
-                id="receita-markup"
-                rotulo="Markup (%)"
-                valor={campos.markup}
-                onChange={alterarTexto('markup')}
-                erro={erros['receita-markup']}
-                ajuda="Quanto o preço sobe em cima do custo. Ex.: 100 dobra o custo de cada unidade."
-                inputMode="decimal"
-              />
-            </section>
-
-            <SecaoOpcoes
-              linhas={campos.opcoes}
-              erros={erros}
-              desabilitado={!podeEscrever}
-              aviso={avisoOpcoes}
-              onAlterar={alterarOpcao}
-              onAdicionar={adicionarOpcao}
-              onRemover={removerOpcao}
-            />
-          </fieldset>
-
-          {podeEscrever && (
-            <div className="flex flex-col sm:flex-row gap-3 sm:justify-end">
-              <button type="button" onClick={() => sairDaTela('/receitas')} className={CLASSE_BOTAO}>
-                Cancelar
-              </button>
-              <button type="submit" disabled={enviando} className={CLASSE_BOTAO_PRIMARIO}>
-                {enviando ? 'Salvando...' : 'Salvar receita'}
-              </button>
-            </div>
-          )}
-        </form>
-
-        <PainelFicha
-          previa={previa}
-          recolhido={recolhido}
-          onAlternar={() => setRecolhido((atual) => !atual)}
-          onTentarDeNovo={() => setTentativa((atual) => atual + 1)}
+      <CartaoMarca className="space-y-4">
+        <CampoPilula
+          id="receita-nome"
+          rotulo="Nome da receita"
+          rotuloVisivel
+          placeholder="Ex.: Dindin de Ninho"
+          autoComplete="off"
+          value={campos.nome}
+          disabled={!podeEscrever}
+          erro={erros.nome}
+          onChange={(e) => atualizar({ nome: e.target.value })}
         />
+        <div className="space-y-1.5">
+          <label htmlFor="receita-categoria" className="block px-4 text-sm font-bold text-text-main">Categoria</label>
+          <select
+            id="receita-categoria"
+            value={campos.categoria}
+            disabled={!podeEscrever}
+            onChange={(e) => atualizar({ categoria: e.target.value })}
+            className="min-h-12 w-full rounded-pilula border-2 border-coral-claro bg-surface px-4 text-base text-text-main outline-none focus:border-vinho"
+          >
+            {CATEGORIAS.map((c) => (
+              <option key={c} value={c}>{c}</option>
+            ))}
+            {!CATEGORIAS.some((c) => c === campos.categoria) && <option value={campos.categoria}>{campos.categoria}</option>}
+          </select>
+        </div>
+        <CampoPilula
+          id="receita-rendimento"
+          rotulo="Rende quantas unidades"
+          rotuloVisivel
+          inputMode="decimal"
+          placeholder="Ex.: 20"
+          autoComplete="off"
+          value={campos.rendimento}
+          disabled={!podeEscrever}
+          erro={erros.rendimento}
+          onChange={(e) => atualizar({ rendimento: e.target.value })}
+        />
+        <div className="grid grid-cols-2 items-end gap-3">
+          <CampoPilula
+            id="receita-tempo"
+            rotulo="Tempo de trabalho (min)"
+            rotuloVisivel
+            inputMode="numeric"
+            placeholder="Ex.: 90"
+            autoComplete="off"
+            value={campos.tempoMinutos}
+            disabled={!podeEscrever}
+            erro={erros.tempo}
+            onChange={(e) => atualizar({ tempoMinutos: e.target.value.replace(/\D/g, '').slice(0, 5) })}
+          />
+          <CampoPilula
+            id="receita-validade"
+            rotulo="Validade (dias)"
+            rotuloVisivel
+            inputMode="numeric"
+            placeholder="Ex.: 60"
+            autoComplete="off"
+            value={campos.validadeDias}
+            disabled={!podeEscrever}
+            erro={erros.validade}
+            onChange={(e) => atualizar({ validadeDias: e.target.value.replace(/\D/g, '').slice(0, 4) })}
+          />
+        </div>
+      </CartaoMarca>
+
+      <CartaoMarca className="space-y-5">
+        <LinhasItens
+          titulo="Ingredientes"
+          tipo="ingrediente"
+          linhas={campos.ingredientes}
+          opcoes={ingredientesDisponiveis}
+          erros={erros.linhas}
+          disabled={!podeEscrever}
+          onMudar={(ingredientes) => atualizar({ ingredientes })}
+          onNova={() => novaLinha()}
+        />
+        <LinhasItens
+          titulo="Embalagens (por unidade)"
+          tipo="embalagem"
+          linhas={campos.embalagens}
+          opcoes={embalagensDisponiveis}
+          erros={erros.linhas}
+          disabled={!podeEscrever}
+          onMudar={(embalagens) => atualizar({ embalagens })}
+          onNova={() => novaLinha({ quantidade: '1', unidade: 'un' })}
+        />
+      </CartaoMarca>
+
+      <FichaVivo
+        ficha={previa?.ficha ?? null}
+        alergenos={previa?.alergenos ?? []}
+        atualizando={chavePrevia !== '' && previa?.chave !== chavePrevia && previa?.chave !== ''}
+      />
+
+      <div className="space-y-3">
+        {podeEscrever && (
+          <BotaoPilula type="submit" carregando={salvando} textoCarregando="Salvando...">
+            {receita ? 'Salvar receita' : 'Criar receita'}
+          </BotaoPilula>
+        )}
+        {receita && podeEscrever && (
+          <BotaoPilula to={`/sabores/novo?receita=${receita.id}`} variante="dourada">Criar sabor com esta receita</BotaoPilula>
+        )}
+        <BotaoPilula to="/receitas" variante="secundaria" seta={false}>Voltar para as receitas</BotaoPilula>
       </div>
+    </form>
+  );
+};
+
+const EditorReceita: React.FC = () => {
+  const { id } = useParams();
+  const { papel } = useCasca();
+  const idReceita = id ? Number(id) : null;
+  const [carregado, setCarregado] = useState<Carregado | null>(null);
+  const [erro, setErro] = useState<string | null>(null);
+  const [tentativa, setTentativa] = useState(0);
+
+  useEffect(() => {
+    const controle = new AbortController();
+    const { signal } = controle;
+    (async () => {
+      const [despensa, config, receita] = await Promise.all([
+        listarDespensa(signal),
+        buscarConfig(signal).catch(() => CONFIG_PADRAO),
+        idReceita === null ? Promise.resolve(null) : buscarReceita(idReceita, signal),
+      ]);
+      setCarregado({ receita, despensa, config });
+      setErro(null);
+    })().catch((e) => {
+      if (!signal.aborted) setErro(statusDoErro(e) === 404 ? MSG_SUMIU : MSG_FALHA_CARREGAR);
+    });
+    return () => controle.abort();
+  }, [idReceita, tentativa]);
+
+  return (
+    <div className="space-y-5">
+      <header className="space-y-1">
+        <TituloMarca>{idReceita === null ? 'Nova receita' : (carregado?.receita?.nome ?? 'Receita')}</TituloMarca>
+        <p className="text-sm text-text-muted">Ingredientes, embalagem e tempo: o sistema calcula o custo de cada unidade.</p>
+      </header>
+      {erro && (
+        <CartaoMarca className="space-y-3">
+          <p role="alert" className="text-sm font-bold text-text-main">{erro}</p>
+          <BotaoPilula variante="secundaria" seta={false} onClick={() => setTentativa((t) => t + 1)}>Tentar de novo</BotaoPilula>
+        </CartaoMarca>
+      )}
+      {carregado === null && !erro && <SkeletonList count={3} />}
+      {carregado && <Formulario key={carregado.receita?.id ?? 'nova'} {...carregado} podeEscrever={papel === 'owner' || papel === 'manager'} />}
     </div>
   );
 };

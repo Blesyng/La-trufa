@@ -14,7 +14,10 @@ import {
   milesimosDeNumero,
   normalizarDigitosPreco,
 } from '../../../utils/entradaNumerica';
-import { atualizarInsumo, criarInsumo, statusDoErro, type Insumo } from '../api';
+import { atualizarInsumo, criarInsumo, lancarEstoque, statusDoErro, type Insumo } from '../api';
+import { BotaoPilula } from '../../../componentes/marca';
+import { fatorParaBase } from '../dominio';
+import { milesimosParaTexto } from '../../../utils/entradaNumerica';
 import { MSG_NOME_EM_USO, mensagemDeFalhaAoSalvar } from '../mensagens';
 import { validarInsumo, type CampoErro, type CamposInsumo, type ErrosInsumo } from '../validacao';
 
@@ -27,12 +30,13 @@ const IDS: Record<CampoErro, string> = {
   quantidade: 'insumo-quantidade',
   preco: 'insumo-preco',
   estoque: 'insumo-estoque-quantidade',
+  atual: 'insumo-estoque-atual',
 };
-const ORDEM_CAMPOS: readonly CampoErro[] = ['nome', 'quantidade', 'preco', 'estoque'];
+const ORDEM_CAMPOS: readonly CampoErro[] = ['nome', 'quantidade', 'preco', 'atual', 'estoque'];
 const TODAS_UNIDADES: readonly UnidadeEmbalagem[] = ['g', 'kg', 'ml', 'L', 'un'];
 
-const CLASSE_CAMPO = 'w-full min-h-11 px-4 rounded-button border border-border-subtle bg-background text-text-main';
-const CLASSE_ROTULO = 'block text-sm font-bold text-text-main';
+const CLASSE_CAMPO = 'w-full min-h-12 px-4 rounded-pilula border-2 border-coral-claro bg-surface text-text-main focus:border-vinho outline-none';
+const CLASSE_ROTULO = 'block px-2 text-sm font-bold text-text-main';
 const CLASSE_AJUDA = 'text-xs text-text-muted';
 const CLASSE_ERRO = 'text-sm font-bold text-danger';
 
@@ -40,6 +44,8 @@ function camposIniciais(insumo: Insumo | null): CamposInsumo {
   if (insumo === null) {
     return {
       nome: '',
+      tipo: 'ingrediente',
+      quantidadeAtual: '',
       quantidadeEmbalagem: '',
       unidadeEmbalagem: 'g',
       precoDigitos: '',
@@ -52,14 +58,18 @@ function camposIniciais(insumo: Insumo | null): CamposInsumo {
   const embalagem = exibirQuantidadeBase(milesimosDeNumero(insumo.tamanho_embalagem_base), insumo.unidade_base);
   const minimo = milesimosDeNumero(insumo.estoque_minimo_base);
   const estoque = minimo === 0n ? null : exibirQuantidadeBase(minimo, insumo.unidade_base);
+  const unidadeEstoque = estoque ? estoque.unidade : UNIDADES_POR_FAMILIA[familiaDaUnidade(embalagem.unidade)][0];
+  const saldoNaUnidade = (milesimosDeNumero(insumo.saldo_base) * 1000n) / (1000n * fatorParaBase(unidadeEstoque));
   return {
     nome: insumo.nome,
+    tipo: insumo.tipo,
+    quantidadeAtual: insumo.saldo_base === 0 ? '' : milesimosParaTexto(saldoNaUnidade),
     quantidadeEmbalagem: embalagem.valor,
     unidadeEmbalagem: embalagem.unidade,
     precoDigitos: String(insumo.preco_embalagem_centavos),
     alergenos: [...insumo.alergenos],
     quantidadeEstoque: estoque ? estoque.valor : '',
-    unidadeEstoque: estoque ? estoque.unidade : UNIDADES_POR_FAMILIA[familiaDaUnidade(embalagem.unidade)][0],
+    unidadeEstoque,
   };
 }
 
@@ -143,6 +153,19 @@ const FormularioInsumo: React.FC<PropsFormulario> = ({ insumo, onSalvo, onCancel
     setEnviando(true);
     try {
       const salvo = insumo ? await atualizarInsumo(insumo.id, resultado.corpo) : await criarInsumo(resultado.corpo);
+      if (resultado.atualMilesimos !== null) {
+        // Estoque atual = contagem da Camila: vira um movimento no livro de estoque (entrada ou ajuste).
+        const desejado = resultado.atualMilesimos * fatorParaBase(campos.unidadeEstoque);
+        const atual = insumo ? milesimosDeNumero(insumo.saldo_base) : 0n;
+        const diferenca = desejado - atual;
+        if (diferenca !== 0n) {
+          const quantidade = milesimosParaTexto(diferenca < 0n ? -diferenca : diferenca, '.');
+          const unidade = unidadeBaseDe(campos.unidadeEmbalagem);
+          await lancarEstoque(salvo.id, diferenca > 0n && !insumo
+            ? { tipo: 'entrada', quantidade, unidade }
+            : { tipo: 'ajuste', quantidade, unidade, sentido: diferenca > 0n ? 'acrescimo' : 'reducao', motivo: 'Contagem na despensa' });
+        }
+      }
       onSalvo(salvo, insumo === null);
     } catch (erro) {
       const status = statusDoErro(erro);
@@ -164,13 +187,40 @@ const FormularioInsumo: React.FC<PropsFormulario> = ({ insumo, onSalvo, onCancel
 
   return (
     <form onSubmit={enviar} noValidate className="p-6 md:p-8 space-y-6">
-      <h2 className="text-xl font-black text-text-main">{edicao ? 'Editar insumo' : 'Novo insumo'}</h2>
+      <h2 className="font-marca text-2xl text-titulo">{edicao ? 'Editar item' : 'Novo item da despensa'}</h2>
+
+      <fieldset className="space-y-2">
+        <legend className={CLASSE_ROTULO}>O que é?</legend>
+        <div className="grid grid-cols-2 gap-2">
+          {([['ingrediente', 'Ingrediente'], ['embalagem', 'Embalagem']] as const).map(([valor, rotulo]) => (
+            <label
+              key={valor}
+              className={`flex min-h-12 cursor-pointer items-center justify-center rounded-pilula border-2 px-4 text-sm font-bold ${
+                campos.tipo === valor ? 'border-vinho bg-vinho text-white' : 'border-coral-claro bg-surface text-text-main'
+              }`}
+            >
+              <input
+                type="radio"
+                name="insumo-tipo"
+                value={valor}
+                checked={campos.tipo === valor}
+                onChange={() => setCampos((atuais) => ({ ...atuais, tipo: valor }))}
+                className="sr-only"
+              />
+              {rotulo}
+            </label>
+          ))}
+        </div>
+        {campos.tipo === 'embalagem' && (
+          <p className={CLASSE_AJUDA}>Saquinho, palito, adesivo, caixa: o custo entra por unidade produzida.</p>
+        )}
+      </fieldset>
 
       {erroGeral && <p role="alert" className={CLASSE_ERRO}>{erroGeral}</p>}
       {aviso && <p role="status" className="text-sm font-bold text-text-main">{aviso}</p>}
 
       <div className="space-y-1">
-        <label htmlFor={IDS.nome} className={CLASSE_ROTULO}>Nome do insumo</label>
+        <label htmlFor={IDS.nome} className={CLASSE_ROTULO}>Nome do item</label>
         <input
           id={IDS.nome}
           type="text"
@@ -252,7 +302,7 @@ const FormularioInsumo: React.FC<PropsFormulario> = ({ insumo, onSalvo, onCancel
 
       <div
         aria-live="polite"
-        className="rounded-button border border-border-subtle bg-background p-4 space-y-1"
+        className="rounded-card border border-border-subtle bg-creme-claro p-4 space-y-1 text-vinho-escuro"
       >
         {previa ? (
           <p className="text-sm font-bold text-text-main">Custo por unidade: {previa}</p>
@@ -283,10 +333,29 @@ const FormularioInsumo: React.FC<PropsFormulario> = ({ insumo, onSalvo, onCancel
       </fieldset>
 
       <fieldset className="space-y-2">
-        <legend className={CLASSE_ROTULO}>Estoque mínimo (opcional)</legend>
+        <legend className={CLASSE_ROTULO}>Estoque (opcional)</legend>
+        <div className="space-y-1">
+          <label htmlFor={IDS.atual} className="block px-2 text-sm font-bold text-text-main">Quanto tem agora</label>
+          <input
+            id={IDS.atual}
+            type="text"
+            inputMode="decimal"
+            autoComplete="off"
+            value={campos.quantidadeAtual}
+            onChange={(e) => {
+              const { value } = e.target;
+              setCampos((atuais) => ({ ...atuais, quantidadeAtual: value }));
+              limparErro('atual');
+            }}
+            aria-invalid={erros.atual ? true : undefined}
+            className={CLASSE_CAMPO}
+          />
+          {erros.atual && <p role="alert" className={CLASSE_ERRO}>{erros.atual}</p>}
+          <p className={CLASSE_AJUDA}>Na mesma unidade do mínimo abaixo. Deixe vazio para não mexer no estoque.</p>
+        </div>
         <div className="flex flex-col sm:flex-row gap-3">
           <div className="flex-1 space-y-1">
-            <label htmlFor={IDS.estoque} className="block text-sm font-bold text-text-main">Quantidade mínima</label>
+            <label htmlFor={IDS.estoque} className="block px-2 text-sm font-bold text-text-main">Quantidade mínima</label>
             <input
               id={IDS.estoque}
               type="text"
@@ -323,21 +392,13 @@ const FormularioInsumo: React.FC<PropsFormulario> = ({ insumo, onSalvo, onCancel
         {erros.estoque && <p id={`${IDS.estoque}-erro`} role="alert" className={CLASSE_ERRO}>{erros.estoque}</p>}
       </fieldset>
 
-      <div className="flex flex-col sm:flex-row gap-3 justify-end">
-        <button
-          type="button"
-          onClick={onCancelar}
-          className="min-h-11 px-5 rounded-button border border-border-subtle text-text-main font-bold"
-        >
+      <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+        <BotaoPilula type="button" variante="secundaria" seta={false} onClick={onCancelar}>
           Cancelar
-        </button>
-        <button
-          type="submit"
-          disabled={enviando}
-          className="min-h-11 px-5 rounded-button bg-primary text-primary-contrast font-bold disabled:opacity-60"
-        >
-          {enviando ? 'Salvando...' : edicao ? 'Salvar alterações' : 'Cadastrar insumo'}
-        </button>
+        </BotaoPilula>
+        <BotaoPilula type="submit" carregando={enviando} textoCarregando="Salvando...">
+          {edicao ? 'Salvar alterações' : 'Cadastrar item'}
+        </BotaoPilula>
       </div>
     </form>
   );

@@ -79,12 +79,15 @@ export function insumo(extra: Partial<Insumo> = {}): Insumo {
   return {
     id: 1,
     nome: 'Farinha de trigo',
+    tipo: 'ingrediente',
     unidade_base: 'g',
     tamanho_embalagem_base: 1500,
     preco_embalagem_centavos: 1250,
     custo_por_unidade_base: '0.8333',
     alergenos: ['trigo'],
     estoque_minimo_base: 500,
+    saldo_base: 2000,
+    estoque_baixo: false,
     ativo: true,
     created_at: '2026-01-01T10:00:00Z',
     updated_at: '2026-01-02T10:00:00Z',
@@ -125,7 +128,7 @@ export function prepararTela(roteiro: Roteiro, desktop = false): Chamada[] {
   prepararAmbiente();
   definirDesktop(desktop);
   const registro = instalarApi(roteiro);
-  renderizarCasca({ rotas: rotasInsumos, rota: '/insumos' });
+  renderizarCasca({ rotas: rotasInsumos, rota: '/despensa' });
   return registro;
 }
 

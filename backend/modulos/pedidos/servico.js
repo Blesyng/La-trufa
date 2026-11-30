@@ -37,9 +37,10 @@ const TIPOS_ENTREGA = Object.freeze(['retirada', 'entrega']);
 
 const CAMPOS_PEDIDO = Object.freeze([
   'customer_id', 'customer_address_id', 'canal', 'tipo_entrega', 'entrega_em',
-  'observacoes', 'desconto', 'sinal_percentual', 'itens',
+  'observacoes', 'desconto', 'sinal_percentual', 'itens', 'codigo_externo',
 ]);
-const CAMPOS_ITEM = Object.freeze(['product_id', 'quantidade', 'opcoes']);
+// preco_praticado: preço por unidade realmente cobrado (texto em reais), ex.: o preço da 99Food.
+const CAMPOS_ITEM = Object.freeze(['product_id', 'quantidade', 'opcoes', 'preco_praticado']);
 const CAMPOS_EDICAO = Object.freeze(['entrega_em', 'observacoes', 'desconto', 'sinal_percentual']);
 // Campos de preço, custo, total e status: recusados com mensagem própria (nunca gravados).
 const CAMPOS_DO_SERVIDOR = Object.freeze([
@@ -86,6 +87,9 @@ const MSG_ENCOMENDA_SEM_DATA = 'Encomenda exige data e hora de entrega.';
 const MSG_ANTECEDENCIA = 'Prazo insuficiente para esta encomenda.';
 const MSG_DESCONTO = 'Desconto inválido: informe em reais como texto, sem passar do subtotal.';
 const MSG_SINAL = 'Sinal inválido: informe um percentual de 0 a 100.';
+const MSG_PRECO_PRATICADO = 'Preço praticado inválido: informe em reais como texto (ex.: "6,50"), só em vendas de balcão, WhatsApp, 99Food, iFood ou manual.';
+const MSG_CODIGO_EXTERNO = 'Número do pedido externo inválido: use texto de até 60 caracteres.';
+const MAX_CODIGO_EXTERNO = 60;
 const MSG_OBSERVACOES = 'Observações inválidas: use texto de até 1000 caracteres.';
 const MSG_PERMISSAO = 'Permissão insuficiente';
 const MSG_SEM_CAMPOS = 'Nada para alterar.';
@@ -224,6 +228,23 @@ function sinalExigido(totalCentavos, sinalPercentual) {
   return Number((numerador + denominador - 1n) / denominador);
 }
 
+/** Nº do pedido no app de origem (ex.: 99Food). Ausente/vazio = null. */
+function parseCodigoExterno(valor) {
+  if (valor === undefined || valor === null) return null;
+  if (typeof valor !== 'string') throw regraDeNegocio(MSG_CODIGO_EXTERNO);
+  const texto = valor.trim();
+  if (texto.length > MAX_CODIGO_EXTERNO) throw regraDeNegocio(MSG_CODIGO_EXTERNO);
+  return texto === '' ? null : texto;
+}
+
+/** Preço por unidade cobrado de fato (reais, texto). Ausente/null = usa o preço do produto. */
+function parsePrecoPraticado(valor) {
+  if (valor === undefined || valor === null) return null;
+  const centavos = typeof valor === 'string' ? precoParaCentavos(valor) : null;
+  if (centavos === null) throw regraDeNegocio(MSG_PRECO_PRATICADO);
+  return centavos;
+}
+
 function parseQuantidade(valor) {
   let n = NaN;
   if (typeof valor === 'number') n = valor;
@@ -253,6 +274,7 @@ function parseItens(lista) {
       productId,
       quantidade: parseQuantidade(item.quantidade),
       opcaoIds: parseOpcoes(item.opcoes),
+      precoPraticado: parsePrecoPraticado(item.preco_praticado),
     };
   });
 }
@@ -476,7 +498,7 @@ function clienteDaLinha(linha) {
 const COLUNAS_PEDIDO_SQL = `o.id, o.numero, o.canal, o.status, o.tipo_entrega, o.entrega_em, o.observacoes,
   o.customer_id, o.customer_address_id, o.subtotal_centavos, o.desconto_centavos, o.total_centavos,
   o.sinal_percentual, o.sinal_exigido_centavos, o.pago_centavos, o.custo_total_centavos,
-  o.cancelado_motivo, o.criado_por, o.created_at, o.updated_at,
+  o.cancelado_motivo, o.codigo_externo, o.criado_por, o.created_at, o.updated_at,
   c.nome AS cliente_nome, c.anonimizado_em AS cliente_anonimizado_em`;
 
 const JOIN_CLIENTE_SQL = `LEFT JOIN customers c ON c.id = o.customer_id AND c.organization_id = o.organization_id`;
@@ -558,6 +580,7 @@ async function montarPedido(q, organizationId, id) {
     lucro_centavos: total - custoTotal,
     custo_conhecido: itensSaida.every((i) => i.custo_conhecido),
     cancelado_motivo: pedido.cancelado_motivo,
+    codigo_externo: pedido.codigo_externo,
     created_at: pedido.created_at,
     updated_at: pedido.updated_at,
     itens: itensSaida,
@@ -603,7 +626,12 @@ async function criarPedido(pool, organizationId, corpo, { usuarioId = null, pape
     desconto: parseDesconto(obj.desconto),
     sinal: parseSinal(obj.sinal_percentual),
     itens: parseItens(obj.itens),
+    codigoExterno: parseCodigoExterno(obj.codigo_externo),
   };
+  // A loja pública nunca define preço: o preço praticado é de venda lançada pela dona.
+  if (entrada.canal === 'loja' && entrada.itens.some((i) => i.precoPraticado !== null)) {
+    throw regraDeNegocio(MSG_PRECO_PRATICADO);
+  }
 
   return emTransacao(pool, async (cliente) => {
     await validarCliente(cliente, organizationId, entrada);
@@ -616,7 +644,7 @@ async function criarPedido(pool, organizationId, corpo, { usuarioId = null, pape
       const produto = produtos.get(item.productId);
       const opcoes = opcoesDoItem(item, produto, mapaOpcoes);
       const valores = calcularLinha({
-        precoProduto: Number(produto.preco_centavos),
+        precoProduto: item.precoPraticado ?? Number(produto.preco_centavos),
         opcoes,
         quantidade: item.quantidade,
         cu: cus.get(item.productId),
@@ -639,13 +667,14 @@ async function criarPedido(pool, organizationId, corpo, { usuarioId = null, pape
       `INSERT INTO orders
          (organization_id, numero, customer_id, customer_address_id, canal, status, tipo_entrega,
           entrega_em, observacoes, subtotal_centavos, desconto_centavos, total_centavos,
-          sinal_percentual, sinal_exigido_centavos, pago_centavos, custo_total_centavos, criado_por)
-       VALUES ($1, $2, $3, $4, $5, 'recebido', $6, $7, $8, $9, $10, $11, $12, $13, 0, $14, $15)
+          sinal_percentual, sinal_exigido_centavos, pago_centavos, custo_total_centavos, criado_por,
+          codigo_externo)
+       VALUES ($1, $2, $3, $4, $5, 'recebido', $6, $7, $8, $9, $10, $11, $12, $13, 0, $14, $15, $16)
        RETURNING id`,
       [
         organizationId, numero, entrada.clienteId, entrada.enderecoId, entrada.canal, entrada.tipoEntrega,
         entrada.entregaEm, entrada.observacoes, subtotal, entrada.desconto, total, entrada.sinal,
-        exigido, custoTotal, usuarioId,
+        exigido, custoTotal, usuarioId, entrada.codigoExterno,
       ]
     );
     const pedidoId = Number(rows[0].id);
@@ -762,7 +791,7 @@ async function listarPedidos(pool, organizationId, consulta) {
   const ordenacao = `${ORDENACOES[consulta.ordem]} ${consulta.direcao === 'asc' ? 'ASC' : 'DESC'} NULLS LAST, o.id DESC`;
   const { rows } = await pool.query(
     `SELECT o.id, o.numero, o.canal, o.status, o.tipo_entrega, o.entrega_em, o.customer_id,
-            o.total_centavos, o.desconto_centavos, o.pago_centavos, o.created_at,
+            o.total_centavos, o.desconto_centavos, o.pago_centavos, o.sinal_exigido_centavos, o.codigo_externo, o.created_at,
             c.nome AS cliente_nome, c.anonimizado_em AS cliente_anonimizado_em
        FROM orders o ${JOIN_CLIENTE_SQL}
       WHERE ${filtro}
@@ -782,6 +811,8 @@ async function listarPedidos(pool, organizationId, consulta) {
       total_centavos: Number(l.total_centavos),
       desconto_centavos: Number(l.desconto_centavos),
       pago_centavos: Number(l.pago_centavos),
+      sinal_exigido_centavos: Number(l.sinal_exigido_centavos),
+      codigo_externo: l.codigo_externo,
       saldo_centavos: Number(l.total_centavos) - Number(l.pago_centavos),
       created_at: l.created_at,
     })),
@@ -1099,7 +1130,8 @@ function formatarFalta(milesimos) {
 
 /**
  * Necessidade de insumos do pedido, por (insumo, unidade da receita). Para cada item com produto
- * que tem receita: quantidade × (1 + perda%) × quantidade do item ÷ rendimento, em fração exata.
+ * que tem receita: quantidade × (1 + perda%) × quantidade do item ÷ rendimento, em fração exata
+ * (embalagem é por unidade: sem dividir pelo rendimento).
  * A soma é feita ANTES do arredondamento, que acontece uma vez por grupo, a 3 casas, na unidade
  * do recipe_item. Grupo que arredonda para zero não entra.
  */
@@ -1125,10 +1157,9 @@ async function necessidadesDoPedido(q, organizationId, pedidoId) {
       const usada = racional.decimal(String(ri.quantidade), 'Quantidade da receita');
       const perda = racional.decimal(String(ri.perda_percentual), 'Perda');
       const fator = racional.soma(racional.criar(1n), racional.divide(perda, racional.criar(100n)));
-      const necessaria = racional.divide(
-        racional.produto(usada, fator, racional.criar(BigInt(linha.quantidade))),
-        rendimento
-      );
+      const bruta = racional.produto(usada, fator, racional.criar(BigInt(linha.quantidade)));
+      // Embalagem é por unidade produzida (1 saquinho por dindin): não se divide pelo rendimento.
+      const necessaria = ri.tipo === 'embalagem' ? bruta : racional.divide(bruta, rendimento);
       const chave = `${ri.ingredient_id}|${ri.unidade}`;
       const atual = acumulado.get(chave) ?? {
         insumoId: Number(ri.ingredient_id),

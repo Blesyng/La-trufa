@@ -1,16 +1,18 @@
 import React from 'react';
+import { AlertTriangle, Package, Wheat } from 'lucide-react';
+import { CartaoMarca } from '../../../componentes/marca';
 import type { Insumo } from '../api';
 import { rotuloAlergeno } from '../dominio';
 import { custoPorUnidadeParaExibir, formatarEmbalagem } from '../formatacao';
 import { milesimosDeNumero } from '../../../utils/entradaNumerica';
 import { reaisDeCentavos } from '../../../utils/format';
 
-// Lista de insumos: tabela no desktop, cartões no celular. Os dois mostram as mesmas
-// informações. Alérgenos sempre como TEXTO (chips com nome), nunca só por cor.
+// Despensa em cartões (celular primeiro). Cada cartão mostra o que a Camila precisa decidir
+// rápido: quanto custa a embalagem, quanto sai por unidade e quanto ainda tem. Item com
+// "Estoque Baixo" (atual <= mínimo) ganha borda e selo de alerta, sempre com TEXTO, nunca só cor.
 
 interface PropsLista {
   itens: Insumo[];
-  desktop: boolean;
   /** Owner e manager veem as ações; staff só lê. */
   podeEscrever: boolean;
   /** Ids com alteração em andamento (botões desabilitados). */
@@ -19,162 +21,100 @@ interface PropsLista {
   onAlternarAtivo: (insumo: Insumo) => void;
 }
 
-interface DescricaoInsumo {
-  embalagem: string;
-  preco: string;
-  custo: string;
-  estoqueMinimo: string;
-  status: string;
+/** Quantidade em unidade base para texto: '500 g', '1,5 kg', '12 un'. */
+function textoEstoque(valorBase: number, insumo: Pick<Insumo, 'unidade_base'>): string {
+  return formatarEmbalagem(milesimosDeNumero(valorBase), insumo.unidade_base);
 }
 
-/** Textos prontos para exibir. Só formata o que a API devolveu; não recalcula custo. */
-function descreverInsumo(insumo: Insumo): DescricaoInsumo {
-  const minimo = milesimosDeNumero(insumo.estoque_minimo_base);
-  return {
-    embalagem: formatarEmbalagem(milesimosDeNumero(insumo.tamanho_embalagem_base), insumo.unidade_base),
-    preco: reaisDeCentavos(insumo.preco_embalagem_centavos),
-    custo: custoPorUnidadeParaExibir(insumo.custo_por_unidade_base, insumo.unidade_base),
-    estoqueMinimo: minimo === 0n
-      ? 'Não definido'
-      : formatarEmbalagem(minimo, insumo.unidade_base),
-    status: insumo.ativo ? 'Ativo' : 'Desativado',
-  };
-}
+const CLASSE_ACAO =
+  'min-h-12 flex-1 rounded-pilula border-2 border-coral-claro bg-surface px-4 text-sm font-bold text-text-main disabled:opacity-60';
 
-const ChipsAlergenos: React.FC<{ alergenos: string[] }> = ({ alergenos }) => {
-  if (alergenos.length === 0) return <span className="text-sm text-text-muted">Nenhum</span>;
-  return (
-    <ul aria-label="Alérgenos" className="flex flex-wrap gap-1.5">
-      {alergenos.map((chave) => (
-        <li
-          key={chave}
-          className="px-2.5 py-1 rounded-full border border-border-subtle bg-background text-xs font-bold text-text-main"
-        >
-          {rotuloAlergeno(chave)}
-        </li>
-      ))}
-    </ul>
-  );
-};
-
-const BotoesAcao: React.FC<{
-  insumo: Insumo;
-  ocupado: boolean;
-  onEditar: () => void;
-  onAlternar: () => void;
-  compacto?: boolean;
-}> = ({ insumo, ocupado, onEditar, onAlternar, compacto = false }) => (
-  <div className={compacto ? 'grid grid-cols-2 gap-2' : 'flex gap-2 justify-end'}>
-    <button
-      type="button"
-      onClick={onEditar}
-      disabled={ocupado}
-      aria-label={`Editar ${insumo.nome}`}
-      className="min-h-11 px-4 rounded-button border border-border-subtle text-text-main font-bold disabled:opacity-60"
-    >
-      Editar
-    </button>
-    <button
-      type="button"
-      onClick={onAlternar}
-      disabled={ocupado}
-      aria-label={`${insumo.ativo ? 'Desativar' : 'Reativar'} ${insumo.nome}`}
-      className="min-h-11 px-4 rounded-button border border-border-subtle text-text-main font-bold disabled:opacity-60"
-    >
-      {insumo.ativo ? 'Desativar' : 'Reativar'}
-    </button>
-  </div>
-);
-
-const TabelaInsumos: React.FC<PropsLista> = ({ itens, podeEscrever, pendentes, onEditar, onAlternarAtivo }) => (
-  <div className="overflow-x-auto bg-surface rounded-card border border-border-subtle">
-    <table className="w-full text-sm">
-      <caption className="sr-only">Insumos cadastrados</caption>
-      <thead className="text-left text-text-muted">
-        <tr>
-          <th scope="col" className="p-3 font-bold">Nome</th>
-          <th scope="col" className="p-3 font-bold">Embalagem</th>
-          <th scope="col" className="p-3 font-bold text-right">Preço da embalagem</th>
-          <th scope="col" className="p-3 font-bold text-right">Custo por unidade</th>
-          <th scope="col" className="p-3 font-bold">Alérgenos</th>
-          <th scope="col" className="p-3 font-bold text-right">Estoque mínimo</th>
-          <th scope="col" className="p-3 font-bold">Status</th>
-          {podeEscrever && <th scope="col" className="p-3 font-bold"><span className="sr-only">Ações</span></th>}
-        </tr>
-      </thead>
-      <tbody>
-        {itens.map((insumo) => {
-          const d = descreverInsumo(insumo);
-          return (
-            <tr key={insumo.id} className="border-t border-border-subtle align-middle">
-              <th scope="row" className="p-3 text-left font-black text-text-main">{insumo.nome}</th>
-              <td className="p-3 text-text-main">{d.embalagem}</td>
-              <td className="p-3 text-right text-text-main">{d.preco}</td>
-              <td className="p-3 text-right text-text-main">{d.custo}</td>
-              <td className="p-3"><ChipsAlergenos alergenos={insumo.alergenos} /></td>
-              <td className="p-3 text-right text-text-main">{d.estoqueMinimo}</td>
-              <td className="p-3 text-text-main">{d.status}</td>
-              {podeEscrever && (
-                <td className="p-3">
-                  <BotoesAcao
-                    insumo={insumo}
-                    ocupado={pendentes.includes(insumo.id)}
-                    onEditar={() => onEditar(insumo)}
-                    onAlternar={() => onAlternarAtivo(insumo)}
-                  />
-                </td>
-              )}
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
-  </div>
-);
-
-const CartoesInsumos: React.FC<PropsLista> = ({ itens, podeEscrever, pendentes, onEditar, onAlternarAtivo }) => (
+const ListaInsumos: React.FC<PropsLista> = ({ itens, podeEscrever, pendentes, onEditar, onAlternarAtivo }) => (
   <ul className="space-y-3">
     {itens.map((insumo) => {
-      const d = descreverInsumo(insumo);
+      const ocupado = pendentes.includes(insumo.id);
+      const Icone = insumo.tipo === 'embalagem' ? Package : Wheat;
+      const minimo = milesimosDeNumero(insumo.estoque_minimo_base);
       return (
-        <li
-          key={insumo.id}
-          className="bg-surface rounded-card border border-border-subtle p-4 space-y-3"
-        >
-          <div className="flex items-start justify-between gap-3">
-            <h2 className="text-lg font-black text-text-main break-words min-w-0">{insumo.nome}</h2>
-            <span className="shrink-0 text-xs font-bold text-text-muted">{d.status}</span>
-          </div>
-          <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
-            <dt className="text-text-muted">Embalagem</dt>
-            <dd className="text-right text-text-main">{d.embalagem}</dd>
-            <dt className="text-text-muted">Preço</dt>
-            <dd className="text-right text-text-main">{d.preco}</dd>
-            <dt className="text-text-muted">Custo por unidade</dt>
-            <dd className="text-right text-text-main">{d.custo}</dd>
-            <dt className="text-text-muted">Estoque mínimo</dt>
-            <dd className="text-right text-text-main">{d.estoqueMinimo}</dd>
-          </dl>
-          <div className="space-y-1">
-            <p className="text-sm text-text-muted">Alérgenos</p>
-            <ChipsAlergenos alergenos={insumo.alergenos} />
-          </div>
-          {podeEscrever && (
-            <BotoesAcao
-              insumo={insumo}
-              ocupado={pendentes.includes(insumo.id)}
-              onEditar={() => onEditar(insumo)}
-              onAlternar={() => onAlternarAtivo(insumo)}
-              compacto
-            />
-          )}
+        <li key={insumo.id}>
+          <CartaoMarca
+            como="article"
+            compacto
+            aria-label={insumo.nome}
+            className={`space-y-3 ${insumo.estoque_baixo ? 'border-2 border-danger' : ''} ${insumo.ativo ? '' : 'opacity-70'}`}
+          >
+            <div className="flex items-start gap-3">
+              <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-coral-claro text-vinho">
+                <Icone size={20} aria-hidden="true" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <h3 className="break-words text-base font-extrabold text-text-main">{insumo.nome}</h3>
+                <p className="text-xs font-bold text-text-muted">
+                  {insumo.tipo === 'embalagem' ? 'Embalagem' : 'Ingrediente'}
+                  {insumo.ativo ? '' : ' · Desativado'}
+                </p>
+              </div>
+              <p className="shrink-0 text-right text-base font-extrabold text-titulo">
+                {reaisDeCentavos(insumo.preco_embalagem_centavos)}
+                <span className="block text-xs font-semibold text-text-muted">
+                  {formatarEmbalagem(milesimosDeNumero(insumo.tamanho_embalagem_base), insumo.unidade_base)}
+                </span>
+              </p>
+            </div>
+
+            <dl className="grid grid-cols-2 gap-2 text-sm">
+              <div className="rounded-card bg-creme-claro px-3 py-2 text-vinho-escuro">
+                <dt className="text-xs font-bold">{insumo.tipo === 'embalagem' ? 'Custo por unidade' : 'Custo por unidade base'}</dt>
+                <dd className="font-extrabold">
+                  {custoPorUnidadeParaExibir(insumo.custo_por_unidade_base, insumo.unidade_base)}
+                </dd>
+              </div>
+              <div className="rounded-card bg-creme-claro px-3 py-2 text-vinho-escuro">
+                <dt className="text-xs font-bold">Em estoque</dt>
+                <dd className="font-extrabold">
+                  {textoEstoque(insumo.saldo_base, insumo)}
+                  {minimo > 0n && (
+                    <span className="block text-xs font-semibold">mín. {textoEstoque(insumo.estoque_minimo_base, insumo)}</span>
+                  )}
+                </dd>
+              </div>
+            </dl>
+
+            {insumo.estoque_baixo && (
+              <p
+                role="status"
+                className="inline-flex items-center gap-2 rounded-pilula bg-danger px-3 py-1.5 text-sm font-extrabold text-danger-contrast"
+              >
+                <AlertTriangle size={16} aria-hidden="true" />
+                <span>⚠️ Estoque Baixo</span>
+              </p>
+            )}
+
+            {insumo.alergenos.length > 0 && (
+              <ul aria-label="Alérgenos" className="flex flex-wrap gap-1.5">
+                {insumo.alergenos.map((chave) => (
+                  <li key={chave} className="rounded-full border border-border-subtle bg-background px-2.5 py-1 text-xs font-bold text-text-main">
+                    {rotuloAlergeno(chave)}
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {podeEscrever && (
+              <div className="flex gap-2">
+                <button type="button" disabled={ocupado} onClick={() => onEditar(insumo)} className={CLASSE_ACAO} aria-label={`Editar ${insumo.nome}`}>
+                  Editar
+                </button>
+                <button type="button" disabled={ocupado} onClick={() => onAlternarAtivo(insumo)} className={CLASSE_ACAO} aria-label={`${insumo.ativo ? 'Desativar' : 'Reativar'} ${insumo.nome}`}>
+                  {insumo.ativo ? 'Desativar' : 'Reativar'}
+                </button>
+              </div>
+            )}
+          </CartaoMarca>
         </li>
       );
     })}
   </ul>
 );
-
-const ListaInsumos: React.FC<PropsLista> = (props) =>
-  props.desktop ? <TabelaInsumos {...props} /> : <CartoesInsumos {...props} />;
 
 export default ListaInsumos;

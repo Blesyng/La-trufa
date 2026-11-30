@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { TituloMarca } from '../../../componentes/marca';
 import Modal from '../../../components/Modal';
 import { SkeletonList } from '../../../components/ui/Skeleton';
 import { useAuth } from '../../../context/AuthContextValue';
@@ -210,7 +211,7 @@ const Equipe: React.FC = () => {
   return (
     <div className="space-y-6">
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl md:text-3xl font-black tracking-tight text-text-main">Equipe</h1>
+        <TituloMarca>Equipe</TituloMarca>
         <button
           type="button"
           onClick={() => setFormAberto(true)}

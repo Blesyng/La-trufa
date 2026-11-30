@@ -12,7 +12,7 @@ export type CategoriaErro =
   | 'generico';
 
 export const TEXTOS = {
-  marca: 'La-Doces',
+  marca: 'La Truffa Doces',
   tagline: 'Gestão para confeitaria',
 
   emailVazio: 'Informe seu e-mail.',

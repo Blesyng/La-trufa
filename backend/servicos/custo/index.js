@@ -16,7 +16,7 @@ const MSG_CALCULO_PADRAO = 'Não foi possível calcular a ficha: confira quantid
 const SQL_RECEITAS = `
   SELECT id, nome, ativo, rendimento_unidades, horas, minutos, valor_hora_centavos,
          indiretos_percentual, markup_percentual, embalagem_por_unidade_centavos,
-         custo_unitario_ultimo_centavos
+         custo_unitario_ultimo_centavos, categoria, validade_dias
     FROM recipes
    WHERE organization_id = $1 AND id = ANY($2::bigint[])`;
 
@@ -24,7 +24,7 @@ const SQL_RECEITAS = `
 const SQL_ITENS = `
   SELECT ri.id, ri.recipe_id, ri.ingredient_id, ri.quantidade, ri.unidade, ri.perda_percentual,
          i.nome, i.unidade_base, i.preco_embalagem_centavos, i.tamanho_embalagem_base,
-         i.ativo AS insumo_ativo
+         i.tipo, i.alergenos, i.ativo AS insumo_ativo
     FROM recipe_items ri
     JOIN ingredients i ON i.id = ri.ingredient_id AND i.organization_id = ri.organization_id
    WHERE ri.organization_id = $1 AND ri.recipe_id = ANY($2::bigint[])
@@ -55,20 +55,58 @@ async function carregarItens(q, organizationId, receitaIds) {
 }
 
 /**
- * Contexto de custo de um conjunto de receitas: { receitas, itens }. Cada consulta roda uma vez
- * para todas as receitas informadas (evita consulta por produto).
+ * Configuração de custos da loja (tabela cost_settings, ver migração 0015) no formato do motor,
+ * ou null quando a loja ainda não configurou nada. Com configuração, ela MANDA no valor da hora e
+ * nos indiretos (gás, luz e água) de toda receita; sem ela, valem os campos da própria receita.
+ */
+async function carregarConfig(q, organizationId) {
+  const { rows } = await q.query('SELECT * FROM cost_settings WHERE organization_id = $1', [organizationId]);
+  return rows[0] ? configParaMotor(rows[0]) : null;
+}
+
+/** Linha de cost_settings -> objeto do motor (pontos-base e centavos como números inteiros). */
+function configParaMotor(linha) {
+  return {
+    valorHoraCentavos: Number(linha.valor_hora_centavos),
+    gasLuzAguaBp: Number(linha.gas_luz_agua_bp),
+    taxaPagamentoBp: Number(linha.taxa_pagamento_bp),
+    entregaPropriaCentavos: Number(linha.entrega_propria_centavos),
+    unidadesPorPedido: Number(linha.unidades_por_pedido),
+    margemDesejadaBp: Number(linha.margem_desejada_bp),
+    comissao99Bp: Number(linha.comissao_99_bp),
+    taxaPagamentoOnline99Bp: Number(linha.taxa_pagamento_99_bp),
+    taxaFixa99Centavos: Number(linha.taxa_fixa_99_centavos),
+    mensalidade99Centavos: Number(linha.mensalidade_99_centavos),
+    cupom99Bp: Number(linha.cupom_99_bp),
+  };
+}
+
+/** Pontos-base como texto de percentual com 2 casas ('350' vira '3.50'). */
+function bpParaPercentual(bp) {
+  return (bp / 100).toFixed(2);
+}
+
+/**
+ * Contexto de custo de um conjunto de receitas: { receitas, itens, config }. Cada consulta roda
+ * uma vez para todas as receitas informadas (evita consulta por produto).
  */
 async function carregarContexto(q, organizationId, receitaIds) {
   const receitas = await carregarReceitas(q, organizationId, receitaIds);
   const itens = await carregarItens(q, organizationId, receitaIds);
-  return { receitas, itens };
+  const config = await carregarConfig(q, organizationId);
+  return { receitas, itens, config };
 }
 
 /**
  * Entrada do motor B2 a partir da linha da receita e dos itens (linhas de carregarItens).
  * Números e textos decimais conforme o motor espera: dinheiro em centavos, quantidades em texto.
  */
-function montarEntradaMotor(receita, itens) {
+function montarEntradaMotor(receita, itens, config = null) {
+  const valorHoraCentavos = config ? config.valorHoraCentavos : Number(receita.valor_hora_centavos);
+  const indiretosPercentual = config ? bpParaPercentual(config.gasLuzAguaBp) : String(receita.indiretos_percentual);
+  const markupPercentual = config
+    ? String(motor.markupParaMargem(bpParaPercentual(Math.min(config.margemDesejadaBp, 9900))))
+    : String(receita.markup_percentual);
   return {
     insumos: itens.map((linha) => ({
       nome: linha.nome,
@@ -78,14 +116,16 @@ function montarEntradaMotor(receita, itens) {
       unidadeUsada: linha.unidade,
       unidadeBase: linha.unidade_base,
       perdaPercentual: String(linha.perda_percentual),
+      // Embalagem (saquinho, palito...) vale POR UNIDADE produzida: o motor multiplica pelo rendimento.
+      porUnidade: linha.tipo === 'embalagem',
     })),
     embalagemPorUnidadeCentavos: Number(receita.embalagem_por_unidade_centavos),
     horas: Number(receita.horas),
     minutos: Number(receita.minutos),
-    valorHoraCentavos: Number(receita.valor_hora_centavos),
-    indiretosPercentual: String(receita.indiretos_percentual),
+    valorHoraCentavos,
+    indiretosPercentual,
     rendimento: String(receita.rendimento_unidades),
-    markupPercentual: String(receita.markup_percentual),
+    markupPercentual,
   };
 }
 
@@ -96,12 +136,18 @@ function montarEntradaMotor(receita, itens) {
  *  - ficha: fichaCompleta do motor (margem null quando o preço é zero).
  * Erro de cálculo (unidade incompatível, valor fora da faixa) vira 400 com `mensagemErro`.
  */
-function calcularCustoReceita(receita, itens, { mensagemErro = MSG_CALCULO_PADRAO } = {}) {
+function calcularCustoReceita(receita, itens, { mensagemErro = MSG_CALCULO_PADRAO, config = null } = {}) {
   try {
-    const entrada = montarEntradaMotor(receita, itens);
-    const { cu } = motor.custoExatoReceita(entrada);
+    const entrada = montarEntradaMotor(receita, itens, config);
+    const { cu, receita: partesReceita, mo, producao } = motor.custoExatoReceita(entrada);
     const ficha = motor.fichaCompleta(entrada);
-    return { cuExato: cu, custoUnitarioCentavos: ficha.custoUnitario.centavos, ficha };
+    // `partes` (racionais exatos) alimenta a ficha do produto: ingredientes, embalagem, mão de obra e indireto.
+    return {
+      cuExato: cu,
+      custoUnitarioCentavos: ficha.custoUnitario.centavos,
+      ficha,
+      partes: { receita: partesReceita, mo, producao },
+    };
   } catch (erro) {
     if (erro instanceof TypeError || erro instanceof RangeError) throw regraDeNegocio(mensagemErro);
     throw erro;
@@ -113,6 +159,9 @@ module.exports = {
   carregarReceitas,
   carregarItens,
   carregarContexto,
+  carregarConfig,
+  configParaMotor,
+  bpParaPercentual,
   montarEntradaMotor,
   calcularCustoReceita,
 };

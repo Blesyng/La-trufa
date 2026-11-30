@@ -44,6 +44,8 @@ const MAX_NOME = 120;
 const MAX_DESCRICAO = 1000;
 const MAX_CODIGO_EXTERNO = 100;
 const MAX_ANTECEDENCIA_HORAS = 8760;
+const MAX_FOTO = 400000;
+const PADRAO_FOTO = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 const MARGEM_MAXIMA_CADASTRO = 99.99;
 // Sugestão que passa do dobro do preço atual é recusada: costuma ser erro de cadastro de insumo.
 const FATOR_SUGESTAO_ALTA = 2;
@@ -81,7 +83,7 @@ const MSG_SUGESTAO_ALTA = 'Sugestão alta demais: passa do dobro do preço atual
 // Colunas do produto devolvidas à API (organization_id nunca sai daqui).
 const COLUNAS = `p.id, p.nome, p.descricao, p.receita_id, p.custo_manual_centavos, p.preco_centavos,
   p.margem_minima_percentual, p.tipo_venda, p.antecedencia_horas, p.publicado_loja, p.publicado_pdv,
-  p.publicado_delivery, p.ativo, p.created_at, p.updated_at`;
+  p.publicado_delivery, p.preco_99food_centavos, p.foto, p.ativo, p.created_at, p.updated_at`;
 
 // ---------------------------------------------------------------------------
 // Validação e conversões puras
@@ -180,6 +182,12 @@ function validarCampos(corpo, { criacao }) {
   } else if (criacao) campos.custo_manual_centavos = null;
   if (obj.preco !== undefined) campos.preco_centavos = dinheiroEmReais(obj.preco, 'Preço');
   else if (criacao) campos.preco_centavos = 0;
+  // Preço praticado na 99Food. null (ou ausente na criação) = usar o preço do WhatsApp.
+  if (obj.preco_99food !== undefined) {
+    campos.preco_99food_centavos = obj.preco_99food === null ? null : dinheiroEmReais(obj.preco_99food, 'Preço na 99Food');
+  } else if (criacao) campos.preco_99food_centavos = null;
+  if (obj.foto !== undefined) campos.foto = fotoValida(obj.foto);
+  else if (criacao) campos.foto = null;
   if (obj.margem_minima_percentual !== undefined) {
     campos.margem_minima_percentual = margemValida(obj.margem_minima_percentual);
   } else if (criacao) campos.margem_minima_percentual = '0';
@@ -194,6 +202,15 @@ function validarCampos(corpo, { criacao }) {
   if (!criacao && obj.ativo !== undefined) campos.ativo = booleanoValido(obj.ativo, 'ativo');
 
   return campos;
+}
+
+/** Foto opcional: data URL de imagem reduzida no celular (até ~300 KB). null remove a foto. */
+function fotoValida(valor) {
+  if (valor === null) return null;
+  if (typeof valor !== 'string' || valor.length > MAX_FOTO || !PADRAO_FOTO.test(valor)) {
+    throw regraDeNegocio('Foto inválida: envie uma imagem JPG, PNG ou WebP de até 300 KB.');
+  }
+  return valor;
 }
 
 function validarOrigemDoCusto(receitaId, custoManualCentavos) {
@@ -311,6 +328,7 @@ function avaliarProduto(estado, ctx) {
   if (receita) {
     calculo = custo.calcularCustoReceita(receita, ctx.itens.get(estado.receita_id) ?? [], {
       mensagemErro: MSG_CALCULO,
+      config: ctx.config ?? null,
     });
     cu = calculo.cuExato;
     origem = 'receita';
@@ -322,6 +340,7 @@ function avaliarProduto(estado, ctx) {
   const avaliacao = {
     origem,
     receitaNome: receita ? receita.nome : null,
+    categoria: receita ? receita.categoria : null,
     cu,
     custoCentavos: null,
     margem: null,
@@ -329,6 +348,7 @@ function avaliarProduto(estado, ctx) {
     abaixo: null,
     sugerido: null,
     custoMudou: false,
+    ficha: null,
   };
   if (!cu) return avaliacao;
 
@@ -342,7 +362,72 @@ function avaliarProduto(estado, ctx) {
     avaliacao.sugerido = calculo.ficha.precoSugerido.centavos;
     avaliacao.custoMudou = custoMudou(receita.custo_unitario_ultimo_centavos, avaliacao.custoCentavos);
   }
+  avaliacao.ficha = montarFicha(estado, cu, calculo, receita, ctx.config ?? null);
   return avaliacao;
+}
+
+/** Configuração padrão para quem ainda não abriu "Custos e taxas": só a margem desejada (30%). */
+const CONFIG_PADRAO = Object.freeze({ margemDesejadaBp: 3000 });
+
+/**
+ * Ficha do produto: custo por unidade aberto em partes e os dois canais lado a lado.
+ * Tudo por UNIDADE vendida, em centavos. As partes são arredondadas uma a uma e a última
+ * (indireto) fecha a soma, para a tela somar exatamente o custo por unidade exibido.
+ * Produto com custo manual não tem partes (só o custo total). Erro de configuração
+ * (taxas somando 100% ou mais) vira `erro_canais` em vez de derrubar a listagem.
+ */
+function montarFicha(estado, cu, calculo, receita, config) {
+  const ficha = {
+    config_configurada: config !== null,
+    rendimento: null,
+    partes: null,
+    canais: null,
+    erro_canais: null,
+  };
+  if (calculo && receita) {
+    const { receita: r, mo, producao } = calculo.partes;
+    const rend = racional.positivo(String(receita.rendimento_unidades), 'Rendimento');
+    const porUnidade = (valor) => racional.arredondarParaPasso(racional.divide(valor, rend), 1);
+    const ingredientes = porUnidade(racional.subtrai(producao.insumos, r.embalagem));
+    const embalagem = porUnidade(r.embalagem);
+    const maoDeObra = porUnidade(mo);
+    const total = racional.arredondarParaPasso(cu, 1);
+    ficha.rendimento = Number(receita.rendimento_unidades);
+    ficha.partes = {
+      ingredientes_centavos: ingredientes,
+      embalagem_centavos: embalagem,
+      mao_de_obra_centavos: maoDeObra,
+      indireto_centavos: total - ingredientes - embalagem - maoDeObra,
+      custo_unitario_centavos: total,
+    };
+  }
+  try {
+    const preco99 = estado.preco_99food_centavos ?? null;
+    const r = motor.precificarCanais({
+      custoUnitario: cu,
+      config: config ?? CONFIG_PADRAO,
+      precoWhatsapp: estado.preco_centavos,
+      preco99: preco99 === null ? estado.preco_centavos : preco99,
+    });
+    ficha.canais = {
+      whatsapp: canalParaApi(r.whatsapp),
+      food99: canalParaApi(r.food99),
+    };
+  } catch (erro) {
+    if (!(erro instanceof RangeError || erro instanceof TypeError)) throw erro;
+    ficha.erro_canais = 'Confira "Custos e taxas": as taxas somam 100% ou mais.';
+  }
+  return ficha;
+}
+
+function canalParaApi(canal) {
+  return {
+    preco_centavos: canal.precoCentavos,
+    preco_sugerido_centavos: canal.precoSugeridoCentavos,
+    lucro_centavos: canal.lucroCentavos,
+    margem_percentual: canal.margemPercentual,
+    aviso: canal.aviso,
+  };
 }
 
 async function avaliarEstado(q, organizationId, estado) {
@@ -420,6 +505,8 @@ function normalizarLinha(linha) {
     publicado_loja: linha.publicado_loja,
     publicado_pdv: linha.publicado_pdv,
     publicado_delivery: linha.publicado_delivery,
+    preco_99food_centavos: linha.preco_99food_centavos === null ? null : Number(linha.preco_99food_centavos),
+    foto: linha.foto ?? null,
     ativo: linha.ativo,
     created_at: linha.created_at,
     updated_at: linha.updated_at,
@@ -461,6 +548,13 @@ function resumo(linha, avaliacao) {
     custo_origem: avaliacao.origem,
     custo_manual_centavos: linha.custo_manual_centavos,
     preco_centavos: linha.preco_centavos,
+    // Contrato com Vendas: preço na 99Food (null = usar preco_centavos) e o valor que vale de fato.
+    preco_99food_centavos: linha.preco_99food_centavos,
+    preco_99food_efetivo_centavos: linha.preco_99food_centavos ?? linha.preco_centavos,
+    foto: linha.foto,
+    categoria: avaliacao.categoria ?? null,
+    lucro_whatsapp_centavos: avaliacao.ficha?.canais?.whatsapp.lucro_centavos ?? null,
+    lucro_99food_centavos: avaliacao.ficha?.canais?.food99.lucro_centavos ?? null,
     margem_minima_percentual: Number(linha.margem_minima_percentual),
     tipo_venda: linha.tipo_venda,
     antecedencia_horas: linha.antecedencia_horas,
@@ -500,6 +594,7 @@ async function montarDetalhe(q, organizationId, linha) {
     ...resumo(linha, avaliacao),
     canais: canais.map((c) => ({ canal: c.canal, codigo_externo: c.codigo_externo })),
     preco_com_opcoes: precoComOpcoes,
+    ficha: avaliacao.ficha,
   };
 }
 
@@ -552,6 +647,32 @@ async function listarProdutos(pool, organizationId, consulta) {
   };
 }
 
+/**
+ * Simulação (sem gravar): ficha de custo e canais para uma receita e dois preços. A tela chama
+ * enquanto a Camila digita o preço, antes de salvar. Mesma conta da ficha do produto salvo.
+ * Corpo: { receita_id, preco, preco_99food } (reais como texto; preco_99food null = igual ao WhatsApp).
+ */
+async function simularFicha(pool, organizationId, corpo) {
+  const obj = objetoSimples(corpo);
+  if (!obj) throw regraDeNegocio(MSG_DADOS);
+  const receitaId = receitaIdValido(obj.receita_id);
+  if (receitaId === null) throw regraDeNegocio(MSG_RECEITA_INVALIDA);
+  const preco = dinheiroEmReais(obj.preco === undefined ? '0,00' : obj.preco, 'Preço');
+  const preco99 = obj.preco_99food === undefined || obj.preco_99food === null
+    ? null
+    : dinheiroEmReais(obj.preco_99food, 'Preço na 99Food');
+  const estado = {
+    receita_id: receitaId,
+    custo_manual_centavos: null,
+    preco_centavos: preco,
+    preco_99food_centavos: preco99,
+    margem_minima_percentual: '0',
+  };
+  const avaliacao = await avaliarEstado(pool, organizationId, estado);
+  if (!avaliacao.ficha) throw regraDeNegocio(MSG_RECEITA_INVALIDA);
+  return avaliacao.ficha;
+}
+
 /** Um produto da loja com custo, canais e faixa de preço com opções, ou null. */
 async function buscarProduto(pool, organizationId, id) {
   const { rows } = await pool.query(
@@ -581,14 +702,14 @@ async function criarProduto(pool, organizationId, corpo, usuarioId) {
         `INSERT INTO products
            (organization_id, nome, descricao, receita_id, custo_manual_centavos, preco_centavos,
             margem_minima_percentual, tipo_venda, antecedencia_horas,
-            publicado_loja, publicado_pdv, publicado_delivery, ativo)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, true)
+            publicado_loja, publicado_pdv, publicado_delivery, preco_99food_centavos, foto, ativo)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, true)
          RETURNING id`,
         [
           organizationId, estado.nome, estado.descricao ?? null, estado.receita_id ?? null,
           estado.custo_manual_centavos ?? null, estado.preco_centavos, estado.margem_minima_percentual,
           estado.tipo_venda, estado.antecedencia_horas, estado.publicado_loja, estado.publicado_pdv,
-          estado.publicado_delivery,
+          estado.publicado_delivery, estado.preco_99food_centavos ?? null, estado.foto ?? null,
         ]
       );
       id = Number(rows[0].id);
@@ -638,13 +759,15 @@ async function atualizarProduto(pool, organizationId, id, corpo, usuarioId) {
             SET nome = $1, descricao = $2, receita_id = $3, custo_manual_centavos = $4,
                 preco_centavos = $5, margem_minima_percentual = $6, tipo_venda = $7,
                 antecedencia_horas = $8, publicado_loja = $9, publicado_pdv = $10,
-                publicado_delivery = $11, ativo = $12, updated_at = now()
+                publicado_delivery = $11, ativo = $12, preco_99food_centavos = $15, foto = $16,
+                updated_at = now()
           WHERE id = $13 AND organization_id = $14`,
         [
           estado.nome, estado.descricao, estado.receita_id, estado.custo_manual_centavos,
           estado.preco_centavos, estado.margem_minima_percentual, estado.tipo_venda,
           estado.antecedencia_horas, estado.publicado_loja, estado.publicado_pdv,
           estado.publicado_delivery, estado.ativo, id, organizationId,
+          estado.preco_99food_centavos, estado.foto,
         ]
       );
     } catch (erro) {
@@ -836,6 +959,7 @@ module.exports = {
   erroTrava,
   // Casos de uso
   listarProdutos,
+  simularFicha,
   buscarProduto,
   criarProduto,
   atualizarProduto,

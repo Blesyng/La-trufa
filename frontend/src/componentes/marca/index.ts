@@ -1,0 +1,12 @@
+export { default as CaldaChocolate } from './CaldaChocolate';
+export { default as TituloMarca } from './TituloMarca';
+export { default as BotaoPilula } from './BotaoPilula';
+export { default as CartaoMarca } from './CartaoMarca';
+export { default as CampoPilula } from './CampoPilula';
+export type { CampoPilulaProps } from './CampoPilula';
+export { default as SeloFidelidade } from './SeloFidelidade';
+export { default as Coracao } from './Coracao';
+export { default as BrilhoDourado } from './BrilhoDourado';
+export { default as CaixasCodigo } from './CaixasCodigo';
+export { default as LogoMarca } from './LogoMarca';
+export { default as OndaRodape } from './OndaRodape';

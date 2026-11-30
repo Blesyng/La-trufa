@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { categoriaDoErro, confirmarEmail, reenviarConfirmacaoEmail } from '../api';
 import { mensagemPara, TEXTOS } from '../textos';
 import { erroEmail, focarCampo } from '../validacao';
+import { Mail } from 'lucide-react';
 import LayoutEntrada from '../componentes/LayoutEntrada';
 import CampoTexto from '../componentes/CampoTexto';
 import Aviso from '../componentes/Aviso';
@@ -108,6 +109,7 @@ export default function ConfirmarEmail() {
           <p className="text-sm text-text-main">Digite seu e-mail para receber um novo link.</p>
           <CampoTexto
             id="conf-email"
+          icone={<Mail size={20} />}
             rotulo="E-mail"
             type="email"
             inputMode="email"

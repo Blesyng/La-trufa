@@ -1,0 +1,28 @@
+/* Impressão do módulo de fidelidade: a cópia de impressão fica num portal no <body>, escondida
+   na tela; ao imprimir, some todo o resto e só ela sai no papel. */
+.copia-impressao {
+  display: none;
+}
+
+@media print {
+  body > *:not(.copia-impressao) {
+    display: none !important;
+  }
+  .copia-impressao {
+    display: block !important;
+    position: absolute;
+    left: 0;
+    top: 0;
+    margin: 0;
+    padding: 0;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .copia-impressao .pagina-termica {
+    break-after: page;
+  }
+  html,
+  body {
+    background: white !important;
+  }
+}

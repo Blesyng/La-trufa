@@ -41,6 +41,17 @@ function criarRotasProdutos({ pool } = {}) {
     }
   });
 
+  // Simulação da ficha por canal (não grava nada). Antes de /:id.
+  router.post('/simular', async (req, res) => {
+    const { organizationId } = escopo(req);
+    try {
+      const ficha = await servico.simularFicha(pool, organizationId, req.body);
+      return res.status(200).json(ficha);
+    } catch (erro) {
+      return responder(res, erro);
+    }
+  });
+
   // Antes de /:id, para que "sugestoes" não seja lido como id.
   router.get('/sugestoes', async (req, res) => {
     const { organizationId } = escopo(req);

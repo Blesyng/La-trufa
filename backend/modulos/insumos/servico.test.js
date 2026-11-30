@@ -87,7 +87,7 @@ test('alérgeno fora da lista, tipo errado ou não-lista dá 400', () => {
 
 test('consulta: valores padrão e teto de 100 no limite', () => {
   assert.deepEqual(servico.validarConsulta({}), {
-    q: null, page: 1, limit: 20, ordem: 'nome', direcao: 'asc', incluirInativos: false,
+    q: null, page: 1, limit: 20, ordem: 'nome', direcao: 'asc', incluirInativos: false, tipo: null, estoqueBaixo: false,
   });
   assert.equal(servico.validarConsulta({ limit: '500' }).limit, 100);
   assert.equal(servico.validarConsulta({ limit: '100' }).limit, 100);

@@ -1,56 +1,20 @@
 'use strict';
+/**
+ * Regras do painel da Camila: configuração, geração e cancelamento de códigos, ajuste de selos
+ * e baixa de resgate. Toda query filtra organization_id. Dinheiro em centavos.
+ */
+const { ErroFidelidade, gerarTexto, idPositivo } = require('./comum');
 
-const crypto = require('node:crypto');
-
-// Alfabeto legível sem ambiguidade (sem 0, O, 1, I, L) -> 31 caracteres = 923.521 combinações
-const ALFABETO = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
-
-class ErroFidelidade extends Error {
-  constructor(mensagem, status = 400) {
-    super(mensagem);
-    this.status = status;
-  }
-}
-
-function normalizarWhatsapp(valor) {
-  const digitos = String(valor || '').replace(/\D/g, '');
-  if (!digitos) throw new ErroFidelidade('Informe um WhatsApp válido com DDD.', 400);
-  const comDdi = digitos.startsWith('55') && digitos.length >= 12 ? digitos : `55${digitos}`;
-  if (!/^55[0-9]{10,11}$/.test(comDdi)) {
-    throw new ErroFidelidade('WhatsApp inválido. Use DDD + número (ex.: 11999998888).', 400);
-  }
-  return comDdi;
-}
-
-function gerarCodigo4() {
-  let out = '';
-  for (let i = 0; i < 4; i++) {
-    out += ALFABETO[crypto.randomInt(0, ALFABETO.length)];
-  }
-  return out;
-}
-
-async function obterOrganizacaoPadrao(pool) {
-  const { rows } = await pool.query(
-    'SELECT id FROM organizations WHERE ativa = true ORDER BY id ASC LIMIT 1'
-  );
-  if (rows.length === 0) {
-    throw new ErroFidelidade('Nenhuma loja ativa configurada.', 404);
-  }
-  return Number(rows[0].id);
-}
+const COLUNAS_CONFIG = `nome_promocao, selos_necessarios, descricao_premio, validade_codigo_dias,
+  ativo, url_publica, updated_at`;
 
 async function obterOuCriarConfig(pool, organizationId) {
   await pool.query(
-    `INSERT INTO fidelidade_config (organization_id)
-     VALUES ($1)
-     ON CONFLICT (organization_id) DO NOTHING`,
+    `INSERT INTO fidelidade_config (organization_id) VALUES ($1) ON CONFLICT (organization_id) DO NOTHING`,
     [organizationId]
   );
   const { rows } = await pool.query(
-    `SELECT nome_promocao, selos_necessarios, descricao_premio, validade_codigo_dias, ativo, updated_at
-     FROM fidelidade_config
-     WHERE organization_id = $1`,
+    `SELECT ${COLUNAS_CONFIG} FROM fidelidade_config WHERE organization_id = $1`,
     [organizationId]
   );
   return rows[0];
@@ -59,230 +23,174 @@ async function obterOuCriarConfig(pool, organizationId) {
 async function atualizarConfig(pool, organizationId, dados) {
   const atual = await obterOuCriarConfig(pool, organizationId);
   const nomePromocao = dados.nome_promocao !== undefined ? String(dados.nome_promocao).trim() : atual.nome_promocao;
-  const selosNecessarios = dados.selos_necessarios !== undefined ? Number(dados.selos_necessarios) : atual.selos_necessarios;
-  const descricaoPremio = dados.descricao_premio !== undefined ? String(dados.descricao_premio).trim() : atual.descricao_premio;
-  const validadeCodigoDias = dados.validade_codigo_dias !== undefined ? Number(dados.validade_codigo_dias) : atual.validade_codigo_dias;
+  const selos = dados.selos_necessarios !== undefined ? Number(dados.selos_necessarios) : atual.selos_necessarios;
+  const premio = dados.descricao_premio !== undefined ? String(dados.descricao_premio).trim() : atual.descricao_premio;
+  const validade = dados.validade_codigo_dias !== undefined ? Number(dados.validade_codigo_dias) : atual.validade_codigo_dias;
   const ativo = dados.ativo !== undefined ? Boolean(dados.ativo) : atual.ativo;
+  const url = dados.url_publica !== undefined ? String(dados.url_publica).trim() : atual.url_publica;
 
   if (!nomePromocao) throw new ErroFidelidade('Nome da promoção é obrigatório.', 400);
-  if (!Number.isInteger(selosNecessarios) || selosNecessarios < 1 || selosNecessarios > 100) {
+  if (!Number.isInteger(selos) || selos < 1 || selos > 100) {
     throw new ErroFidelidade('Selos necessários deve estar entre 1 e 100.', 400);
   }
-  if (!descricaoPremio) throw new ErroFidelidade('Descrição do prêmio é obrigatória.', 400);
-  if (!Number.isInteger(validadeCodigoDias) || validadeCodigoDias < 1 || validadeCodigoDias > 365) {
+  if (!premio) throw new ErroFidelidade('Descrição do prêmio é obrigatória.', 400);
+  if (!Number.isInteger(validade) || validade < 1 || validade > 365) {
     throw new ErroFidelidade('Validade do código deve estar entre 1 e 365 dias.', 400);
+  }
+  if (!/^https?:\/\/[^\s]+$/i.test(url) || url.length > 300) {
+    throw new ErroFidelidade('Informe uma URL pública válida (começando com https://).', 400);
   }
 
   const { rows } = await pool.query(
     `UPDATE fidelidade_config
-     SET nome_promocao = $2,
-         selos_necessarios = $3,
-         descricao_premio = $4,
-         validade_codigo_dias = $5,
-         ativo = $6,
-         updated_at = now()
-     WHERE organization_id = $1
-     RETURNING nome_promocao, selos_necessarios, descricao_premio, validade_codigo_dias, ativo, updated_at`,
-    [organizationId, nomePromocao, selosNecessarios, descricaoPremio, validadeCodigoDias, ativo]
+        SET nome_promocao = $2, selos_necessarios = $3, descricao_premio = $4,
+            validade_codigo_dias = $5, ativo = $6, url_publica = $7, updated_at = now()
+      WHERE organization_id = $1
+      RETURNING ${COLUNAS_CONFIG}`,
+    [organizationId, nomePromocao, selos, premio, validade, ativo, url]
   );
   return rows[0];
 }
 
-async function gerarCodigos(pool, organizationId, { quantidade = 1, observacao = null } = {}) {
-  const qtd = Number(quantidade);
+async function inserirCodigoUnico(db, organizationId, validadeDias, observacao, pedidoId) {
+  for (let tentativa = 0; tentativa < 20; tentativa++) {
+    const { rows } = await db.query(
+      `INSERT INTO fidelidade_codigos (organization_id, codigo, expira_em, observacao, pedido_id)
+       VALUES ($1, $2, now() + make_interval(days => $3), $4, $5)
+       ON CONFLICT (organization_id, codigo) DO NOTHING
+       RETURNING id, codigo, gerado_em, expira_em, observacao, pedido_id`,
+      [organizationId, gerarTexto(4), validadeDias, observacao, pedidoId]
+    );
+    if (rows.length === 1) return rows[0];
+  }
+  throw new ErroFidelidade('Não foi possível gerar código único. Tente novamente.', 500);
+}
+
+/**
+ * Gera códigos. Com pedido_id: um código por venda (1 código = 1 selo); se a venda já tem
+ * código válido, devolve o mesmo (idempotente). Sem pedido: lote avulso (quantidade 1..50).
+ */
+async function gerarCodigos(pool, organizationId, corpo = {}) {
+  const config = await obterOuCriarConfig(pool, organizationId);
+  const obs = corpo.observacao ? String(corpo.observacao).trim().slice(0, 120) : null;
+
+  if (corpo.pedido_id !== undefined && corpo.pedido_id !== null) {
+    const pedidoId = idPositivo(corpo.pedido_id, 'pedido_id inválido.');
+    const { rows: pedido } = await pool.query(
+      'SELECT id, numero FROM orders WHERE id = $1 AND organization_id = $2',
+      [pedidoId, organizationId]
+    );
+    if (pedido.length === 0) throw new ErroFidelidade('Pedido não encontrado.', 404);
+    const { rows: existente } = await pool.query(
+      `SELECT id, codigo, gerado_em, expira_em, observacao, pedido_id
+         FROM fidelidade_codigos
+        WHERE organization_id = $1 AND pedido_id = $2 AND cancelado_em IS NULL
+          AND (usado_em IS NOT NULL OR expira_em > now())
+        ORDER BY id DESC LIMIT 1`,
+      [organizationId, pedidoId]
+    );
+    if (existente.length > 0) return existente;
+    const criado = await inserirCodigoUnico(
+      pool, organizationId, config.validade_codigo_dias, obs || `Pedido #${pedido[0].numero}`, pedidoId
+    );
+    return [criado];
+  }
+
+  const qtd = Number(corpo.quantidade === undefined ? 1 : corpo.quantidade);
   if (!Number.isInteger(qtd) || qtd < 1 || qtd > 50) {
     throw new ErroFidelidade('Quantidade deve ser um inteiro entre 1 e 50.', 400);
   }
-  const config = await obterOuCriarConfig(pool, organizationId);
-  const obs = observacao ? String(observacao).trim().slice(0, 120) : null;
   const criados = [];
-
   for (let i = 0; i < qtd; i++) {
-    let inserido = null;
-    for (let tentativa = 0; tentativa < 10; tentativa++) {
-      const codigo = gerarCodigo4();
-      const { rows } = await pool.query(
-        `INSERT INTO fidelidade_codigos (organization_id, codigo, expira_em, observacao)
-         VALUES ($1, $2, now() + ($3 || ' days')::interval, $4)
-         ON CONFLICT (organization_id, codigo) DO NOTHING
-         RETURNING id, codigo, gerado_em, expira_em, observacao`,
-        [organizationId, codigo, String(config.validade_codigo_dias), obs]
-      );
-      if (rows.length === 1) {
-        inserido = rows[0];
-        break;
-      }
-    }
-    if (!inserido) throw new ErroFidelidade('Não foi possível gerar código único. Tente novamente.', 500);
-    criados.push(inserido);
+    criados.push(await inserirCodigoUnico(pool, organizationId, config.validade_codigo_dias, obs, null));
   }
   return criados;
 }
 
-async function listarCodigos(pool, organizationId) {
-  const { rows } = await pool.query(
-    `SELECT c.id, c.codigo, c.gerado_em, c.expira_em, c.usado_em, c.observacao,
-            cl.nome AS usado_por_nome, cl.whatsapp AS usado_por_whatsapp
-     FROM fidelidade_codigos c
-     LEFT JOIN fidelidade_clientes cl ON cl.id = c.usado_por_cliente_id
-     WHERE c.organization_id = $1
-     ORDER BY c.gerado_em DESC
-     LIMIT 100`,
-    [organizationId]
-  );
-  return rows;
-}
+const STATUS_SQL = `CASE WHEN c.cancelado_em IS NOT NULL THEN 'cancelado'
+                         WHEN c.usado_em IS NOT NULL THEN 'validado'
+                         WHEN c.expira_em <= now() THEN 'expirado'
+                         ELSE 'aberto' END`;
 
-async function listarLeads(pool, organizationId) {
-  const { rows } = await pool.query(
-    `SELECT id, nome, whatsapp, selos_atuais, total_selos_historico, total_resgates, ultima_pontuacao_em, created_at
-     FROM fidelidade_clientes
-     WHERE organization_id = $1
-     ORDER BY selos_atuais DESC, ultima_pontuacao_em DESC NULLS LAST, created_at DESC`,
-    [organizationId]
-  );
-  return rows;
-}
-
-async function consultarCartaoPublico(pool, whatsappBruto) {
-  const organizationId = await obterOrganizacaoPadrao(pool);
-  const whatsapp = normalizarWhatsapp(whatsappBruto);
-  const config = await obterOuCriarConfig(pool, organizationId);
-  const { rows } = await pool.query(
-    `SELECT id, nome, whatsapp, selos_atuais, total_selos_historico, total_resgates, ultima_pontuacao_em
-     FROM fidelidade_clientes
-     WHERE organization_id = $1 AND whatsapp = $2`,
-    [organizationId, whatsapp]
-  );
-  return {
-    config,
-    cliente: rows[0] || null,
-  };
-}
-
-async function pontuarPublico(pool, { nome, whatsapp, codigo }) {
-  const organizationId = await obterOrganizacaoPadrao(pool);
-  const config = await obterOuCriarConfig(pool, organizationId);
-  if (!config.ativo) {
-    throw new ErroFidelidade('A promoção de fidelidade está temporariamente pausada.', 403);
+/** Lista códigos (gerados/validados/expirados/em aberto). Filtros: status, dia (AAAA-MM-DD). */
+async function listarCodigos(pool, organizationId, { status, dia } = {}) {
+  const params = [organizationId];
+  let filtro = '';
+  if (dia) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dia))) throw new ErroFidelidade('Dia inválido (use AAAA-MM-DD).', 400);
+    params.push(String(dia));
+    filtro += ` AND (c.gerado_em AT TIME ZONE 'America/Sao_Paulo')::date = $${params.length}::date`;
   }
-
-  const nomeLimpo = String(nome || '').trim();
-  if (nomeLimpo.length < 2 || nomeLimpo.length > 120) {
-    throw new ErroFidelidade('Informe seu nome (mínimo 2 caracteres).', 400);
-  }
-  const whatsappNorm = normalizarWhatsapp(whatsapp);
-  const codigoNorm = String(codigo || '').trim().toUpperCase();
-  if (!/^[A-Z0-9]{4}$/.test(codigoNorm)) {
-    throw new ErroFidelidade('Código inválido. Digite os 4 caracteres da embalagem.', 400);
-  }
-
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-
-    // Cria ou atualiza o lead pelo WhatsApp
-    const { rows: clientesRows } = await client.query(
-      `INSERT INTO fidelidade_clientes (organization_id, nome, whatsapp)
-       VALUES ($1, $2, $3)
-       ON CONFLICT (organization_id, whatsapp)
-       DO UPDATE SET nome = EXCLUDED.nome
-       RETURNING id, nome, whatsapp, selos_atuais, total_selos_historico, total_resgates`,
-      [organizationId, nomeLimpo, whatsappNorm]
-    );
-    const cliente = clientesRows[0];
-
-    // Validação e queima atômica do código (impede uso duplicado)
-    const { rows: codigoRows } = await client.query(
-      `UPDATE fidelidade_codigos
-       SET usado_em = now(), usado_por_cliente_id = $3
-       WHERE organization_id = $1
-         AND codigo = $2
-         AND usado_em IS NULL
-         AND expira_em > now()
-       RETURNING id, codigo`,
-      [organizationId, codigoNorm, cliente.id]
-    );
-
-    if (codigoRows.length === 0) {
-      await client.query('ROLLBACK');
-      throw new ErroFidelidade('Código inválido, já utilizado ou expirado.', 400);
+  if (status) {
+    if (!['aberto', 'validado', 'expirado', 'cancelado'].includes(status)) {
+      throw new ErroFidelidade('Status inválido.', 400);
     }
-
-    const { rows: atualizadoRows } = await client.query(
-      `UPDATE fidelidade_clientes
-       SET selos_atuais = selos_atuais + 1,
-           total_selos_historico = total_selos_historico + 1,
-           ultima_pontuacao_em = now()
-       WHERE id = $1
-       RETURNING id, nome, whatsapp, selos_atuais, total_selos_historico, total_resgates, ultima_pontuacao_em`,
-      [cliente.id]
-    );
-
-    await client.query(
-      `INSERT INTO fidelidade_movimentos (organization_id, cliente_id, tipo, quantidade, codigo_id)
-       VALUES ($1, $2, 'ganho', 1, $3)`,
-      [organizationId, cliente.id, codigoRows[0].id]
-    );
-
-    await client.query('COMMIT');
-    return {
-      config,
-      cliente: atualizadoRows[0],
-      premio_disponivel: atualizadoRows[0].selos_atuais >= config.selos_necessarios,
-    };
-  } catch (erro) {
-    await client.query('ROLLBACK').catch(() => {});
-    throw erro;
-  } finally {
-    client.release();
+    params.push(status);
+    filtro += ` AND ${STATUS_SQL} = $${params.length}`;
   }
+  const { rows } = await pool.query(
+    `SELECT c.id, c.codigo, c.gerado_em, c.expira_em, c.usado_em, c.cancelado_em, c.observacao, c.pedido_id,
+            ${STATUS_SQL} AS status,
+            cl.nome AS usado_por_nome, cl.whatsapp AS usado_por_whatsapp,
+            o.canal, o.total_centavos,
+            (SELECT string_agg(i.quantidade || 'x ' || i.nome_produto, ', ' ORDER BY i.id)
+               FROM order_items i WHERE i.order_id = c.pedido_id AND i.organization_id = c.organization_id) AS sabores
+       FROM fidelidade_codigos c
+       LEFT JOIN fidelidade_clientes cl ON cl.id = c.usado_por_cliente_id
+       LEFT JOIN orders o ON o.id = c.pedido_id AND o.organization_id = c.organization_id
+      WHERE c.organization_id = $1 ${filtro}
+      ORDER BY c.gerado_em DESC, c.id DESC
+      LIMIT 200`,
+    params
+  );
+  return rows;
 }
 
-async function resgatarPremio(pool, organizationId, clienteId) {
-  const id = Number(clienteId);
-  if (!Number.isInteger(id) || id <= 0) {
-    throw new ErroFidelidade('Cliente inválido.', 400);
+async function cancelarCodigo(pool, organizationId, codigoId) {
+  const id = idPositivo(codigoId, 'Código inválido.');
+  const { rows } = await pool.query(
+    `UPDATE fidelidade_codigos SET cancelado_em = now()
+      WHERE id = $1 AND organization_id = $2 AND usado_em IS NULL AND cancelado_em IS NULL
+      RETURNING id, codigo, cancelado_em`,
+    [id, organizationId]
+  );
+  if (rows.length === 0) {
+    throw new ErroFidelidade('Código não encontrado, já validado ou já cancelado.', 409);
   }
+  return rows[0];
+}
+
+/** Ajuste manual de selos (+/-), com motivo obrigatório, registrado em fidelidade_movimentos. */
+async function ajustarSelos(pool, organizationId, clienteId, { delta, motivo } = {}) {
+  const id = idPositivo(clienteId, 'Cliente inválido.');
+  const d = Number(delta);
+  if (!Number.isInteger(d) || d === 0 || Math.abs(d) > 100) {
+    throw new ErroFidelidade('Informe quantos selos dar ou tirar (inteiro diferente de zero).', 400);
+  }
+  const m = String(motivo || '').trim();
+  if (m.length < 3) throw new ErroFidelidade('Informe o motivo do ajuste (mínimo 3 caracteres).', 400);
 
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const config = await obterOuCriarConfig(client, organizationId);
-
     const { rows } = await client.query(
-      `SELECT id, nome, whatsapp, selos_atuais, total_resgates
-       FROM fidelidade_clientes
-       WHERE id = $1 AND organization_id = $2
-       FOR UPDATE`,
+      `SELECT id, selos_atuais FROM fidelidade_clientes WHERE id = $1 AND organization_id = $2 FOR UPDATE`,
       [id, organizationId]
     );
-    if (rows.length === 0) {
-      throw new ErroFidelidade('Lead não encontrado.', 404);
+    if (rows.length === 0) throw new ErroFidelidade('Cliente não encontrado.', 404);
+    if (rows[0].selos_atuais + d < 0) {
+      throw new ErroFidelidade(`O cliente tem só ${rows[0].selos_atuais} selos; não dá para tirar ${-d}.`, 409);
     }
-    const cliente = rows[0];
-    if (cliente.selos_atuais < config.selos_necessarios) {
-      throw new ErroFidelidade(
-        `Cliente possui ${cliente.selos_atuais}/${config.selos_necessarios} selos.`,
-        409
-      );
-    }
-
     const { rows: atualizado } = await client.query(
-      `UPDATE fidelidade_clientes
-       SET selos_atuais = selos_atuais - $2,
-           total_resgates = total_resgates + 1
-       WHERE id = $1
-       RETURNING id, nome, whatsapp, selos_atuais, total_selos_historico, total_resgates, ultima_pontuacao_em`,
-      [id, config.selos_necessarios]
+      `UPDATE fidelidade_clientes SET selos_atuais = selos_atuais + $2 WHERE id = $1
+       RETURNING id, nome, whatsapp, selos_atuais`,
+      [id, d]
     );
-
     await client.query(
-      `INSERT INTO fidelidade_movimentos (organization_id, cliente_id, tipo, quantidade)
-       VALUES ($1, $2, 'resgate', $3)`,
-      [organizationId, id, -config.selos_necessarios]
+      `INSERT INTO fidelidade_movimentos (organization_id, cliente_id, tipo, quantidade, motivo)
+       VALUES ($1, $2, 'ajuste', $3, $4)`,
+      [organizationId, id, d, m.slice(0, 200)]
     );
-
     await client.query('COMMIT');
     return atualizado[0];
   } catch (erro) {
@@ -293,14 +201,40 @@ async function resgatarPremio(pool, organizationId, clienteId) {
   }
 }
 
+async function listarResgates(pool, organizationId) {
+  const { rows } = await pool.query(
+    `SELECT r.id, r.codigo, r.descricao_premio, r.gerado_em, r.usado_em, cl.nome, cl.whatsapp
+       FROM fidelidade_resgates r JOIN fidelidade_clientes cl ON cl.id = r.cliente_id
+      WHERE r.organization_id = $1
+      ORDER BY (r.usado_em IS NULL) DESC, r.gerado_em DESC LIMIT 100`,
+    [organizationId]
+  );
+  return rows;
+}
+
+/** Baixa de resgate pelo código (uso único, atômico). */
+async function validarResgate(pool, organizationId, codigoBruto) {
+  const codigo = String(codigoBruto || '').trim().toUpperCase();
+  if (!/^[A-Z0-9]{6}$/.test(codigo)) throw new ErroFidelidade('O código de resgate tem 6 caracteres.', 400);
+  const { rows } = await pool.query(
+    `UPDATE fidelidade_resgates r SET usado_em = now()
+       FROM fidelidade_clientes cl
+      WHERE r.organization_id = $1 AND r.codigo = $2 AND r.usado_em IS NULL AND cl.id = r.cliente_id
+      RETURNING r.id, r.codigo, r.descricao_premio, r.usado_em, cl.nome, cl.whatsapp`,
+    [organizationId, codigo]
+  );
+  if (rows.length === 0) throw new ErroFidelidade('Código de resgate inválido ou já usado.', 404);
+  return rows[0];
+}
+
 module.exports = {
   ErroFidelidade,
   obterOuCriarConfig,
   atualizarConfig,
   gerarCodigos,
   listarCodigos,
-  listarLeads,
-  consultarCartaoPublico,
-  pontuarPublico,
-  resgatarPremio,
+  cancelarCodigo,
+  ajustarSelos,
+  listarResgates,
+  validarResgate,
 };

@@ -2,13 +2,19 @@ import { lazy } from 'react';
 import { Wheat } from 'lucide-react';
 import type { RotaModulo } from '../tipos';
 
-// Insumos (ingredientes). Uma só tela: criar e editar abrem em janela (Modal) sobre a lista,
-// então não há rota de detalhe e o menu tem um único item. Sem `papeis`: staff também lê.
-// O título da aba sai do rótulo do menu ("Insumos · La-Doces").
+// Despensa (antes "Insumos"): ingredientes e embalagens, com preço, custo por unidade e estoque.
+// Uma só tela: criar e editar abrem numa folha sobre a lista. Sem `papeis`: staff também lê.
+// O caminho antigo /insumos continua funcionando e leva para /despensa.
 export const rotas: RotaModulo[] = [
   {
-    caminho: '/insumos',
+    caminho: '/despensa',
     elemento: lazy(() => import('./paginas/Insumos')),
-    menu: { rotulo: 'Insumos', icone: Wheat, grupo: 'producao', ordem: 1 },
+    titulo: 'Despensa',
+    menu: { rotulo: 'Despensa', icone: Wheat, grupo: 'producao', ordem: 1 },
+  },
+  {
+    caminho: '/insumos',
+    elemento: lazy(() => import('./paginas/RedirecionarDespensa')),
+    titulo: 'Despensa',
   },
 ];

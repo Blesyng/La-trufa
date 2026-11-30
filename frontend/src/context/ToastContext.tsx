@@ -59,52 +59,38 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       {/* Toast container floating at the top-right */}
       <div className="fixed top-6 right-6 left-6 md:left-auto md:w-96 z-[9999] flex flex-col gap-3 pointer-events-none">
         {toasts.map((toast) => {
-          let bgColor = 'bg-white';
-          let borderColor = 'border-gray-100';
-          let textColor = 'text-gray-900';
+          let borderColor = 'border-coral-claro';
           let Icon = Info;
-          let iconColor = 'text-blue-500 bg-blue-50';
+          let iconColor = 'bg-coral-claro text-vinho-escuro';
 
           if (toast.type === 'success') {
-            bgColor = 'bg-emerald-50/95';
-            borderColor = 'border-emerald-200/50';
-            textColor = 'text-emerald-900';
+            borderColor = 'border-dourado';
             Icon = CheckCircle;
-            iconColor = 'text-emerald-600 bg-emerald-100/50';
+            iconColor = 'bg-dourado text-tinta';
           } else if (toast.type === 'error') {
-            bgColor = 'bg-rose-50/95';
-            borderColor = 'border-rose-200/50';
-            textColor = 'text-rose-900';
+            borderColor = 'border-danger';
             Icon = AlertCircle;
-            iconColor = 'text-rose-600 bg-rose-100/50';
-          } else if (toast.type === 'info') {
-            bgColor = 'bg-blue-50/95';
-            borderColor = 'border-blue-200/50';
-            textColor = 'text-blue-900';
-            Icon = Info;
-            iconColor = 'text-blue-600 bg-blue-100/50';
+            iconColor = 'bg-danger text-danger-contrast';
           } else if (toast.type === 'warning') {
-            bgColor = 'bg-amber-50/95';
-            borderColor = 'border-amber-200/50';
-            textColor = 'text-amber-900';
+            borderColor = 'border-dourado';
             Icon = AlertCircle;
-            iconColor = 'text-amber-600 bg-amber-100/50';
+            iconColor = 'bg-dourado text-tinta';
           }
 
           return (
             <div
               key={toast.id}
-              className={`pointer-events-auto flex items-center justify-between gap-4 p-4 rounded-[2rem] border shadow-2xl backdrop-blur-xl ${bgColor} ${borderColor} ${textColor} transition-all duration-300 animate-in slide-in-from-top-10 md:slide-in-from-right-10`}
+              className={`pointer-events-auto flex items-center justify-between gap-4 p-3 rounded-card border-2 shadow-marca bg-surface text-text-main ${borderColor} transition-all duration-300 animate-in slide-in-from-top-10 md:slide-in-from-right-10`}
             >
               <div className="flex items-center gap-3">
-                <div className={`p-2.5 rounded-2xl ${iconColor}`}>
+                <div className={`p-2.5 rounded-full ${iconColor}`}>
                   <Icon size={20} />
                 </div>
-                <p className="text-xs font-black uppercase tracking-wider leading-tight">{toast.message}</p>
+                <p className="text-sm font-bold leading-snug">{toast.message}</p>
               </div>
               <button
                 onClick={() => removeToast(toast.id)}
-                className="p-1.5 text-gray-400 hover:text-gray-900 transition-colors active:scale-75"
+                aria-label="Fechar aviso" className="flex size-12 shrink-0 items-center justify-center text-text-muted hover:text-text-main transition-colors"
               >
                 <X size={16} />
               </button>

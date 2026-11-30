@@ -1,48 +1,35 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { NavLink } from 'react-router-dom';
-import { Ellipsis, Lock } from 'lucide-react';
+import { Ellipsis, LogOut, Moon, Sun } from 'lucide-react';
 import Modal from '../../components/Modal';
-import { nomeDoRecurso } from '../../components/recursosPlano';
-import { useAssinatura } from './contextos';
-import { agruparPorGrupo, type ItemNavegacao } from './menu';
-
-// Até 5 itens na barra do celular; com mais que isso, 4 + "Mais".
-export const LIMITE_BARRA_INFERIOR = 5;
-
-const classeItem = (ativo: boolean) =>
-  `flex items-center gap-3 min-h-11 px-3 rounded-button text-sm font-bold transition-colors ${
-    ativo ? 'bg-primary text-primary-contrast' : 'text-text-main hover:bg-background'
-  }`;
-
-/** Marca de recurso de plano, com texto (não só cor, nem só ícone). */
-const MarcaPlano: React.FC<{ recurso?: string }> = ({ recurso }) => {
-  const assinatura = useAssinatura();
-  if (!recurso || assinatura.status !== 'pronto' || assinatura.temRecurso(recurso)) return null;
-  return (
-    <span className="ml-auto inline-flex items-center gap-1 text-xs font-bold text-text-muted">
-      <Lock size={14} aria-hidden="true" />
-      <span>Plano</span>
-      <span className="sr-only">(recurso do plano: {nomeDoRecurso(recurso)})</span>
-    </span>
-  );
-};
+import { LogoMarca, TituloMarca } from '../../componentes/marca';
+import type { useTheme } from '../../hooks/useTheme';
+import { agruparPorGrupo, dividirBarraInferior, type ItemNavegacao } from './menu';
 
 interface ListaPorGrupoProps {
   itens: ItemNavegacao[];
   prefixo: string;
+  /** escuro = sobre o vinho (barra lateral); claro = sobre o fundo creme (folha "Mais"). */
+  tom: 'escuro' | 'claro';
   aoEscolher?: () => void;
 }
 
-const ListaPorGrupo: React.FC<ListaPorGrupoProps> = ({ itens, prefixo, aoEscolher }) => (
+const classeItem = (ativo: boolean, tom: 'escuro' | 'claro') => {
+  const base = 'flex items-center gap-3 min-h-12 px-4 rounded-pilula text-sm font-bold transition-colors';
+  if (tom === 'escuro') return `${base} ${ativo ? 'bg-creme text-vinho' : 'text-creme hover:bg-vinho-escuro'}`;
+  return `${base} ${ativo ? 'bg-vinho text-white' : 'bg-creme-claro border border-coral-claro text-tinta hover:bg-creme'}`;
+};
+
+const ListaPorGrupo: React.FC<ListaPorGrupoProps> = ({ itens, prefixo, tom, aoEscolher }) => (
   <>
     {agruparPorGrupo(itens).map((bloco) => {
       const idTitulo = `${prefixo}-${bloco.grupo}`;
       return (
         <section key={bloco.grupo} aria-labelledby={idTitulo} className="space-y-1">
-          <p id={idTitulo} className="px-3 pt-4 pb-1 text-xs font-black uppercase tracking-wider text-text-muted">
+          <p id={idTitulo} className={`px-4 pt-4 pb-1 text-xs font-black uppercase tracking-wider ${tom === 'escuro' ? 'text-coral-claro' : 'text-text-muted'}`}>
             {bloco.rotulo}
           </p>
-          <ul className="space-y-1">
+          <ul className="space-y-1.5">
             {bloco.itens.map((item) => {
               const Icone = item.icone;
               return (
@@ -51,11 +38,10 @@ const ListaPorGrupo: React.FC<ListaPorGrupoProps> = ({ itens, prefixo, aoEscolhe
                     to={item.caminho}
                     end={item.caminho === '/'}
                     onClick={aoEscolher}
-                    className={({ isActive }) => classeItem(isActive)}
+                    className={({ isActive }) => classeItem(isActive, tom)}
                   >
                     <Icone size={20} aria-hidden="true" />
                     <span>{item.rotulo}</span>
-                    <MarcaPlano recurso={item.recurso} />
                   </NavLink>
                 </li>
               );
@@ -67,76 +53,118 @@ const ListaPorGrupo: React.FC<ListaPorGrupoProps> = ({ itens, prefixo, aoEscolhe
   </>
 );
 
-/** Menu lateral agrupado (desktop, 768 px ou mais). */
+/** Barra lateral vinho com a logo negativa (desktop, 1024 px ou mais). */
 export const MenuLateral: React.FC<{ itens: ItemNavegacao[] }> = ({ itens }) => (
-  <nav aria-label="Menu principal" className="hidden md:flex md:flex-col fixed inset-y-0 left-0 w-64 overflow-y-auto border-r border-border-subtle bg-surface px-3 py-6">
-    <p className="px-3 pb-2 text-lg font-black text-primary tracking-tight">La-Doces</p>
-    <ListaPorGrupo itens={itens} prefixo="menu-lateral" />
+  <nav
+    aria-label="Menu principal"
+    className="hidden lg:flex lg:flex-col fixed inset-y-0 left-0 w-64 overflow-y-auto bg-vinho px-3 py-6 border-r-4 border-dourado"
+  >
+    <div className="flex justify-center pb-2">
+      <LogoMarca variante="negativa" largura={150} />
+    </div>
+    <ListaPorGrupo itens={itens} prefixo="menu-lateral" tom="escuro" />
   </nav>
 );
 
+interface BarraInferiorProps {
+  itens: ItemNavegacao[];
+  aoAbrirMais: () => void;
+  maisAberto: boolean;
+}
+
 /**
- * Barra inferior do celular: até 5 itens. Se houver mais, 4 itens + "Mais", que abre
- * o restante agrupado num diálogo.
+ * Barra inferior fixa do celular (e tablet): Início · Vender · Fidelidade · Receitas · Mais.
+ * Slot sem rota registrada fica oculto. Vinho, com o item ativo numa pílula creme.
  */
-export const NavegacaoInferior: React.FC<{ itens: ItemNavegacao[] }> = ({ itens }) => {
-  const [maisAberto, setMaisAberto] = useState(false);
-  const cabe = itens.length <= LIMITE_BARRA_INFERIOR;
-  const visiveis = cabe ? itens : itens.slice(0, LIMITE_BARRA_INFERIOR - 1);
-  const restantes = cabe ? [] : itens.slice(LIMITE_BARRA_INFERIOR - 1);
+export const BarraInferior: React.FC<BarraInferiorProps> = ({ itens, aoAbrirMais, maisAberto }) => {
+  const { barra } = dividirBarraInferior(itens);
 
   return (
     <nav
       aria-label="Navegação inferior"
-      className="md:hidden fixed inset-x-0 bottom-0 z-40 border-t border-border-subtle bg-surface px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2"
+      className="lg:hidden fixed inset-x-0 bottom-0 z-40 rounded-t-[1.75rem] border-t-4 border-dourado bg-vinho px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 shadow-[0_-6px_18px_-8px_rgb(0_0_0/0.4)]"
     >
-      <ul className="grid gap-1" style={{ gridTemplateColumns: `repeat(${visiveis.length + (cabe ? 0 : 1)}, minmax(0, 1fr))` }}>
-        {visiveis.map((item) => {
-          const Icone = item.icone;
+      <ul className="grid gap-1" style={{ gridTemplateColumns: `repeat(${barra.length + 1}, minmax(0, 1fr))` }}>
+        {barra.map((slot) => {
+          const Icone = slot.icone;
           return (
-            <li key={item.caminho}>
+            <li key={slot.caminho}>
               <NavLink
-                to={item.caminho}
-                end={item.caminho === '/'}
+                to={slot.caminho}
+                end={slot.caminho === '/'}
                 className={({ isActive }) =>
-                  `flex flex-col items-center justify-center gap-0.5 min-h-11 rounded-button px-1 text-[11px] font-bold ${
-                    isActive ? 'bg-primary text-primary-contrast' : 'text-text-main'
+                  `flex min-h-14 flex-col items-center justify-center gap-0.5 rounded-pilula px-1 text-[11px] font-bold ${
+                    isActive ? 'bg-creme text-vinho' : 'text-creme'
                   }`
                 }
               >
-                <Icone size={20} aria-hidden="true" />
-                <span className="truncate max-w-full">{item.rotulo}</span>
+                <Icone size={22} aria-hidden="true" />
+                <span className="max-w-full truncate">{slot.rotulo}</span>
               </NavLink>
             </li>
           );
         })}
-        {!cabe && (
-          <li>
-            <button
-              type="button"
-              aria-haspopup="dialog"
-              aria-expanded={maisAberto}
-              onClick={() => setMaisAberto(true)}
-              className="flex w-full flex-col items-center justify-center gap-0.5 min-h-11 rounded-button px-1 text-[11px] font-bold text-text-main"
-            >
-              <Ellipsis size={20} aria-hidden="true" />
-              <span>Mais</span>
-            </button>
-          </li>
-        )}
+        <li>
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            aria-expanded={maisAberto}
+            onClick={aoAbrirMais}
+            className={`flex min-h-14 w-full flex-col items-center justify-center gap-0.5 rounded-pilula px-1 text-[11px] font-bold ${
+              maisAberto ? 'bg-creme text-vinho' : 'text-creme'
+            }`}
+          >
+            <Ellipsis size={22} aria-hidden="true" />
+            <span>Mais</span>
+          </button>
+        </li>
       </ul>
-
-      <Modal open={maisAberto} onClose={() => setMaisAberto(false)} label="Mais opções">
-        <div className="p-5 space-y-2">
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg font-black text-text-main">Mais opções</h2>
-            <button type="button" onClick={() => setMaisAberto(false)} className="min-h-11 px-4 rounded-button border border-border-subtle text-text-main font-bold">
-              Fechar
-            </button>
-          </div>
-          <ListaPorGrupo itens={restantes} prefixo="menu-mais" aoEscolher={() => setMaisAberto(false)} />
-        </div>
-      </Modal>
     </nav>
+  );
+};
+
+interface FolhaMaisProps {
+  aberto: boolean;
+  aoFechar: () => void;
+  itens: ItemNavegacao[];
+  tema: ReturnType<typeof useTheme>;
+  aoSair: () => void;
+}
+
+/** Folha (bottom sheet) "Mais": os demais itens do menu, tema e sair. */
+export const FolhaMais: React.FC<FolhaMaisProps> = ({ aberto, aoFechar, itens, tema, aoSair }) => {
+  const { mais } = dividirBarraInferior(itens);
+  const escuro = tema.theme !== 'light';
+  return (
+    <Modal open={aberto} onClose={aoFechar} label="Mais opções" posicao="baixo" className="bg-background">
+      <div className="space-y-2 p-5 pb-8">
+        <div className="mx-auto h-1.5 w-12 rounded-full bg-coral-claro" aria-hidden="true" />
+        <div className="flex items-center justify-between">
+          <TituloMarca como="h2" tamanho="md">Mais opções</TituloMarca>
+          <button type="button" onClick={aoFechar} className="min-h-12 rounded-pilula border-2 border-coral-claro px-5 font-bold text-text-main">
+            Fechar
+          </button>
+        </div>
+        <ListaPorGrupo itens={mais} prefixo="menu-mais" tom="claro" aoEscolher={aoFechar} />
+        <div className="grid grid-cols-2 gap-2 pt-4">
+          <button
+            type="button"
+            onClick={() => tema.setTheme(escuro ? 'light' : 'dark')}
+            className="flex min-h-12 items-center justify-center gap-2 rounded-pilula border-2 border-coral-claro bg-surface font-bold text-text-main"
+          >
+            {escuro ? <Sun size={18} aria-hidden="true" /> : <Moon size={18} aria-hidden="true" />}
+            {escuro ? 'Tema claro' : 'Tema escuro'}
+          </button>
+          <button
+            type="button"
+            onClick={aoSair}
+            className="flex min-h-12 items-center justify-center gap-2 rounded-pilula bg-vinho font-bold text-white"
+          >
+            <LogOut size={18} aria-hidden="true" />
+            Sair
+          </button>
+        </div>
+      </div>
+    </Modal>
   );
 };

@@ -9,13 +9,15 @@ interface ModalProps {
   className?: string;
   /** false quando o modal é bloqueante de propósito (ex.: senha inicial) — Esc e clique fora não fecham. */
   dismissible?: boolean;
+  /** 'baixo' = folha que sobe da base da tela (bottom sheet), como o menu "Mais" no celular. */
+  posicao?: 'centro' | 'baixo';
 }
 
 // Modal genérico e acessível: prende o foco dentro dele (Tab não escapa para
 // trás da tela), fecha com Esc, e devolve o foco a quem abriu ao fechar.
 // Extraído porque cada tela nova reimplementava essa mecânica com pequenas
 // diferenças — este componente existe para não haver uma quarta versão.
-const Modal: React.FC<ModalProps> = ({ open, onClose, label, children, className = '', dismissible = true }) => {
+const Modal: React.FC<ModalProps> = ({ open, onClose, label, children, className = '', dismissible = true, posicao = 'centro' }) => {
   const dialogRef = useRef<HTMLDivElement>(null);
   const gatilhoAnterior = useRef<HTMLElement | null>(null);
   // onClose fica numa ref: se o pai passar uma função nova a cada renderização (inline), o efeito
@@ -69,7 +71,7 @@ const Modal: React.FC<ModalProps> = ({ open, onClose, label, children, className
 
   return (
     <div
-      className="fixed inset-0 z-[400] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-200"
+      className={`fixed inset-0 z-[400] flex justify-center bg-black/70 ${posicao === 'baixo' ? 'items-end' : 'items-center p-4'} backdrop-blur-sm animate-in fade-in duration-200`}
       onClick={() => { if (dismissible && onClose) onClose(); }}
     >
       <div
@@ -83,7 +85,7 @@ const Modal: React.FC<ModalProps> = ({ open, onClose, label, children, className
         // avisos) fica cortado e inalcançável — ver auditoria "senha
         // inicial" achado 8. `className` do chamador pode sobrescrever se
         // precisar de outro limite, mas o padrão nunca fica sem rolagem.
-        className={`bg-surface w-full max-h-[90vh] overflow-y-auto rounded-[2.5rem] shadow-2xl animate-in zoom-in-95 duration-200 ${className}`}
+        className={`bg-surface w-full max-h-[90vh] overflow-y-auto shadow-2xl ${posicao === 'baixo' ? 'max-w-xl rounded-t-[2rem]' : 'rounded-[2.5rem]'} animate-in zoom-in-95 duration-200 ${className}`}
       >
         {children}
       </div>

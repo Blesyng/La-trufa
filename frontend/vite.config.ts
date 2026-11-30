@@ -41,32 +41,32 @@ export default defineConfig({
       registerType: 'prompt',
       // 'masked-icon.svg' saiu: nunca existiu em public/, e listar um arquivo
       // ausente só polui o precache.
-      includeAssets: ['favicon.svg', 'apple-touch-icon.png'],
+      includeAssets: ['marca/favicon.png', 'marca/apple-touch-icon.png'],
       manifest: {
-        name: 'La-Doces',
-        short_name: 'La-Doces',
+        name: 'La Truffa Doces',
+        short_name: 'La Truffa',
         description: 'Gestão de confeitaria: custo, produção e vendas',
-        theme_color: '#db2777',
-        background_color: '#ffffff',
+        theme_color: '#7A0019',
+        background_color: '#FFE7D6',
         display: 'standalone',
         start_url: '/',
         scope: '/',
         lang: 'pt-BR',
         icons: [
           {
-            src: '/pwa-192x192.png',
+            src: '/marca/icone-192.png',
             sizes: '192x192',
             type: 'image/png'
           },
           {
-            src: '/pwa-512x512.png',
+            src: '/marca/icone-512.png',
             sizes: '512x512',
             type: 'image/png'
           },
           // `maskable` é o que deixa o Android recortar o ícone no formato do
           // lançador (círculo, squircle) sem cortar o logo nem deixar borda branca.
           {
-            src: '/pwa-512x512.png',
+            src: '/marca/icone-512.png',
             sizes: '512x512',
             type: 'image/png',
             purpose: 'maskable'

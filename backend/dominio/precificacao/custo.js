@@ -3,7 +3,7 @@
  * Custo de insumos e de receita (valores exatos, em centavos fracionados).
  *
  * custoInsumo = (preço da embalagem / tamanho da embalagem na base) x quantidade usada na base x (1 + perda/100)
- * custoReceita = soma dos insumos + embalagem por unidade x rendimento
+ * custoReceita = soma dos insumos + (embalagem por unidade + embalagens por unidade) x rendimento
  *
  * Cada função devolve racional exato (ver racional.js). Nada é arredondado aqui:
  * o arredondamento para centavos acontece uma única vez, na formação do preço.
@@ -38,7 +38,11 @@ function custoInsumo({
 }
 
 // Soma os insumos da receita e a embalagem por unidade (multiplicada pelo rendimento).
-// Devolve cada insumo com seu custo, a embalagem e o total de insumos (base dos indiretos).
+// Item com `porUnidade: true` é uma EMBALAGEM (saquinho, palito, adesivo, caixa): a quantidade
+// informada vale POR UNIDADE produzida, então o custo dele é multiplicado pelo rendimento e entra
+// no total de embalagem, não na lista de ingredientes.
+// Devolve cada insumo com seu custo, as embalagens por item, a embalagem total e o total de
+// insumos (base dos indiretos).
 function custoReceita(itens, { embalagemPorUnidadeCentavos = 0, rendimento } = {}) {
   if (!Array.isArray(itens)) {
     throw new TypeError('Os itens da receita precisam ser uma lista.');
@@ -46,18 +50,30 @@ function custoReceita(itens, { embalagemPorUnidadeCentavos = 0, rendimento } = {
   const rend = racional.positivo(rendimento, 'Rendimento');
   const embalagemPorUnidade = racional.inteiroCentavos(embalagemPorUnidadeCentavos, 'Embalagem por unidade');
 
-  const itensCalculados = itens.map((item) => {
+  const ingredientes = [];
+  const embalagens = [];
+  for (const item of itens) {
     if (item === null || typeof item !== 'object') {
       throw new TypeError('Cada insumo da receita precisa ser um objeto.');
     }
-    return { nome: typeof item.nome === 'string' ? item.nome : null, custo: custoInsumo(item) };
-  });
+    const nome = typeof item.nome === 'string' ? item.nome : null;
+    const custoItem = custoInsumo(item);
+    if (item.porUnidade === true) {
+      embalagens.push({ nome, custo: racional.multiplica(custoItem, rend), custoPorUnidade: custoItem });
+    } else {
+      ingredientes.push({ nome, custo: custoItem });
+    }
+  }
 
-  const insumos = racional.somaLista(itensCalculados.map((i) => i.custo));
-  const embalagem = racional.multiplica(embalagemPorUnidade, rend);
+  const insumos = racional.somaLista(ingredientes.map((i) => i.custo));
+  const embalagem = racional.soma(
+    racional.multiplica(embalagemPorUnidade, rend),
+    racional.somaLista(embalagens.map((e) => e.custo))
+  );
 
   return {
-    itens: itensCalculados,
+    itens: ingredientes,
+    itensEmbalagem: embalagens,
     embalagem,
     totalInsumos: racional.soma(insumos, embalagem),
   };

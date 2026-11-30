@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { cadastrar, categoriaDoErro } from '../api';
 import { mensagemPara, TEXTOS } from '../textos';
 import { erroEmail, erroSenhaNova, focarCampo } from '../validacao';
+import { Mail, Store, User } from 'lucide-react';
 import LayoutEntrada from '../componentes/LayoutEntrada';
 import CampoTexto from '../componentes/CampoTexto';
 import CampoSenha from '../componentes/CampoSenha';
@@ -91,7 +92,7 @@ export default function Cadastro() {
           </p>
           <Link
             to="/entrar"
-            className="inline-flex w-full min-h-12 items-center justify-center rounded-button bg-primary px-5 text-base font-bold text-primary-contrast shadow-md"
+            className="inline-flex w-full min-h-12 items-center justify-center rounded-pilula bg-vinho px-5 text-base font-bold text-white shadow-marca"
           >
             Ir para a entrada
           </Link>
@@ -103,7 +104,7 @@ export default function Cadastro() {
   return (
     <LayoutEntrada
       titulo="Criar conta"
-      subtitulo="Cadastre sua loja para começar a usar o La-Doces."
+      subtitulo="Cadastre sua loja para começar a usar o La Truffa Doces."
       rodape={
         <>
           <p>Já tem conta?</p>
@@ -116,6 +117,7 @@ export default function Cadastro() {
 
         <CampoTexto
           id={IDS.nomeLoja}
+          icone={<Store size={20} />}
           rotulo="Nome da loja"
           autoComplete="organization"
           value={nomeLoja}
@@ -125,6 +127,7 @@ export default function Cadastro() {
 
         <CampoTexto
           id={IDS.nome}
+          icone={<User size={20} />}
           rotulo="Seu nome"
           autoComplete="name"
           value={nome}
@@ -134,6 +137,7 @@ export default function Cadastro() {
 
         <CampoTexto
           id={IDS.email}
+          icone={<Mail size={20} />}
           rotulo="E-mail"
           type="email"
           inputMode="email"

@@ -3,6 +3,8 @@ import { validarInsumo, type CamposInsumo } from './validacao';
 
 const VALIDOS: CamposInsumo = {
   nome: '  Farinha de trigo  ',
+  tipo: 'ingrediente',
+  quantidadeAtual: '',
   quantidadeEmbalagem: '1,5',
   unidadeEmbalagem: 'kg',
   precoDigitos: '1250',
@@ -17,6 +19,7 @@ describe('validarInsumo: regras iguais às do servidor', () => {
     expect(erros).toEqual({});
     expect(corpo).toEqual({
       nome: 'Farinha de trigo',
+      tipo: 'ingrediente',
       embalagem: { quantidade: '1.5', unidade: 'kg' },
       preco: '12,50',
       alergenos: ['leite', 'gluten'],
@@ -99,7 +102,7 @@ describe('ambiguidade de milhar (R-016)', () => {
 
   it('a quantidade da embalagem ambígua é recusada com a mensagem clara', () => {
     const r = validar(
-      { nome: 'Chocolate', quantidadeEmbalagem: '1.500', unidadeEmbalagem: 'g', precoDigitos: '1250', alergenos: [], quantidadeEstoque: '', unidadeEstoque: 'g' },
+      { nome: 'Chocolate', tipo: 'ingrediente', quantidadeAtual: '', quantidadeEmbalagem: '1.500', unidadeEmbalagem: 'g', precoDigitos: '1250', alergenos: [], quantidadeEstoque: '', unidadeEstoque: 'g' },
       { edicao: false },
     );
     expect(r.erros.quantidade).toBe(MSG_MILHAR_AMBIGUO);
@@ -108,7 +111,7 @@ describe('ambiguidade de milhar (R-016)', () => {
 
   it('o estoque mínimo ambíguo também é recusado', () => {
     const r = validar(
-      { nome: 'Chocolate', quantidadeEmbalagem: '1', unidadeEmbalagem: 'kg', precoDigitos: '1250', alergenos: [], quantidadeEstoque: '2.000', unidadeEstoque: 'g' },
+      { nome: 'Chocolate', tipo: 'ingrediente', quantidadeAtual: '', quantidadeEmbalagem: '1', unidadeEmbalagem: 'kg', precoDigitos: '1250', alergenos: [], quantidadeEstoque: '2.000', unidadeEstoque: 'g' },
       { edicao: false },
     );
     expect(r.erros.estoque).toBe(MSG_MILHAR_AMBIGUO);

@@ -160,7 +160,9 @@ const Ficha: React.FC<PropsFicha> = ({ produto, receita: receitaInicial, receita
         navegar(`/sabores/${criado.id}`, { replace: true });
       }
     } catch (erro) {
-      setErroGeral(mensagemDeErro(erro, 'Não foi possível salvar agora. Tente de novo.'));
+      const mensagem = mensagemDeErro(erro, 'Não foi possível salvar agora. Tente de novo.');
+      setErroGeral(mensagem);
+      error(mensagem);
     } finally {
       setSalvando(false);
     }

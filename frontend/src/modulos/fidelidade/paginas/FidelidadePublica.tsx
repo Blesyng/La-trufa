@@ -110,7 +110,7 @@ export default function FidelidadePublica() {
   if (estado.fase === 'carregando') {
     return (
       <Moldura>
-        <LogoMarca largura={176} />
+        <LogoMarca variante="auto" largura={176} />
         <p role="status" className="mt-8 text-text-muted">Abrindo seu cartão...</p>
       </Moldura>
     );
@@ -118,7 +118,7 @@ export default function FidelidadePublica() {
   if (estado.fase === 'erro-loja') {
     return (
       <Moldura>
-        <LogoMarca largura={176} />
+        <LogoMarca variante="auto" largura={176} />
         <p role="alert" className="mt-8 text-center font-semibold">{estado.mensagem}</p>
         <div className="mt-6 w-full"><BotaoPilula onClick={iniciar}>Tentar de novo</BotaoPilula></div>
       </Moldura>
@@ -177,11 +177,11 @@ function TelaCadastro({ loja, pausado, aoCadastrar }: { loja?: string; pausado: 
 
   return (
     <Moldura>
-      <LogoMarca largura={176} />
+      <LogoMarca variante="auto" largura={176} />
       <div className="relative mt-3 w-full">
-        <Coracao tamanho={28} className="absolute -top-8 left-0 -rotate-12" />
+        <Coracao tamanho={28} className="text-titulo absolute -top-8 left-0 -rotate-12" />
         <TituloMarca como="h1" tamanho="lg" className="pr-2">
-          Bem-vindo(a) ao Cartão Fidelidade! <Coracao tamanho={20} className="text-vinho" />
+          Bem-vindo(a) ao Cartão Fidelidade! <Coracao tamanho={20} className="text-titulo" />
         </TituloMarca>
         <p className="mt-3 max-w-[17rem] text-sm leading-snug text-text-main">
           Cadastre-se para começar a acumular suas compras e ganhar sabores incríveis!
@@ -258,9 +258,9 @@ function TelaProgresso({ cartao, token, aoAtualizar, aoExpirarSessao }: { cartao
 
   return (
     <Moldura>
-      <LogoMarca largura={176} />
+      <LogoMarca variante="auto" largura={176} />
       <div className="mt-4 flex items-center justify-center gap-3">
-        <ScanBarcode aria-hidden="true" size={44} strokeWidth={1.6} className="shrink-0 text-vinho" />
+        <ScanBarcode aria-hidden="true" size={44} strokeWidth={1.6} className="shrink-0 text-titulo" />
         <TituloMarca como="h1" tamanho="md">Digite o código<br />da sua compra</TituloMarca>
       </div>
 
@@ -268,7 +268,7 @@ function TelaProgresso({ cartao, token, aoAtualizar, aoExpirarSessao }: { cartao
         <CaixasCodigo valor={codigo} modo="entrada" onChange={(v) => { setCodigo(v); setErro(''); }} desabilitado={enviando} focoAutomatico={false} />
         <div aria-live="polite" className="text-center text-sm font-semibold">
           {erro && <p role="alert" className="text-danger">{erro}</p>}
-          {aviso && <p className="text-vinho">{aviso}</p>}
+          {aviso && <p className="text-titulo">{aviso}</p>}
         </div>
         <BotaoPilula type="submit" carregando={enviando} textoCarregando="Validando...">Validar compra</BotaoPilula>
       </form>
@@ -317,11 +317,11 @@ function TelaPremio({
 
   return (
     <Moldura>
-      <LogoMarca largura={132} />
+      <LogoMarca variante="auto" largura={132} />
       <div className="-mt-1"><Presente tamanho={112} /></div>
       <div className="flex items-center justify-center gap-2">
         <TituloMarca como="h1" tamanho="xl" centralizado>Parabéns!</TituloMarca>
-        <Coracao tamanho={26} />
+        <Coracao tamanho={26} className="text-titulo" />
       </div>
       <p className="mt-1 text-center text-base font-semibold leading-snug">
         Você completou<br />{total} compras e ganhou

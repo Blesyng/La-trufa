@@ -50,7 +50,7 @@ export default function FidelidadePainel() {
             tabIndex={aba === a.id ? 0 : -1}
             onClick={() => setAba(a.id)}
             onKeyDown={(e) => aoTeclar(e, i)}
-            className={`min-h-12 shrink-0 rounded-pilula px-5 text-sm font-bold transition ${aba === a.id ? 'bg-vinho text-white shadow-marca' : 'border-2 border-coral-claro bg-surface text-vinho'}`}
+            className={`min-h-12 shrink-0 rounded-pilula px-5 text-sm font-bold transition ${aba === a.id ? 'bg-vinho text-white shadow-marca' : 'border-2 border-coral-claro bg-surface text-titulo'}`}
           >
             {a.rotulo}
           </button>

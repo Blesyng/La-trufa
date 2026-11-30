@@ -25,6 +25,24 @@ describe('componentes de marca', () => {
     expect(screen.getByRole('link', { name: 'Vender' })).toHaveAttribute('href', '/vender');
   });
 
+  it('LogoMarca auto traz o logo colorido e o branco (o CSS escolhe pelo tema)', () => {
+    const { container } = render(<LogoMarca variante="auto" />);
+    const imagens = Array.from(container.querySelectorAll('img'));
+    expect(imagens).toHaveLength(2);
+    expect(imagens.map((i) => i.getAttribute('src'))).toEqual(['/marca/logo.png', '/marca/logo-negativa.png']);
+    expect(imagens[0].className).toContain('logo-tema-claro');
+    expect(imagens[1].className).toContain('logo-tema-escuro');
+  });
+
+  it('CampoPilula e Coracao: foco na pílula e cor própria só quando pedida', () => {
+    const { container } = render(<><CampoPilula id="x" rotulo="X" /><Coracao /><Coracao className="text-titulo" /></>);
+    expect(container.querySelector('.campo-pilula')).not.toBeNull();
+    const [padrao, propria] = Array.from(container.querySelectorAll('svg'));
+    expect(padrao.getAttribute('class')).toContain('text-vinho');
+    expect(propria.getAttribute('class')).toContain('text-titulo');
+    expect(propria.getAttribute('class')).not.toContain('text-vinho');
+  });
+
   it('CampoPilula associa o rótulo e mostra o erro', () => {
     render(<CampoPilula id="nome" rotulo="Seu nome" icone={<User />} erro="Informe o nome" />);
     expect(screen.getByLabelText('Seu nome')).toHaveAttribute('aria-invalid', 'true');

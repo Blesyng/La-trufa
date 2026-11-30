@@ -45,7 +45,7 @@ export default function AjusteSelos({ leads, clienteId, aoAjustar }: { leads: Le
         </label>
       )}
       <div className="flex items-center justify-center gap-4">
-        <button type="button" aria-label="Tirar um selo" onClick={() => setDelta((d) => (d - 1 === 0 ? -1 : d - 1))} className="flex size-12 items-center justify-center rounded-full bg-coral-claro text-vinho"><Minus /></button>
+        <button type="button" aria-label="Tirar um selo" onClick={() => setDelta((d) => (d - 1 === 0 ? -1 : d - 1))} className="flex size-12 items-center justify-center rounded-full bg-coral-claro text-titulo"><Minus /></button>
         <output aria-live="polite" className="min-w-16 text-center font-marca text-3xl text-titulo">{delta > 0 ? `+${delta}` : delta}</output>
         <button type="button" aria-label="Dar um selo" onClick={() => setDelta((d) => (d + 1 === 0 ? 1 : d + 1))} className="flex size-12 items-center justify-center rounded-full bg-vinho text-white"><Plus /></button>
       </div>
@@ -53,7 +53,7 @@ export default function AjusteSelos({ leads, clienteId, aoAjustar }: { leads: Le
         <span className="sr-only">Motivo do ajuste</span>
         <input value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Motivo (obrigatório)" maxLength={200} className={classeCampo} />
       </label>
-      {msg && <p role={msg.ok ? 'status' : 'alert'} className={`text-sm font-semibold ${msg.ok ? 'text-vinho' : 'text-danger'}`}>{msg.texto}</p>}
+      {msg && <p role={msg.ok ? 'status' : 'alert'} className={`text-sm font-semibold ${msg.ok ? 'text-titulo' : 'text-danger'}`}>{msg.texto}</p>}
       <BotaoPilula type="submit" seta={false} carregando={enviando} textoCarregando="Salvando...">Registrar ajuste</BotaoPilula>
     </form>
   );

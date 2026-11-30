@@ -31,7 +31,7 @@ export default function Insights() {
           {dados?.sabores_geral.length ? <Barras itens={dados.sabores_geral} /> : <p className="text-sm text-text-muted">Ainda sem vendas com código.</p>}
           {canais.map(([canal, itens]) => (
             <div key={canal} className="mt-4">
-              <h4 className="mb-2 text-sm font-bold text-vinho">Só no {nomeCanal(canal)}</h4>
+              <h4 className="mb-2 text-sm font-bold text-titulo">Só no {nomeCanal(canal)}</h4>
               <Barras itens={itens} />
             </div>
           ))}

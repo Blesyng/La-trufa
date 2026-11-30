@@ -23,13 +23,13 @@ export default function LayoutEntrada({ titulo, subtitulo, children, rodape, cor
     <main className="relative min-h-screen overflow-hidden bg-background text-text-main">
       <CaldaChocolate altura={72} className="absolute inset-x-0 top-0" />
       <div className="relative mx-auto flex w-full max-w-md min-w-0 flex-col items-center px-6 pt-14 pb-24">
-        <LogoMarca variante="positiva" largura={168} />
+        <LogoMarca variante="auto" largura={168} />
 
         <div className="mt-2 flex items-center justify-center gap-2 text-center">
           <BrilhoDourado className="shrink-0" tamanho={30} />
           <TituloMarca tamanho="lg" centralizado>
             {titulo}
-            {coracao && <Coracao tamanho={22} className="ml-1.5 align-baseline" />}
+            {coracao && <Coracao tamanho={22} className="ml-1.5 align-baseline text-titulo" />}
           </TituloMarca>
         </div>
         {subtitulo && <p className="mt-2 text-center text-sm text-text-muted">{subtitulo}</p>}

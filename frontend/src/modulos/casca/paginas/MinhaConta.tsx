@@ -27,7 +27,7 @@ function baixarJson(nomeArquivo: string, dados: unknown) {
 const OPCOES_TEMA = [
   { valor: 'light', rotulo: 'Claro' },
   { valor: 'dark', rotulo: 'Escuro' },
-  { valor: 'black', rotulo: 'Preto' },
+  { valor: 'contrast', rotulo: 'Alto contraste' },
 ] as const;
 
 const MinhaConta: React.FC = () => {
@@ -116,7 +116,7 @@ const MinhaConta: React.FC = () => {
       </header>
 
       <section aria-labelledby="titulo-dados" className="bg-surface rounded-card border border-border-subtle p-5 space-y-3">
-        <h2 id="titulo-dados" className="text-lg font-black text-text-main">Seus dados</h2>
+        <h2 id="titulo-dados" className="font-marca text-xl text-titulo">Seus dados</h2>
         <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3 text-sm">
           <div>
             <dt className="text-text-muted">Nome</dt>
@@ -138,7 +138,7 @@ const MinhaConta: React.FC = () => {
       </section>
 
       <section aria-labelledby="titulo-aparencia" className="bg-surface rounded-card border border-border-subtle p-5 space-y-3">
-        <h2 id="titulo-aparencia" className="text-lg font-black text-text-main">Aparência</h2>
+        <h2 id="titulo-aparencia" className="font-marca text-xl text-titulo">Aparência</h2>
         <div role="group" aria-label="Escolha o tema" className="flex flex-wrap gap-2">
           {OPCOES_TEMA.map((opcao) => (
             <button
@@ -146,8 +146,8 @@ const MinhaConta: React.FC = () => {
               type="button"
               aria-pressed={tema.mode === opcao.valor}
               onClick={() => tema.setTheme(opcao.valor)}
-              className={`min-h-11 px-4 rounded-button border font-bold ${
-                tema.mode === opcao.valor ? 'bg-primary text-primary-contrast border-primary' : 'border-border-subtle text-text-main'
+              className={`min-h-12 px-4 rounded-pilula border-2 font-bold ${
+                tema.mode === opcao.valor ? 'bg-primary text-primary-contrast border-primary' : 'border-coral-claro text-text-main'
               }`}
             >
               {opcao.rotulo}
@@ -157,7 +157,7 @@ const MinhaConta: React.FC = () => {
       </section>
 
       <section aria-labelledby="titulo-privacidade" className="bg-surface rounded-card border border-border-subtle p-5 space-y-4">
-        <h2 id="titulo-privacidade" className="text-lg font-black text-text-main">Seus dados pessoais</h2>
+        <h2 id="titulo-privacidade" className="font-marca text-xl text-titulo">Seus dados pessoais</h2>
         <p className="text-sm text-text-muted">
           Você pode baixar uma cópia dos seus dados ou pedir a exclusão da sua conta.
         </p>
@@ -166,14 +166,14 @@ const MinhaConta: React.FC = () => {
             type="button"
             onClick={meusDados}
             disabled={baixando}
-            className="min-h-11 px-5 rounded-button border border-border-subtle text-text-main font-bold disabled:opacity-60"
+            className="min-h-12 px-5 rounded-pilula border-2 border-coral-claro text-text-main font-bold disabled:opacity-60"
           >
             {baixando ? 'Preparando arquivo...' : 'Baixar meus dados'}
           </button>
           <button
             type="button"
             onClick={pedirExclusao}
-            className="min-h-11 px-5 rounded-button bg-primary text-primary-contrast font-bold"
+            className="min-h-12 px-5 rounded-pilula border-2 border-danger text-danger font-bold"
           >
             Excluir minha conta
           </button>
@@ -185,7 +185,7 @@ const MinhaConta: React.FC = () => {
         <button
           type="button"
           onClick={sair}
-          className="min-h-11 px-5 rounded-button border border-border-subtle text-text-main font-bold"
+          className="min-h-12 px-5 rounded-pilula border-2 border-coral-claro text-text-main font-bold"
         >
           Sair da conta
         </button>
@@ -193,7 +193,7 @@ const MinhaConta: React.FC = () => {
 
       <Modal open={exclusaoAberta} onClose={fecharExclusao} label="Confirmar exclusão da conta" dismissible={!enviandoExclusao}>
         <form onSubmit={confirmarExclusao} className="p-6 md:p-8 space-y-4" noValidate>
-          <h2 className="text-xl font-black text-text-main">Confirme com sua senha</h2>
+          <h2 className="font-marca text-2xl text-titulo">Confirme com sua senha</h2>
           <p className="text-sm text-text-muted">Digite sua senha atual para excluir a conta.</p>
           <div className="space-y-2">
             <label htmlFor="senha-exclusao" className="block text-sm font-bold text-text-main">
@@ -207,7 +207,7 @@ const MinhaConta: React.FC = () => {
               onChange={(e) => setSenha(e.target.value)}
               aria-invalid={erroSenha ? true : undefined}
               aria-describedby={erroSenha ? 'erro-senha-exclusao' : undefined}
-              className="w-full min-h-11 px-4 rounded-button border border-border-subtle bg-background text-text-main"
+              className="w-full min-h-12 px-4 rounded-pilula border border-border-subtle bg-background text-text-main"
             />
             {erroSenha && (
               <p id="erro-senha-exclusao" role="alert" className="text-sm font-bold text-text-main">
@@ -220,14 +220,14 @@ const MinhaConta: React.FC = () => {
               type="button"
               onClick={fecharExclusao}
               disabled={enviandoExclusao}
-              className="min-h-11 px-5 rounded-button border border-border-subtle text-text-main font-bold"
+              className="min-h-12 px-5 rounded-pilula border-2 border-coral-claro text-text-main font-bold"
             >
               Cancelar
             </button>
             <button
               type="submit"
               disabled={enviandoExclusao}
-              className="min-h-11 px-5 rounded-button bg-primary text-primary-contrast font-bold disabled:opacity-60"
+              className="min-h-12 px-5 rounded-pilula bg-danger text-danger-contrast font-bold disabled:opacity-60"
             >
               {enviandoExclusao ? 'Excluindo...' : 'Excluir minha conta'}
             </button>

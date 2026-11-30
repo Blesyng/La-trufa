@@ -36,7 +36,7 @@ function BaixaResgate() {
         </label>
         <BotaoPilula type="submit" seta={false} larguraTotal={false} disabled={codigo.length !== 6}>Validar</BotaoPilula>
       </form>
-      {msg && <p role={msg.ok ? 'status' : 'alert'} className={`mt-2 text-sm font-semibold ${msg.ok ? 'text-vinho' : 'text-danger'}`}>{msg.texto}</p>}
+      {msg && <p role={msg.ok ? 'status' : 'alert'} className={`mt-2 text-sm font-semibold ${msg.ok ? 'text-titulo' : 'text-danger'}`}>{msg.texto}</p>}
       <Estado carregando={carregando} erro={erro}>
         {abertos.length > 0 && (
           <ul className="mt-3 space-y-1 text-sm" aria-label="Prêmios aguardando retirada">
@@ -84,7 +84,7 @@ function Configuracao() {
           <input type="checkbox" checked={cfg.ativo} onChange={(e) => setCfg({ ...cfg, ativo: e.target.checked })} className="size-6 accent-vinho" />
           Cartão fidelidade ativo
         </label>
-        {msg && <p role={msg.ok ? 'status' : 'alert'} className={`text-sm font-semibold ${msg.ok ? 'text-vinho' : 'text-danger'}`}>{msg.texto}</p>}
+        {msg && <p role={msg.ok ? 'status' : 'alert'} className={`text-sm font-semibold ${msg.ok ? 'text-titulo' : 'text-danger'}`}>{msg.texto}</p>}
         <BotaoPilula type="submit" seta={false}>Salvar</BotaoPilula>
       </form>
     </CartaoMarca>

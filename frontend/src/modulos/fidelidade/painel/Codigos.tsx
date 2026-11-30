@@ -29,7 +29,7 @@ function Linha({ c, aoCancelar }: { c: CodigoFidelidade; aoCancelar: (id: number
       {c.observacao && !c.sabores && <p className="text-xs text-text-muted">{c.observacao}</p>}
       {c.usado_por_nome && <p className="mt-1 text-sm">Cliente: <strong>{c.usado_por_nome}</strong> ({exibirWhatsapp(c.usado_por_whatsapp ?? '')})</p>}
       {c.status === 'aberto' && (
-        <button type="button" onClick={() => aoCancelar(c.id)} className="mt-2 min-h-12 rounded-pilula border-2 border-coral-claro px-5 text-sm font-bold text-vinho">
+        <button type="button" onClick={() => aoCancelar(c.id)} className="mt-2 min-h-12 rounded-pilula border-2 border-coral-claro px-5 text-sm font-bold text-titulo">
           Cancelar código
         </button>
       )}
@@ -94,7 +94,7 @@ export default function Codigos({ aoMudar }: { aoMudar: () => void }) {
       </div>
       <div className="flex items-center gap-2">
         <label className="flex-1"><span className="sr-only">Filtrar por dia</span><input type="date" value={dia} onChange={(e) => setDia(e.target.value)} className={classeCampo} /></label>
-        {dia && <button type="button" onClick={() => setDia('')} className="min-h-12 rounded-pilula px-4 text-sm font-bold text-vinho">Limpar dia</button>}
+        {dia && <button type="button" onClick={() => setDia('')} className="min-h-12 rounded-pilula px-4 text-sm font-bold text-titulo">Limpar dia</button>}
       </div>
       {erroAcao && <p role="alert" className="text-sm font-semibold text-danger">{erroAcao}</p>}
       <Estado carregando={carregando} erro={erro} vazio={dados?.length === 0 && 'Nenhum código neste filtro.'}>

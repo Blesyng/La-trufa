@@ -114,7 +114,7 @@ const CascaProtegida: React.FC<{ rotas: RotaModulo[]; perfil: PerfilAtual }> = (
               </div>
 
               <Link to="/" aria-label="La Truffa Doces, ir para o início" className="lg:invisible flex justify-center">
-                <LogoMarca variante="positiva" largura={120} />
+                <LogoMarca variante="auto" largura={120} />
               </Link>
 
               <div className="flex items-center justify-end gap-1 shrink-0">

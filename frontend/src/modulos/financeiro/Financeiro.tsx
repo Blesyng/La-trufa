@@ -83,7 +83,7 @@ const Financeiro: React.FC = () => {
           className="flex min-h-12 min-w-12 items-center justify-center rounded-pilula text-titulo">
           <ChevronLeft aria-hidden="true" />
         </button>
-        <p className="font-bold capitalize text-text-main" aria-live="polite">{mesParaExibir(mes)}</p>
+        <p className="font-bold first-letter:uppercase text-text-main" aria-live="polite">{mesParaExibir(mes)}</p>
         <button type="button" aria-label="Próximo mês" disabled={mes >= mesAtual} onClick={() => trocarMes(1)}
           className="flex min-h-12 min-w-12 items-center justify-center rounded-pilula text-titulo disabled:opacity-40">
           <ChevronRight aria-hidden="true" />

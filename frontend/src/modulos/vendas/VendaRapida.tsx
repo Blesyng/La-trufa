@@ -198,7 +198,7 @@ const SucessoVenda: React.FC<SucessoProps> = ({ resultado, onNova }) => {
             <Coracao tamanho={16} className="text-white" /> Código de fidelidade
           </p>
           <CaixasCodigo valor={codigo.codigo} modo="leitura" />
-          <p className="text-lg font-bold text-titulo">Escreva no dindim ✍️</p>
+          <p className="text-lg font-bold text-titulo">Escreva no dindin ✍️</p>
           <p className="text-sm text-text-muted">Válido até {formatarDiaMes(codigo.expira_em) || '—'}</p>
           <div className="space-y-2">
             <BotaoPilula variante="secundaria" seta={false} icone={copiado ? <Check size={20} /> : <Copy size={20} />} onClick={copiar}>

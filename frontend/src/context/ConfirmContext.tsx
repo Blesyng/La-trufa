@@ -39,7 +39,7 @@ export const ConfirmProvider: React.FC<{ children: React.ReactNode }> = ({ child
           onClick={() => close(false)}
         >
           <div
-            className="bg-surface w-full max-w-sm rounded-[2.5rem] p-7 space-y-6 shadow-2xl border border-border-subtle animate-in zoom-in-95 duration-200"
+            className="bg-surface w-full max-w-sm rounded-modal p-7 space-y-6 shadow-2xl border border-border-subtle animate-in zoom-in-95 duration-200"
             onClick={(e) => e.stopPropagation()}
             role="alertdialog"
             aria-modal="true"
@@ -51,7 +51,7 @@ export const ConfirmProvider: React.FC<{ children: React.ReactNode }> = ({ child
               </div>
               <div className="space-y-2">
                 {state.title && (
-                  <h3 className="text-lg font-black text-text-main uppercase tracking-tight">{state.title}</h3>
+                  <h3 className="font-marca text-2xl text-titulo">{state.title}</h3>
                 )}
                 <p className="text-sm text-text-muted font-medium leading-relaxed whitespace-pre-line">{state.message}</p>
               </div>
@@ -61,7 +61,7 @@ export const ConfirmProvider: React.FC<{ children: React.ReactNode }> = ({ child
                 type="button"
                 onClick={() => close(false)}
                 autoFocus={isDanger}
-                className="flex-1 py-3.5 rounded-2xl font-black text-xs uppercase tracking-wider text-text-muted bg-background hover:opacity-80 transition-all active:scale-95 focus-visible:ring-2 focus-visible:ring-primary outline-none"
+                className="flex-1 min-h-12 rounded-pilula border-2 border-coral-claro font-bold text-sm text-text-main bg-surface hover:opacity-80 transition-all active:scale-95 focus-visible:ring-2 focus-visible:ring-primary outline-none"
               >
                 {state.cancelText || 'Cancelar'}
               </button>
@@ -69,7 +69,7 @@ export const ConfirmProvider: React.FC<{ children: React.ReactNode }> = ({ child
                 type="button"
                 onClick={() => close(true)}
                 autoFocus={!isDanger}
-                className={`flex-1 py-3.5 rounded-2xl font-black text-xs uppercase tracking-wider transition-all active:scale-95 shadow-lg focus-visible:ring-2 focus-visible:ring-offset-2 outline-none ${isDanger ? 'bg-danger text-danger-contrast hover:opacity-90 focus-visible:ring-danger' : 'bg-primary text-primary-contrast hover:opacity-90 focus-visible:ring-accent'}`}
+                className={`flex-1 min-h-12 rounded-pilula font-bold text-sm transition-all active:scale-95 shadow-lg focus-visible:ring-2 focus-visible:ring-offset-2 outline-none ${isDanger ? 'bg-danger text-danger-contrast hover:opacity-90 focus-visible:ring-danger' : 'bg-primary text-primary-contrast hover:opacity-90 focus-visible:ring-accent'}`}
               >
                 {state.confirmText || 'Confirmar'}
               </button>

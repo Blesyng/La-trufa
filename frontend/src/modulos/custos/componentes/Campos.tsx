@@ -25,7 +25,12 @@ export const CampoDinheiro: React.FC<PropsDinheiro> = ({ id, rotulo, centavos, o
     autoComplete="off"
     value={mascararPreco(String(centavos))}
     disabled={disabled}
-    ajuda={ajuda}
+    ajuda={
+      <>
+        {ajuda && <span className="block">{ajuda}</span>}
+        <span className="block">Digite só os números: 1250 vira 12,50.</span>
+      </>
+    }
     erro={erro}
     onChange={(e) => {
       const digitos = normalizarDigitosPreco(e.target.value);

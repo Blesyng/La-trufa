@@ -15,7 +15,7 @@ export function Chip({ ativo, onClick, children }: { ativo: boolean; onClick: ()
       type="button"
       onClick={onClick}
       aria-pressed={ativo}
-      className={`min-h-12 shrink-0 rounded-pilula border-2 px-4 text-sm font-bold ${ativo ? 'border-vinho bg-vinho text-white' : 'border-coral-claro bg-surface text-vinho'}`}
+      className={`min-h-12 shrink-0 rounded-pilula border-2 px-4 text-sm font-bold ${ativo ? 'border-vinho bg-vinho text-white' : 'border-coral-claro bg-surface text-titulo'}`}
     >
       {children}
     </button>

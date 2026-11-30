@@ -99,7 +99,7 @@ const LinhasItens: React.FC<Props> = ({ titulo, tipo, linhas, opcoes, erros, dis
                     type="button"
                     aria-label={`Remover ${tipo === 'embalagem' ? 'embalagem' : 'ingrediente'} ${n}`}
                     onClick={() => onMudar(linhas.filter((l) => l.chave !== linha.chave))}
-                    className="flex min-h-12 min-w-12 shrink-0 items-center justify-center rounded-pilula border-2 border-coral-claro bg-surface text-vinho"
+                    className="flex min-h-12 min-w-12 shrink-0 items-center justify-center rounded-pilula border-2 border-coral-claro bg-surface text-titulo"
                   >
                     <Trash2 size={20} aria-hidden="true" />
                   </button>
@@ -115,7 +115,7 @@ const LinhasItens: React.FC<Props> = ({ titulo, tipo, linhas, opcoes, erros, dis
           type="button"
           onClick={() => onMudar([...linhas, onNova()])}
           disabled={opcoes.length === 0}
-          className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-pilula border-2 border-dashed border-coral bg-surface px-4 text-sm font-bold text-vinho disabled:opacity-60"
+          className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-pilula border-2 border-dashed border-coral bg-surface px-4 text-sm font-bold text-titulo disabled:opacity-60"
         >
           <Plus size={18} aria-hidden="true" />
           {tipo === 'embalagem' ? 'Adicionar embalagem' : 'Adicionar ingrediente'}

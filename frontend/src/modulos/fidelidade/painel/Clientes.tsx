@@ -44,7 +44,7 @@ function Detalhe({ lead, aoMudar }: { lead: Lead; aoMudar: () => void }) {
         <AjusteSelos leads={[]} clienteId={lead.id} aoAjustar={() => { recarregar(); aoMudar(); }} />
       </div>
       <div className="space-y-2">
-        <button type="button" onClick={criarLink} className="inline-flex min-h-12 items-center gap-2 rounded-pilula border-2 border-coral-claro px-4 text-sm font-bold text-vinho">
+        <button type="button" onClick={criarLink} className="inline-flex min-h-12 items-center gap-2 rounded-pilula border-2 border-coral-claro px-4 text-sm font-bold text-titulo">
           <Link2 aria-hidden="true" size={18} /> Link de acesso (troca de aparelho)
         </button>
         {link && (
@@ -96,7 +96,7 @@ export default function Clientes({ aoMudar }: { aoMudar: () => void }) {
                     type="button"
                     aria-expanded={aberto === l.id}
                     onClick={() => setAberto(aberto === l.id ? null : l.id)}
-                    className="min-h-12 rounded-pilula border-2 border-coral-claro px-5 text-sm font-bold text-vinho"
+                    className="min-h-12 rounded-pilula border-2 border-coral-claro px-5 text-sm font-bold text-titulo"
                   >
                     {aberto === l.id ? 'Fechar' : 'Histórico e ajustes'}
                   </button>

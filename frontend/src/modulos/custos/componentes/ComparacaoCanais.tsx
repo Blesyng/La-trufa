@@ -49,7 +49,7 @@ function Sugerido({ canal, onUsar, podeEscrever }: { canal: CanalFicha | null; o
         <button
           type="button"
           onClick={() => onUsar(canal.preco_sugerido_centavos)}
-          className="min-h-12 rounded-pilula border-2 border-dourado bg-surface px-4 text-sm font-extrabold text-vinho"
+          className="min-h-12 rounded-pilula border-2 border-dourado bg-surface px-4 text-sm font-extrabold text-titulo"
         >
           Usar o sugerido
         </button>

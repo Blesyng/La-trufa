@@ -76,7 +76,7 @@ const ClientePicker: React.FC<ClientePickerProps> = ({ selecionado, onChange }) 
           {selecionado.nome}
           {selecionado.telefone && <span className="ml-2 text-sm font-normal text-text-muted">{formatarTelefone(selecionado.telefone)}</span>}
         </span>
-        <button type="button" onClick={() => onChange(null)} aria-label="Trocar cliente" className="flex h-12 w-12 items-center justify-center text-vinho">
+        <button type="button" onClick={() => onChange(null)} aria-label="Trocar cliente" className="flex h-12 w-12 items-center justify-center text-titulo">
           <X aria-hidden="true" size={20} />
         </button>
       </div>
@@ -93,7 +93,7 @@ const ClientePicker: React.FC<ClientePickerProps> = ({ selecionado, onChange }) 
               <button
                 type="button"
                 onClick={() => escolher(c)}
-                className="flex min-h-12 w-full items-center justify-between rounded-pilula bg-creme-claro px-4 text-left text-sm font-bold text-vinho"
+                className="flex min-h-12 w-full items-center justify-between rounded-pilula bg-creme-claro px-4 text-left text-sm font-bold text-titulo"
               >
                 <span>{c.nome}</span>
                 <span className="font-normal text-text-muted">{formatarTelefone(c.telefone)}</span>

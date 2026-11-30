@@ -99,7 +99,7 @@ describe('venda rápida: registrar', () => {
     expect(corpos('/pedidos/77/status')).toEqual([{ para: 'em_producao' }, { para: 'pronto' }, { para: 'entregue' }]);
     expect(corpos('/fidelidade/codigos')).toEqual([{ pedido_id: 77 }]);
     expect(screen.getByRole('img', { name: /K 7 M 2/ })).toBeInTheDocument();
-    expect(screen.getByText('Escreva no dindim ✍️')).toBeInTheDocument();
+    expect(screen.getByText('Escreva no dindin ✍️')).toBeInTheDocument();
     expect(screen.getByText('Válido até 15/12')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Copiar' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Enviar pelo WhatsApp' })).toBeInTheDocument();

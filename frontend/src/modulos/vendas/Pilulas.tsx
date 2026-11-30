@@ -20,7 +20,7 @@ function Pilulas<T extends string>({ rotulo, opcoes, valor, onChange }: PilulasP
             role="radio"
             aria-checked={ativa}
             onClick={() => onChange(opcao.valor)}
-            className={`min-h-12 flex-1 rounded-pilula border-2 px-3 text-sm font-bold transition ${
+            className={`min-h-12 flex-1 rounded-pilula border-2 px-2 text-sm leading-tight font-bold transition ${
               ativa ? 'border-vinho bg-vinho text-white shadow-marca' : 'border-coral-claro bg-surface text-titulo'
             }`}
           >

@@ -26,7 +26,7 @@ export default function CampoPilula({ id, rotulo, rotuloVisivel = false, icone, 
         {rotulo}
       </label>
       <div
-        className={`flex min-h-12 items-center gap-3 rounded-pilula border-2 bg-surface px-4 focus-within:border-vinho ${
+        className={`campo-pilula flex min-h-12 items-center gap-3 rounded-pilula border-2 bg-surface px-4 focus-within:border-vinho ${
           erro ? 'border-danger' : 'border-coral-claro'
         }`}
       >

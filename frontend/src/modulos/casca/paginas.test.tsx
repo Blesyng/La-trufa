@@ -47,8 +47,8 @@ describe('Minha conta', () => {
     instalarApi(roteiroLogado());
     renderizarCasca({ rotas: rotasCasca, rota: '/conta' });
     await screen.findByRole('heading', { name: 'Minha conta' });
-    fireEvent.click(screen.getByRole('button', { name: 'Preto' }));
-    expect(screen.getByRole('button', { name: 'Preto' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Alto contraste' }));
+    expect(screen.getByRole('button', { name: 'Alto contraste' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('button', { name: 'Claro' })).toHaveAttribute('aria-pressed', 'false');
   });
 

@@ -52,11 +52,11 @@ const GradeSabores: React.FC<GradeSaboresProps> = ({ produtos, quantidades, cana
                 onClick={() => mudar(produto, -1)}
                 disabled={qtd === 0}
                 aria-label={`Tirar um ${produto.nome}`}
-                className="flex h-12 w-12 items-center justify-center rounded-full text-vinho disabled:opacity-30"
+                className="flex h-12 w-12 items-center justify-center rounded-full text-titulo disabled:opacity-30"
               >
                 <Minus aria-hidden="true" size={22} strokeWidth={3} />
               </button>
-              <span aria-label={`Quantidade de ${produto.nome}`} className="min-w-8 text-center text-xl font-extrabold text-vinho">
+              <span aria-label={`Quantidade de ${produto.nome}`} className="min-w-8 text-center text-xl font-extrabold text-titulo">
                 {qtd}
               </span>
               <button

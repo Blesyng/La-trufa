@@ -144,6 +144,13 @@
   --tw-shadow-color: rgba(0, 0, 0, 0.6) !important;
 }
 
+/* Logo que troca sozinho: colorido no claro, branco nos temas escuros. */
+.logo-tema-escuro { display: none; }
+[data-theme='dark'] .logo-tema-claro,
+[data-theme='black'] .logo-tema-claro { display: none; }
+[data-theme='dark'] .logo-tema-escuro,
+[data-theme='black'] .logo-tema-escuro { display: inline-block; }
+
 body {
   background-color: var(--bg-main);
   color: var(--text-main);
@@ -198,6 +205,15 @@ button:active, a:active {
 
 /* ACCESSIBILITY: Visible focus state (cor definida por tema, ver --focus-ring) */
 *:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Campo em pílula: o foco aparece na borda da pílula (focus-within), não num retângulo dentro dela. */
+.campo-pilula input:focus-visible {
+  outline: none;
+}
+.campo-pilula:focus-within {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }

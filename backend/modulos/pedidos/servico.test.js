@@ -131,8 +131,8 @@ describe('pedidos: serviço (regras puras e atomicidade)', () => {
   describe('entrada de itens e dinheiro', () => {
     it('itens aceitam product_id numérico ou texto de dígitos', () => {
       const itens = servico.parseItens([{ product_id: '12', quantidade: '3' }, { product_id: 7, quantidade: 1, opcoes: ['4'] }]);
-      assert.deepEqual(itens[0], { productId: 12, quantidade: 3, opcaoIds: [] });
-      assert.deepEqual(itens[1], { productId: 7, quantidade: 1, opcaoIds: [4] });
+      assert.deepEqual(itens[0], { productId: 12, quantidade: 3, opcaoIds: [], precoPraticado: null });
+      assert.deepEqual(itens[1], { productId: 7, quantidade: 1, opcaoIds: [4], precoPraticado: null });
     });
 
     it('item com campo de preço é 400 com a mensagem do servidor', () => {

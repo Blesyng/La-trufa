@@ -1,0 +1,282 @@
+import { api } from '../../services/apiClient';
+import { mensagemDeErro } from '../../utils/apiError';
+import {
+  centavosParaTexto,
+  type Canal,
+  type FormaPagamento,
+  type ProdutoVenda,
+  type StatusPedido,
+} from './dominio';
+
+// Chamadas das telas de venda. Tudo passa pelo apiClient (cookie httpOnly). Preço, custo e total
+// de verdade são do servidor; aqui só se manda o que a Camila escolheu.
+
+export interface Pagina<T> {
+  items: T[];
+  total: number;
+  page: number;
+  limit: number;
+}
+
+export interface ItemPedido {
+  id: number;
+  product_id: number | null;
+  nome_produto: string;
+  quantidade: number;
+  preco_unitario_centavos: number;
+  total_centavos: number;
+}
+
+export interface Pagamento {
+  id: number;
+  tipo: 'sinal' | 'saldo' | 'reembolso';
+  forma: string;
+  valor_centavos: number;
+  created_at: string;
+}
+
+export interface PedidoResumo {
+  id: number;
+  numero: number;
+  canal: string;
+  status: StatusPedido;
+  entrega_em: string | null;
+  cliente: { id: number; nome: string } | null;
+  total_centavos: number;
+  pago_centavos: number;
+  saldo_centavos: number;
+  sinal_exigido_centavos: number;
+  codigo_externo: string | null;
+  created_at: string;
+}
+
+export interface PedidoDetalhe extends PedidoResumo {
+  tipo_entrega: 'retirada' | 'entrega';
+  observacoes: string | null;
+  desconto_centavos: number;
+  subtotal_centavos: number;
+  sinal_percentual: number;
+  itens: ItemPedido[];
+  pagamentos: Pagamento[];
+  cancelado_motivo: string | null;
+}
+
+export interface Endereco {
+  id: number;
+  logradouro: string;
+  numero: string | null;
+  bairro: string | null;
+  cidade: string | null;
+  principal: boolean;
+}
+
+export interface Cliente {
+  id: number;
+  nome: string;
+  telefone: string | null;
+  email: string | null;
+  data_nascimento: string | null;
+  observacoes: string | null;
+  enderecos?: Endereco[];
+}
+
+export interface CodigoFidelidade {
+  codigo: string;
+  expira_em: string | null;
+}
+
+export const erroDaApi = (erro: unknown, padrao?: string): string => mensagemDeErro(erro, padrao);
+
+export function statusHttp(erro: unknown): number | null {
+  const status = (erro as { response?: { status?: unknown } } | null)?.response?.status;
+  return typeof status === 'number' ? status : null;
+}
+
+// ---------------------------------------------------------------------------
+// Produtos (grade de sabores)
+// ---------------------------------------------------------------------------
+
+export async function listarProdutosVenda(): Promise<ProdutoVenda[]> {
+  const { data } = await api.get<Pagina<ProdutoVenda>>('/produtos', { params: { limit: 100, ordem: 'nome' } });
+  return data.items;
+}
+
+// ---------------------------------------------------------------------------
+// Pedidos
+// ---------------------------------------------------------------------------
+
+export interface ItemParaPedido {
+  product_id: number;
+  quantidade: number;
+  /** Preço por unidade realmente cobrado, em reais como texto. Omitido = preço do produto. */
+  preco_praticado?: string;
+}
+
+export interface NovoPedido {
+  canal: Canal | 'manual';
+  tipo_entrega: 'retirada' | 'entrega';
+  itens: ItemParaPedido[];
+  customer_id?: number;
+  customer_address_id?: number;
+  entrega_em?: string;
+  observacoes?: string;
+  sinal_percentual?: string;
+  desconto?: string;
+  codigo_externo?: string;
+}
+
+export async function criarPedido(corpo: NovoPedido): Promise<PedidoDetalhe> {
+  const { data } = await api.post<PedidoDetalhe>('/pedidos', corpo);
+  return data;
+}
+
+export async function listarPedidos(params: Record<string, string | number> = {}): Promise<Pagina<PedidoResumo>> {
+  const { data } = await api.get<Pagina<PedidoResumo>>('/pedidos', { params });
+  return data;
+}
+
+export async function buscarPedido(id: number): Promise<PedidoDetalhe> {
+  const { data } = await api.get<PedidoDetalhe>(`/pedidos/${id}`);
+  return data;
+}
+
+export interface EdicaoPedido {
+  entrega_em?: string | null;
+  observacoes?: string | null;
+  desconto?: string;
+  sinal_percentual?: string;
+}
+
+export async function atualizarPedido(id: number, corpo: EdicaoPedido): Promise<PedidoDetalhe> {
+  const { data } = await api.patch<PedidoDetalhe>(`/pedidos/${id}`, corpo);
+  return data;
+}
+
+function chaveUnica(pedidoId: number, tipo: string): string {
+  const sorteio = Math.random().toString(36).slice(2, 10);
+  return `app-${pedidoId}-${tipo}-${Date.now().toString(36)}-${sorteio}`;
+}
+
+export async function registrarPagamento(
+  pedidoId: number,
+  tipo: 'sinal' | 'saldo',
+  forma: FormaPagamento,
+  valorCentavos: number
+): Promise<void> {
+  await api.post(`/pedidos/${pedidoId}/pagamentos`, {
+    tipo,
+    forma,
+    valor: centavosParaTexto(valorCentavos),
+    chave_idempotencia: chaveUnica(pedidoId, tipo),
+  });
+}
+
+export async function mudarStatus(pedidoId: number, para: 'em_producao' | 'pronto' | 'entregue'): Promise<void> {
+  await api.post(`/pedidos/${pedidoId}/status`, { para });
+}
+
+export async function cancelarPedido(pedidoId: number, motivo: string): Promise<void> {
+  await api.post(`/pedidos/${pedidoId}/cancelar`, { motivo });
+}
+
+// ---------------------------------------------------------------------------
+// Código de fidelidade (contrato com o módulo de Fidelidade)
+// ---------------------------------------------------------------------------
+
+/** Pede o código da venda. Qualquer falha (404, 5xx, rede) vira null: a venda já está registrada. */
+export async function gerarCodigoDaVenda(pedidoId: number): Promise<CodigoFidelidade | null> {
+  try {
+    const { data } = await api.post<{ codigos?: CodigoFidelidade[] }>('/fidelidade/codigos', { pedido_id: pedidoId });
+    const primeiro = data?.codigos?.[0];
+    return primeiro && primeiro.codigo ? { codigo: primeiro.codigo, expira_em: primeiro.expira_em ?? null } : null;
+  } catch {
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Venda rápida: a sequência completa
+// ---------------------------------------------------------------------------
+
+export interface VendaRapida {
+  canal: Canal;
+  forma: FormaPagamento;
+  itens: ItemParaPedido[];
+  totalCentavos: number;
+  codigoExterno?: string;
+}
+
+export interface ResultadoVenda {
+  pedido: PedidoDetalhe;
+  codigo: CodigoFidelidade | null;
+  /** Passos que não deram certo depois de a venda ser criada (a venda continua registrada). */
+  avisos: string[];
+}
+
+/**
+ * Registra a venda como paga e entregue: cria o pedido (retirada, sem cliente), lança o pagamento
+ * do total e leva o status até "entregue" (a baixa de estoque acontece em "em produção", no servidor).
+ * Se um passo depois da criação falhar, a venda fica registrada e o aviso explica o que faltou.
+ */
+export async function registrarVendaRapida(venda: VendaRapida): Promise<ResultadoVenda> {
+  const corpo: NovoPedido = { canal: venda.canal, tipo_entrega: 'retirada', itens: venda.itens };
+  if (venda.codigoExterno?.trim()) corpo.codigo_externo = venda.codigoExterno.trim();
+  const pedido = await criarPedido(corpo);
+
+  const avisos: string[] = [];
+  try {
+    await registrarPagamento(pedido.id, 'saldo', venda.forma, pedido.total_centavos);
+    for (const para of ['em_producao', 'pronto', 'entregue'] as const) await mudarStatus(pedido.id, para);
+  } catch (erro) {
+    avisos.push(erroDaApi(erro, 'A venda foi criada, mas não deu para concluir o pagamento e a entrega. Confira em Encomendas.'));
+  }
+  const codigo = await gerarCodigoDaVenda(pedido.id);
+  return { pedido, codigo, avisos };
+}
+
+// ---------------------------------------------------------------------------
+// Clientes
+// ---------------------------------------------------------------------------
+
+export async function listarClientes(q: string, limit = 50): Promise<Pagina<Cliente>> {
+  const { data } = await api.get<Pagina<Cliente>>('/clientes', { params: { q: q || undefined, limit, ordem: 'nome' } });
+  return data;
+}
+
+export async function buscarCliente(id: number): Promise<Cliente> {
+  const { data } = await api.get<Cliente>(`/clientes/${id}`);
+  return data;
+}
+
+export interface DadosCliente {
+  nome: string;
+  telefone?: string;
+  data_nascimento?: string;
+  observacoes?: string;
+}
+
+export async function criarCliente(dados: DadosCliente): Promise<Cliente> {
+  const { data } = await api.post<Cliente>('/clientes', dados);
+  return data;
+}
+
+export async function atualizarCliente(id: number, dados: { nome?: string; telefone?: string | null; data_nascimento?: string | null; observacoes?: string | null }): Promise<Cliente> {
+  const { data } = await api.patch<Cliente>(`/clientes/${id}`, dados);
+  return data;
+}
+
+/** Guarda o texto do endereço como logradouro do endereço principal (cria ou atualiza). */
+export async function salvarEndereco(clienteId: number, atual: Endereco | undefined, texto: string): Promise<void> {
+  const logradouro = texto.trim();
+  if (!logradouro) return;
+  if (atual) {
+    if (atual.logradouro !== logradouro) await api.patch(`/clientes/${clienteId}/enderecos/${atual.id}`, { logradouro });
+    return;
+  }
+  await api.post(`/clientes/${clienteId}/enderecos`, { logradouro, principal: true });
+}
+
+export function enderecoEmTexto(cliente: Cliente | null | undefined): string {
+  const e = cliente?.enderecos?.[0];
+  return e ? e.logradouro : '';
+}

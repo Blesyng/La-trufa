@@ -31,9 +31,12 @@ const MENSAGEM_429 = 'Muitas tentativas. Aguarde alguns minutos e tente novament
 const MENSAGEM_NAO_ENCONTRADA = 'Organização não encontrada';
 
 function opcoesCookie() {
+  const secure = process.env.COOKIE_SECURE !== undefined
+    ? process.env.COOKIE_SECURE === 'true'
+    : process.env.NODE_ENV === 'production';
   return {
     httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
+    secure,
     sameSite: 'lax',
     path: CAMINHO_COOKIE,
   };

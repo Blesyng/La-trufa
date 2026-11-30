@@ -50,6 +50,8 @@ services:
       PORT: 3100
       # Fixo em production: o compose sempre roda como produção.
       NODE_ENV: production
+      TRUST_PROXY: "1"
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
       # Montada a partir da senha do db, dentro da rede do compose (host "db").
       DATABASE_URL: postgres://${DB_USER:-ladoces_user}:${DB_PASSWORD:?DB_PASSWORD obrigatória no .env}@db:5432/${DB_NAME:-ladoces}
       TOKEN_SECRET: ${TOKEN_SECRET:?TOKEN_SECRET obrigatória no .env}

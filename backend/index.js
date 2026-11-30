@@ -9,6 +9,7 @@ const helmet = require('helmet');
 const cookieParser = require('cookie-parser');
 const { Pool } = require('pg');
 const logger = require('./utils/logger');
+const { migrar } = require('./db/migrate');
 const { criarRotasAuth } = require('./routes/auth');
 const { criarRotasTeam } = require('./routes/team');
 const { criarRotasPlataforma } = require('./routes/platform');
@@ -96,8 +97,14 @@ function criarApp({ pool, limites, trustProxy } = {}) {
   app.use(express.json({ limit: '100kb' }));
   app.use(cookieParser());
 
-  app.get('/api/health', (req, res) => {
-    res.json({ status: 'ok' });
+  app.get('/api/health', async (_req, res) => {
+    try {
+      await pool.query('SELECT 1');
+      return res.json({ status: 'ok' });
+    } catch (erro) {
+      logger.error('Healthcheck falhou ao consultar o banco:', erro);
+      return res.status(503).json({ status: 'error' });
+    }
   });
 
   app.use('/api/auth', criarRotasAuth({ pool, limites }));
@@ -126,12 +133,23 @@ function criarApp({ pool, limites, trustProxy } = {}) {
 // Só sobe a porta quando executado diretamente (npm start / node index.js).
 // Quando importado por testes, só a fábrica é exportada, sem escutar porta.
 if (require.main === module) {
-  verificarBoot();
-  const PORT = Number(process.env.PORT) || 3100;
-  const pool = new Pool({ connectionString: process.env.DATABASE_URL });
-  const app = criarApp({ pool });
-  app.listen(PORT, () => {
-    console.log(`[boot] La-Doces backend escutando na porta ${PORT}`);
+  (async () => {
+    verificarBoot();
+    const PORT = Number(process.env.PORT) || 3100;
+    const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+    pool.on('error', (erro) => {
+      logger.error('Erro inesperado em conexão ociosa do Postgres:', erro);
+    });
+    if (process.env.AUTO_MIGRATE !== 'false') {
+      await migrar(pool);
+    }
+    const app = criarApp({ pool });
+    app.listen(PORT, () => {
+      console.log(`[boot] La-Doces backend escutando na porta ${PORT}`);
+    });
+  })().catch((erro) => {
+    logger.error('Falha fatal ao iniciar backend:', erro);
+    process.exit(1);
   });
 }
 

@@ -102,9 +102,12 @@ async function revogarToken(pool, payload) {
 }
 
 function opcoesCookie(caminho) {
+  const secure = process.env.COOKIE_SECURE !== undefined
+    ? process.env.COOKIE_SECURE === 'true'
+    : process.env.NODE_ENV === 'production';
   return {
     httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
+    secure,
     sameSite: 'lax',
     path: caminho,
   };

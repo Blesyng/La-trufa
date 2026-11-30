@@ -68,9 +68,12 @@ function tratarErros(manipulador) {
 
 /** Cookies de sessão são apagados com o mesmo caminho em que foram gravados (ver routes/auth.js). */
 function limparCookiesDeSessao(res) {
+  const secure = process.env.COOKIE_SECURE !== undefined
+    ? process.env.COOKIE_SECURE === 'true'
+    : process.env.NODE_ENV === 'production';
   const base = {
     httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
+    secure,
     sameSite: 'lax',
   };
   res.clearCookie(COOKIE_ACCESS, { ...base, path: '/api' });

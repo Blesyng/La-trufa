@@ -283,7 +283,7 @@ function TelaProgresso({ cartao, token, aoAtualizar, aoExpirarSessao }: { cartao
           ))}
         </ol>
         <p className="mt-4 text-center text-sm font-semibold leading-relaxed">
-          Faltam {faltam} {faltam === 1 ? 'compra' : 'compras'} para<br />ganhar seu <Destaque>dindin GRÁTIS!</Destaque>
+          {faltam === 1 ? 'Falta 1 compra' : `Faltam ${faltam} compras`} para<br />ganhar seu <Destaque>dindin GRÁTIS!</Destaque>
         </p>
       </section>
     </Moldura>

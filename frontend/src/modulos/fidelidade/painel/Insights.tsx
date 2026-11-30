@@ -44,7 +44,7 @@ export default function Insights() {
               {dados.perto_do_premio.map((c) => (
                 <li key={c.id} className="flex items-center justify-between gap-3">
                   <div className="min-w-0"><p className="truncate font-bold">{c.nome}</p><p className="text-xs text-text-muted">{c.selos_atuais} de {dados.selos_necessarios} · falta{c.faltam > 1 ? 'm' : ''} {c.faltam}</p></div>
-                  <BotaoWhats whatsapp={c.whatsapp} texto={`Oi, ${c.nome.split(' ')[0]}! Faltam só ${c.faltam} compra${c.faltam > 1 ? 's' : ''} para o seu dindin grátis no Cartão Fidelidade La Truffa \u{1F36B}`} />
+                  <BotaoWhats whatsapp={c.whatsapp} texto={`Oi, ${c.nome.split(' ')[0]}! ${c.faltam > 1 ? `Faltam só ${c.faltam} compras` : 'Falta só 1 compra'} para o seu dindin grátis no Cartão Fidelidade La Truffa \u{1F36B}`} />
                 </li>
               ))}
             </ul>

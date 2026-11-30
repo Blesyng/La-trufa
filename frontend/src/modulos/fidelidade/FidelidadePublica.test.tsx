@@ -46,7 +46,7 @@ describe('página pública do cartão fidelidade', () => {
     localStorage.setItem('latruffa_fidelidade_token', 'x'.repeat(43));
     vi.mocked(api.lerCartao).mockResolvedValue(cartao(9));
     render(<FidelidadePublica />);
-    expect(await screen.findByText(/Faltam 1 compra para/)).toBeInTheDocument();
+    expect(await screen.findByText(/Falta 1 compra para/)).toBeInTheDocument();
     expect(screen.getByLabelText('9 de 10 selos')).toBeInTheDocument();
   });
 

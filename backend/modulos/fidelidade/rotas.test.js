@@ -56,13 +56,15 @@ async function gerar(cookies, corpo = { quantidade: 1 }) {
   return r.json.codigos;
 }
 
-async function criarPedido(org, itens, canal = 'whatsapp') {
+// Por padrão é uma venda concretizada (entregue e paga), como a Venda rápida grava.
+async function criarPedido(org, itens, canal = 'whatsapp', { status = 'entregue', pago = null } = {}) {
   n += 1;
   const total = itens.reduce((s, i) => s + i.qtd * i.preco, 0);
   const { rows } = await banco.pool.query(
-    `INSERT INTO orders (organization_id, numero, canal, tipo_entrega, subtotal_centavos, total_centavos, custo_total_centavos)
-     VALUES ($1, $2, $3, 'retirada', $4, $4, 0) RETURNING id`,
-    [org, n, canal, total]
+    `INSERT INTO orders (organization_id, numero, canal, tipo_entrega, subtotal_centavos, total_centavos, custo_total_centavos,
+                         status, pago_centavos)
+     VALUES ($1, $2, $3, 'retirada', $4, $4, 0, $5, $6) RETURNING id`,
+    [org, n, canal, total, status, pago === null ? total : pago]
   );
   const id = Number(rows[0].id);
   for (const i of itens) {
@@ -271,6 +273,13 @@ describe('fidelidade: /api/fidelidade', () => {
       const lead = await chamar(base, 'GET', `/api/fidelidade/leads/${id}`, { cookies: A.cookies });
       assert.equal(lead.json.lead.sabor_favorito, 'Maracujá');
       assert.equal(Number(lead.json.lead.total_gasto_centavos), 3 * 500 + 600 + 2 * 500);
+
+      // Encomenda com só o sinal pago (ainda não entregue) NÃO entra no total gasto.
+      const p3 = await criarPedido(A.org, [{ nome: 'Ninho', qtd: 4, preco: 600 }], 'whatsapp', { status: 'sinal_pago', pago: 1200 });
+      const [c3] = await gerar(A.cookies, { pedido_id: p3 });
+      await pub('POST', '/api/fidelidade/publico/validar', { token: cli.token, ip: ipNovo(), corpo: { codigo: c3.codigo } });
+      const depois = await chamar(base, 'GET', `/api/fidelidade/leads/${id}`, { cookies: A.cookies });
+      assert.equal(Number(depois.json.lead.total_gasto_centavos), 3 * 500 + 600 + 2 * 500);
       assert.equal(lead.json.lead.historico.length, 2);
       assert.equal(lead.json.lead.historico.find((h) => h.canal === '99food').sabores, '3x Maracujá, 1x Ninho');
 

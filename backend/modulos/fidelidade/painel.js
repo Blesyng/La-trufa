@@ -11,9 +11,12 @@ const SQL_LEADS = `
          COALESCE(v.total, 0)::bigint AS total_gasto_centavos, fav.sabor AS sabor_favorito
     FROM fidelidade_clientes cl
     LEFT JOIN LATERAL (
+      -- Mesma regra dos relatórios: só conta venda concretizada (não cancelada E entregue ou totalmente
+      -- paga). Encomenda com só o sinal pago ainda não é "gasto" do cliente.
       SELECT max(o.created_at) AS ultima, sum(o.total_centavos) AS total
         FROM orders o
        WHERE o.organization_id = cl.organization_id AND o.customer_id = cl.customer_id AND o.status <> 'cancelado'
+         AND (o.status = 'entregue' OR o.pago_centavos >= o.total_centavos)
     ) v ON true
     LEFT JOIN LATERAL (
       SELECT i.nome_produto AS sabor

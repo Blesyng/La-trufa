@@ -16,8 +16,9 @@ export function exibirWhatsapp(guardado: string): string {
 }
 
 /** Link do WhatsApp com texto pronto. */
-export function linkWhatsapp(guardado: string, texto?: string): string {
+export function linkWhatsapp(guardado: string, texto?: string): string | null {
   const d = guardado.replace(/\D/g, '');
+  if (d === '') return null;
   const numero = d.startsWith('55') && d.length >= 12 ? d : `55${d}`;
   return `https://wa.me/${numero}${texto ? `?text=${encodeURIComponent(texto)}` : ''}`;
 }

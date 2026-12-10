@@ -76,7 +76,7 @@ export function AssistenteIA<T extends TipoPreenchimentoIA>({
         type="button"
         aria-expanded={aberto}
         onClick={() => setAberto((v) => !v)}
-        className="flex min-h-11 w-full items-center justify-between gap-2 rounded-pilula px-2 text-left text-sm font-extrabold text-titulo"
+        className="flex min-h-12 w-full items-center justify-between gap-2 rounded-pilula px-2 text-left text-sm font-extrabold text-titulo"
       >
         <span className="inline-flex items-center gap-2">
           <Sparkles size={18} aria-hidden="true" className="text-dourado" />

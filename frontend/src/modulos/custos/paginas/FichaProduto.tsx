@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Camera, MessageCircle } from 'lucide-react';
+import { Camera, MessageCircle, Snowflake } from 'lucide-react';
 import { BotaoPilula, CampoPilula, CartaoMarca, TituloMarca } from '../../../componentes/marca';
 import { SkeletonList } from '../../../components/ui/Skeleton';
 import { useConfirm } from '../../../context/ConfirmContextValue';
@@ -9,6 +9,7 @@ import { mensagemDeErro } from '../../../utils/apiError';
 import { useCasca } from '../../casca/contextos';
 import { AssistenteIA } from '../../ia/AssistenteIA';
 import type { SugestaoSaborIA } from '../../ia/api';
+import { centavosDaSugestao } from '../../ia/preenchimento';
 import {
   buscarReceita,
   listarDespensa,
@@ -159,29 +160,31 @@ const Ficha: React.FC<PropsFicha> = ({ produto, receita: receitaInicial, receita
   };
 
   const aplicarSugestaoIA = (sugestao: SugestaoSaborIA) => {
-    const nomeSugerido = sugestao.nome.trim();
+    // Só preenche o que a cliente ainda não digitou.
+    const nomeSugerido = nome.trim() === '' ? sugestao.nome.trim() : '';
     if (nomeSugerido !== '') {
       setNome(nomeSugerido);
       setErroNome(undefined);
       setNomeEditadoManualmente(true);
     }
-    if (sugestao.preco_whatsapp_centavos !== null && sugestao.preco_whatsapp_centavos > 0) {
-      setPrecoWhatsapp(sugestao.preco_whatsapp_centavos);
+    const precoWhats = centavosDaSugestao(sugestao.preco_whatsapp_centavos);
+    const preco99Sug = centavosDaSugestao(sugestao.preco_99_centavos);
+    if (precoWhatsapp <= 0 && precoWhats !== null) {
+      setPrecoWhatsapp(precoWhats);
       setErroPreco(undefined);
     }
-    if (sugestao.preco_99_centavos !== null && sugestao.preco_99_centavos > 0) {
-      const mesmoQueWhats =
-        sugestao.preco_whatsapp_centavos !== null &&
-        sugestao.preco_99_centavos === sugestao.preco_whatsapp_centavos;
-      setIgual99(mesmoQueWhats);
-      setPreco99(sugestao.preco_99_centavos);
+    // 99Food: só quando o preço do canal ainda está sem valor próprio (igual ao WhatsApp ou vazio).
+    if (preco99Sug !== null && (igual99 || preco99 <= 0)) {
+      const baseWhats = precoWhatsapp > 0 ? precoWhatsapp : precoWhats;
+      setIgual99(baseWhats !== null && preco99Sug === baseWhats);
+      setPreco99(preco99Sug);
     }
-    if (!produto && sugestao.receita_id !== null) {
+    if (!produto && receitaId === null && sugestao.receita_id !== null) {
       const receitaCasada = receitas.find((r) => r.id === sugestao.receita_id);
       if (receitaCasada) {
         setReceitaId(receitaCasada.id);
         setNomeReceitaAnterior(receitaCasada.nome);
-        if (nomeSugerido === '' && (!nomeEditadoManualmente || nome.trim() === '')) {
+        if (nome.trim() === '' && nomeSugerido === '') {
           setNome(receitaCasada.nome);
           setErroNome(undefined);
           setNomeEditadoManualmente(false);
@@ -360,7 +363,10 @@ const Ficha: React.FC<PropsFicha> = ({ produto, receita: receitaInicial, receita
                 : 'border-border-subtle bg-background text-text-main'
             }`}
           >
-            <span>{`🧊 ${saldoUnidades} ${saldoUnidades === 1 ? 'unidade' : 'unidades'} no freezer`}</span>
+            <span className="inline-flex items-center gap-1.5">
+              <Snowflake size={16} aria-hidden="true" />
+              {`${saldoUnidades} ${saldoUnidades === 1 ? 'unidade' : 'unidades'} no freezer`}
+            </span>
             {estoqueBaixoAtual && <span>Abaixo do mínimo ({estoqueMinimoAtual})</span>}
           </div>
         )}

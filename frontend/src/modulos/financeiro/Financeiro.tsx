@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight, Pencil, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Pencil, ShoppingCart, Trash2, Wallet } from 'lucide-react';
 import { BotaoPilula, CampoPilula, CartaoMarca, TituloMarca } from '../../componentes/marca';
 import { SkeletonList } from '../../components/ui/Skeleton';
 import { useConfirm } from '../../context/ConfirmContextValue';
@@ -8,6 +8,7 @@ import { mensagemDeErro } from '../../utils/apiError';
 import { CampoDinheiro } from '../custos/componentes/Campos';
 import { reais } from '../custos/moeda';
 import AssistenteIA from '../ia/AssistenteIA';
+import { centavosDaSugestao, dentroDaLista, soSeVazio } from '../ia/preenchimento';
 import { buscarFinanceiro, type RelatorioFinanceiro } from '../relatorios/api';
 import { dataParaExibir, dataTexto, mesParaExibir, mesTexto } from '../relatorios/periodo';
 import {
@@ -92,10 +93,7 @@ const Financeiro: React.FC = () => {
   };
 
   const resumo = fin?.resumo;
-  const gastosInsumosResumo = resumo?.gastos_insumos_centavos ?? 0;
-  const gastosOutrosResumo = resumo
-    ? (resumo.gastos_outros_centavos ?? Math.max(0, resumo.gastos_extras_centavos - gastosInsumosResumo))
-    : 0;
+  const comprasInsumosResumo = resumo?.compras_insumos_centavos ?? 0;
 
   const itensFiltrados = (gastos?.itens ?? []).filter((g) => {
     if (filtro === 'insumos') return ehCategoriaInsumo(g.categoria);
@@ -103,12 +101,8 @@ const Financeiro: React.FC = () => {
     return true;
   });
 
-  const totalInsumosLista = gastos
-    ? (gastos.total_insumos_centavos ?? gastos.itens.reduce((s, i) => s + (ehCategoriaInsumo(i.categoria) ? i.valor_centavos : 0), 0))
-    : 0;
-  const totalOutrosLista = gastos
-    ? (gastos.total_outros_centavos ?? Math.max(0, gastos.total_centavos - totalInsumosLista))
-    : 0;
+  const totalComprasLista = gastos?.total_compras_insumos_centavos ?? 0;
+  const totalGastosLista = gastos ? Math.max(0, gastos.total_centavos - totalComprasLista) : 0;
 
   return (
     <div className="space-y-5">
@@ -153,13 +147,11 @@ const Financeiro: React.FC = () => {
               <p className="text-xs font-extrabold uppercase tracking-wider text-coral-claro">Lucro do mês</p>
               <p className="font-marca text-4xl text-dourado" data-testid="lucro">{reais(resumo.lucro_centavos)}</p>
               <p className="text-xs text-creme" data-testid="detalhamento-custos">
-                {gastosInsumosResumo > 0
-                  ? `Custos: produção ${reais(resumo.custo_producao_centavos)} + taxas e entrega ${reais(resumo.taxas_centavos)} + compras de insumos/utensílios ${reais(gastosInsumosResumo)} + gastos extras ${reais(gastosOutrosResumo)}.`
-                  : `Custos: produção ${reais(resumo.custo_producao_centavos)} + taxas e entrega ${reais(resumo.taxas_centavos)} + gastos extras ${reais(resumo.gastos_extras_centavos)}.`}
+                {`Custos: produção ${reais(resumo.custo_producao_centavos)} + taxas e entrega ${reais(resumo.taxas_centavos)} + gastos do mês (utensílios, aluguel, etc.) ${reais(resumo.gastos_extras_centavos)}.`}
               </p>
-              {resumo.custo_producao_centavos > 0 && gastosInsumosResumo > 0 && (
+              {comprasInsumosResumo > 0 && (
                 <p className="rounded-button bg-vinho-escuro px-3 py-2 text-xs text-creme" data-testid="aviso-producao-compras">
-                  Nota: este mês tem custo de produção das vendas e compras de insumos lançadas. A produção estima os ingredientes usados nos pedidos; as compras mostram o que saiu do caixa agora.
+                  Compras de ingredientes e embalagens no mês: {reais(comprasInsumosResumo)}. Não entram de novo no lucro: o custo delas já está no custo de produção das vendas.
                 </p>
               )}
             </div>
@@ -186,11 +178,11 @@ const Financeiro: React.FC = () => {
               />
             ) : (
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <BotaoPilula variante="principal" seta={false} onClick={() => setFormulario({ gasto: null, modo: 'insumo' })}>
-                  🛒 Lançar Compra de Insumo / Utensílio
+                <BotaoPilula variante="principal" seta={false} icone={<ShoppingCart size={18} aria-hidden="true" />} onClick={() => setFormulario({ gasto: null, modo: 'insumo' })}>
+                  Lançar Compra de Insumo / Utensílio
                 </BotaoPilula>
-                <BotaoPilula variante="dourada" seta={false} onClick={() => setFormulario({ gasto: null, modo: 'extra' })}>
-                  💸 Lançar Gasto Extra
+                <BotaoPilula variante="dourada" seta={false} icone={<Wallet size={18} aria-hidden="true" />} onClick={() => setFormulario({ gasto: null, modo: 'extra' })}>
+                  Lançar Gasto Extra
                 </BotaoPilula>
               </div>
             )}
@@ -202,7 +194,7 @@ const Financeiro: React.FC = () => {
                   type="button"
                   aria-pressed={filtro === opcao.chave}
                   onClick={() => setFiltro(opcao.chave)}
-                  className={`min-h-11 rounded-pilula border-2 px-4 text-sm font-bold ${
+                  className={`min-h-12 rounded-pilula border-2 px-4 text-sm font-bold ${
                     filtro === opcao.chave ? 'border-vinho bg-vinho text-white' : 'border-coral-claro bg-surface text-text-main'
                   }`}
                 >
@@ -225,13 +217,15 @@ const Financeiro: React.FC = () => {
                           <p className="break-words font-bold text-text-main">{g.descricao}</p>
                           {g.origem_tipo && (
                             <span className="inline-flex items-center rounded-pilula border border-border-subtle bg-background px-2 py-0.5 text-xs font-bold text-text-muted">
-                              Vindo do estoque
+                              Vindo da Despensa
                             </span>
                           )}
                         </div>
                         <p className="text-xs text-text-muted">{dataParaExibir(g.data)} · {g.categoria}</p>
                       </div>
                       <p className="shrink-0 text-right font-extrabold text-titulo">{reais(g.valor_centavos)}</p>
+                      {!g.origem_tipo && (
+                      <>
                       <button
                         type="button"
                         aria-label={`Editar ${g.descricao}`}
@@ -248,6 +242,8 @@ const Financeiro: React.FC = () => {
                       >
                         <Trash2 size={20} aria-hidden="true" />
                       </button>
+                      </>
+                      )}
                     </CartaoMarca>
                   </li>
                 ))}
@@ -257,12 +253,12 @@ const Financeiro: React.FC = () => {
             {gastos && gastos.itens.length > 0 && (
               <CartaoMarca compacto aria-label="Subtotais do mês" className="space-y-1.5 text-sm">
                 <div className="flex items-center justify-between gap-2 text-text-main">
-                  <span>Compras de insumos/utensílios</span>
-                  <span className="font-bold" data-testid="subtotal-insumos">{reais(totalInsumosLista)}</span>
+                  <span>Compras de ingredientes e embalagens</span>
+                  <span className="font-bold" data-testid="subtotal-insumos">{reais(totalComprasLista)}</span>
                 </div>
                 <div className="flex items-center justify-between gap-2 text-text-main">
-                  <span>Gastos extras</span>
-                  <span className="font-bold" data-testid="subtotal-extras">{reais(totalOutrosLista)}</span>
+                  <span>Gastos extras e utensílios</span>
+                  <span className="font-bold" data-testid="subtotal-extras">{reais(totalGastosLista)}</span>
                 </div>
                 <div className="flex items-center justify-between gap-2 border-t border-border-subtle pt-1.5 font-extrabold text-titulo">
                   <span>Total do mês</span>
@@ -292,6 +288,8 @@ const FormularioGasto: React.FC<{
   const [valor, setValor] = useState(gasto?.valor_centavos ?? 0);
   const [data, setData] = useState(gasto?.data ?? (hoje.startsWith(mes) ? hoje : `${mes}-01`));
   const [categoria, setCategoria] = useState(gasto?.categoria ?? (ehCompra ? 'Insumos' : 'Outros'));
+  const [dataTocada, setDataTocada] = useState(false);
+  const [categoriaTocada, setCategoriaTocada] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
 
@@ -333,10 +331,15 @@ const FormularioGasto: React.FC<{
         <AssistenteIA
           tipo="gasto"
           aoAplicar={(sugestao) => {
-            if (sugestao.descricao) setDescricao(sugestao.descricao);
-            if (sugestao.valor_centavos !== null && sugestao.valor_centavos > 0) setValor(sugestao.valor_centavos);
-            if (sugestao.data && /^\d{4}-\d{2}-\d{2}$/.test(sugestao.data)) setData(sugestao.data);
-            if (sugestao.categoria) setCategoria(sugestao.categoria);
+            // Só preenche o que a cliente ainda não digitou.
+            setDescricao((atual) => soSeVazio(atual, sugestao.descricao));
+            const valorSugerido = centavosDaSugestao(sugestao.valor_centavos);
+            if (valor <= 0 && valorSugerido !== null) setValor(valorSugerido);
+            if (!gasto && !dataTocada && sugestao.data && /^\d{4}-\d{2}-\d{2}$/.test(sugestao.data)) setData(sugestao.data);
+            if (!gasto && !categoriaTocada) {
+              const cat = dentroDaLista(sugestao.categoria, CATEGORIAS);
+              if (cat) setCategoria(cat);
+            }
             setErro(null);
           }}
         />
@@ -353,7 +356,10 @@ const FormularioGasto: React.FC<{
           onChange={(e) => setDescricao(e.target.value)}
         />
         <CampoDinheiro id="gasto-valor" rotulo="Valor" centavos={valor} onChange={setValor} />
-        <CampoPilula id="gasto-data" rotulo="Data" rotuloVisivel type="date" value={data} onChange={(e) => setData(e.target.value)} />
+        <CampoPilula id="gasto-data" rotulo="Data" rotuloVisivel type="date" value={data} onChange={(e) => {
+          setDataTocada(true);
+          setData(e.target.value);
+        }} />
 
         <div className="space-y-2">
           <div role="group" aria-label="Categorias rápidas" className="flex flex-wrap gap-2 px-1">
@@ -364,8 +370,11 @@ const FormularioGasto: React.FC<{
                   key={cat}
                   type="button"
                   aria-pressed={selecionada}
-                  onClick={() => setCategoria(cat)}
-                  className={`min-h-11 rounded-pilula border-2 px-3.5 text-xs font-bold ${
+                  onClick={() => {
+                    setCategoriaTocada(true);
+                    setCategoria(cat);
+                  }}
+                  className={`min-h-12 rounded-pilula border-2 px-3.5 text-xs font-bold ${
                     selecionada ? 'border-vinho bg-vinho text-white' : 'border-coral-claro bg-surface text-text-main'
                   }`}
                 >
@@ -381,7 +390,10 @@ const FormularioGasto: React.FC<{
             list="gasto-categorias"
             maxLength={40}
             value={categoria}
-            onChange={(e) => setCategoria(e.target.value)}
+            onChange={(e) => {
+              setCategoriaTocada(true);
+              setCategoria(e.target.value);
+            }}
           />
           <datalist id="gasto-categorias">
             {CATEGORIAS.map((c) => <option key={c} value={c} />)}

@@ -15,6 +15,7 @@ import {
   formatarReais,
   hojeIso,
   isoParaData,
+  erroDoPrecoDigitado,
   textoParaCentavos,
   type ProdutoVenda,
   type Quantidades,
@@ -105,6 +106,13 @@ const FormEncomenda: React.FC<FormEncomendaProps> = ({ pedido, podeDesconto, onS
     if (!data) {
       setErro('Informe a data de entrega.');
       return;
+    }
+    for (const p of escolhidos) {
+      const mensagem = erroDoPrecoDigitado(precos[p.id], p.nome);
+      if (mensagem) {
+        setErro(mensagem);
+        return;
+      }
     }
     if (desconto.trim() && textoParaCentavos(desconto) === null) {
       setErro('Desconto inválido: use um valor como 5,00.');

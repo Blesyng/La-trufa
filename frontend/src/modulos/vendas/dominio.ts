@@ -40,6 +40,19 @@ export function textoParaCentavos(texto: string): number | null {
   return Number(reais) * 100 + Number(centavos.padEnd(2, '0'));
 }
 
+/** O servidor aceita preço praticado de 1 centavo até R$ 10.000,00 (1.000.000 centavos). */
+export const PRECO_MAXIMO_CENTAVOS = 1_000_000;
+
+/** Mensagem de erro para um preço digitado; null quando vazio (vale o padrão) ou válido. */
+export function erroDoPrecoDigitado(texto: string | undefined, nomeSabor: string): string | null {
+  if (texto === undefined || texto.trim() === '') return null;
+  const centavos = textoParaCentavos(texto);
+  if (centavos === null) return `Preço inválido em ${nomeSabor}: use um valor como 5,00.`;
+  if (centavos <= 0) return `O preço de ${nomeSabor} precisa ser maior que zero.`;
+  if (centavos > PRECO_MAXIMO_CENTAVOS) return `O preço de ${nomeSabor} passa do máximo de R$ 10.000,00.`;
+  return null;
+}
+
 /** Preço do sabor no canal: a 99 usa o preço próprio quando existe. */
 export function precoNoCanal(produto: ProdutoVenda, canal: Canal): number {
   if (canal === '99food' && typeof produto.preco_99food_centavos === 'number' && produto.preco_99food_centavos > 0) {

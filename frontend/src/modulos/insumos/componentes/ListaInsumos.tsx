@@ -123,7 +123,7 @@ const ListaInsumos: React.FC<PropsLista> = ({ itens, podeEscrever, pendentes, on
                     disabled={ocupado}
                     onClick={() => onRepor(insumo)}
                     aria-label={`+ Comprar / Repor ${insumo.nome}`}
-                    className="flex min-h-11 w-full items-center justify-center gap-2 rounded-pilula bg-dourado px-4 text-sm font-extrabold text-tinta shadow-marca disabled:opacity-60"
+                    className="flex min-h-12 w-full items-center justify-center gap-2 rounded-pilula bg-dourado px-4 text-sm font-extrabold text-tinta shadow-marca disabled:opacity-60"
                   >
                     <ShoppingCart size={16} aria-hidden="true" />
                     <span>+ Comprar / Repor</span>

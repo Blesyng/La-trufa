@@ -51,7 +51,7 @@ const cardapioExemplo: CardapioPublico = {
       categoria: 'Especiais',
       preco_centavos: 800,
       foto: '/uploads/ninho.jpg',
-      saldo_unidades: 6,
+      disponivel_agora: true,
     },
     {
       id: 2,
@@ -60,7 +60,7 @@ const cardapioExemplo: CardapioPublico = {
       categoria: 'Tradicionais',
       preco_centavos: 600,
       foto: null,
-      saldo_unidades: 0,
+      disponivel_agora: false,
     },
   ],
 };

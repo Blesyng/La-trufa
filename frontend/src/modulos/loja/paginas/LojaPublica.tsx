@@ -247,7 +247,7 @@ export default function LojaPublica() {
                         type="button"
                         aria-pressed={ativa}
                         onClick={() => setCategoriaAtiva(cat)}
-                        className={`min-h-11 rounded-pilula border-2 px-4 text-xs font-bold transition ${
+                        className={`min-h-12 rounded-pilula border-2 px-4 text-xs font-bold transition ${
                           ativa
                             ? 'border-vinho bg-vinho text-white shadow-marca'
                             : 'border-coral-claro bg-surface text-titulo hover:bg-coral-claro/30'
@@ -276,7 +276,7 @@ export default function LojaPublica() {
                               <div className="min-w-0 flex-1 space-y-1">
                                 <h3 className="text-base font-extrabold leading-snug text-titulo">{p.nome}</h3>
                                 <div className="flex flex-wrap gap-1.5">
-                                  {p.saldo_unidades > 0 && (
+                                  {p.disponivel_agora && (
                                     <span className="inline-flex items-center gap-1 rounded-pilula bg-dourado px-2.5 py-0.5 text-[11px] font-extrabold text-tinta">
                                       <CircleCheck aria-hidden="true" size={12} />
                                       Disponível agora
@@ -306,7 +306,7 @@ export default function LojaPublica() {
                                   onClick={() => alterarQuantidade(p.id, -1)}
                                   disabled={qtd === 0}
                                   aria-label={`Diminuir quantidade de ${p.nome}`}
-                                  className="flex min-h-11 min-w-11 items-center justify-center rounded-pilula border-2 border-coral-claro bg-background text-titulo disabled:opacity-40"
+                                  className="flex min-h-12 min-w-12 items-center justify-center rounded-pilula border-2 border-coral-claro bg-background text-titulo disabled:opacity-40"
                                 >
                                   <Minus aria-hidden="true" size={18} />
                                 </button>
@@ -321,7 +321,7 @@ export default function LojaPublica() {
                                   type="button"
                                   onClick={() => alterarQuantidade(p.id, 1)}
                                   aria-label={`Adicionar ${p.nome}`}
-                                  className="flex min-h-11 min-w-11 items-center justify-center rounded-pilula bg-vinho text-white shadow-marca hover:bg-vinho-escuro"
+                                  className="flex min-h-12 min-w-12 items-center justify-center rounded-pilula bg-vinho text-white shadow-marca hover:bg-vinho-escuro"
                                 >
                                   <Plus aria-hidden="true" size={18} />
                                 </button>
@@ -350,7 +350,7 @@ export default function LojaPublica() {
                     <button
                       type="button"
                       onClick={() => setQuantidades({})}
-                      className="min-h-11 rounded-pilula border border-border-subtle px-3 text-xs font-bold text-text-muted hover:text-titulo"
+                      className="min-h-12 rounded-pilula border border-border-subtle px-3 text-xs font-bold text-text-muted hover:text-titulo"
                     >
                       Limpar
                     </button>
@@ -358,7 +358,7 @@ export default function LojaPublica() {
 
                   {whatsappSeguro ? (
                     <a
-                      href={linkWhatsapp(whatsappSeguro, textoPedido)}
+                      href={linkWhatsapp(whatsappSeguro, textoPedido) ?? undefined}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-pilula bg-vinho px-5 text-base font-bold text-white shadow-marca hover:bg-vinho-escuro"
@@ -399,7 +399,7 @@ export default function LojaPublica() {
 
                 {whatsappSeguro && (
                   <a
-                    href={linkWhatsapp(whatsappSeguro, `Oi, ${nomeLoja}! Vim pelo cardápio online 🍫`)}
+                    href={linkWhatsapp(whatsappSeguro, `Oi, ${nomeLoja}! Vim pelo cardápio online 🍫`) ?? undefined}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-pilula bg-vinho px-5 text-sm font-bold text-white shadow-marca hover:bg-vinho-escuro"

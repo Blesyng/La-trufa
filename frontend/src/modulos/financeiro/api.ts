@@ -15,8 +15,8 @@ export interface Gasto {
 export interface ListaGastos {
   mes: string;
   total_centavos: number;
-  total_insumos_centavos?: number;
-  total_outros_centavos?: number;
+  /** Só ingredientes/embalagens (utensílios não entram aqui). */
+  total_compras_insumos_centavos?: number;
   itens: Gasto[];
 }
 

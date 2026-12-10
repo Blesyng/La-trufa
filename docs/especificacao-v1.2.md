@@ -71,7 +71,7 @@
 ### 4.5 Ferramentas
 Instalar app (PWA), conversor de unidades, backup exportar JSON, tema (Claro/Escuro/Alto contraste), sair.
 
-**Menu (barra inferior no celular):** Início · Vender · Fidelidade · Receitas · Mais (Despensa, Encomendas, Clientes, Relatórios, Financeiro, Configurações, Ferramentas).
+**Menu (barra inferior no celular):** Início · Vender · Encomendas · Financeiro · Mais. A folha "Mais" agrupa o resto: Dia a dia (Fidelidade, Clientes, Relatórios), Produção e custos (Freezer, Despensa, Receitas, Cardápio e preços, Custos e taxas) e Conta (Ferramentas, Equipe, Minha conta). Tema e Sair ficam só em Minha conta.
 
 ## 5. Fora do escopo agora
 Loja/site público (fica escondido), iFood, IA/Gemini, Pluggy, planos e cobrança visíveis, equipe/ajudante.

@@ -11,6 +11,7 @@ vi.mock('../api', () => ({
 }));
 
 import * as api from '../api';
+import { MemoryRouter } from 'react-router-dom';
 import Clientes from './Clientes';
 
 const configPainel: ConfigPainel = {
@@ -70,7 +71,14 @@ function textoDoLink(link: HTMLElement): string {
   return decodeURIComponent(href.split('?text=')[1] ?? '');
 }
 
-describe('aba Clientes da fidelidade', () => {
+describe('aba Selos da fidelidade', () => {
+  it('explica que o cadastro completo fica em Clientes, com link', async () => {
+    vi.mocked(api.listarLeads).mockResolvedValue([]);
+    vi.mocked(api.lerConfigPainel).mockResolvedValue(configPainel);
+    render(<MemoryRouter><Clientes aoMudar={vi.fn()} /></MemoryRouter>);
+    expect(screen.getByRole('link', { name: 'Clientes' })).toHaveAttribute('href', '/clientes');
+  });
+
   beforeEach(() => {
     vi.resetAllMocks();
   });
@@ -79,7 +87,7 @@ describe('aba Clientes da fidelidade', () => {
     vi.mocked(api.listarLeads).mockResolvedValue(leads);
     vi.mocked(api.lerConfigPainel).mockResolvedValue(configPainel);
 
-    render(<Clientes aoMudar={vi.fn()} />);
+    render(<MemoryRouter><Clientes aoMudar={vi.fn()} /></MemoryRouter>);
 
     expect(await screen.findByText('Ana Paula')).toBeInTheDocument();
 
@@ -109,7 +117,7 @@ describe('aba Clientes da fidelidade', () => {
     vi.mocked(api.listarLeads).mockResolvedValue([leads[0]]);
     vi.mocked(api.lerConfigPainel).mockRejectedValue(new Error('offline'));
 
-    render(<Clientes aoMudar={vi.fn()} />);
+    render(<MemoryRouter><Clientes aoMudar={vi.fn()} /></MemoryRouter>);
     expect(await screen.findByText('Ana Paula')).toBeInTheDocument();
 
     const botao = screen.getByRole('link', { name: 'WhatsApp' });
@@ -123,12 +131,12 @@ describe('aba Clientes da fidelidade', () => {
     vi.mocked(api.listarLeads).mockResolvedValue([]);
     vi.mocked(api.lerConfigPainel).mockResolvedValue(configPainel);
 
-    const { unmount } = render(<Clientes aoMudar={vi.fn()} />);
+    const { unmount } = render(<MemoryRouter><Clientes aoMudar={vi.fn()} /></MemoryRouter>);
     expect(await screen.findByText(/Ninguém se cadastrou ainda/)).toBeInTheDocument();
     unmount();
 
     vi.mocked(api.listarLeads).mockRejectedValue({ response: { status: 500, data: { error: 'Erro ao buscar clientes.' } } });
-    render(<Clientes aoMudar={vi.fn()} />);
+    render(<MemoryRouter><Clientes aoMudar={vi.fn()} /></MemoryRouter>);
     expect(await screen.findByRole('alert')).toHaveTextContent('Erro ao buscar clientes.');
   });
 });

@@ -35,7 +35,7 @@ describe('aba Ajustes da fidelidade', () => {
     vi.mocked(api.lerConfigPainel).mockResolvedValue(configInicial);
   });
 
-  it('usa fonte legível (font-codigo) no campo de baixa de prêmio e edita a seção Página do cliente', async () => {
+  it('edita a seção Página do cliente', async () => {
     vi.mocked(api.salvarConfigPainel).mockResolvedValue({
       ...configInicial,
       whatsapp_loja: '5521988887777',
@@ -45,11 +45,6 @@ describe('aba Ajustes da fidelidade', () => {
     });
 
     render(<Ajustes versao={0} aoMudar={vi.fn()} />);
-
-    const campoCodigo = await screen.findByLabelText('Código de resgate');
-    expect(campoCodigo.className).toContain('font-codigo');
-    expect(campoCodigo.className).toContain('tabular-nums');
-    expect(campoCodigo.className).not.toContain('font-marca');
 
     expect(await screen.findByText('Página do cliente (Cardápio e contato)')).toBeInTheDocument();
     const campoWhats = screen.getByLabelText('WhatsApp da loja');

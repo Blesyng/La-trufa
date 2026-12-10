@@ -1,12 +1,12 @@
-import { Award, ChefHat, House, Wallet, type LucideIcon } from 'lucide-react';
+import { ClipboardList, House, ShoppingCart, Wallet, type LucideIcon } from 'lucide-react';
 import type { GrupoMenu, PapelUsuario, RotaModulo } from '../tipos';
 
-export const ORDEM_GRUPOS: readonly GrupoMenu[] = ['principal', 'producao', 'vendas', 'conta'];
+export const ORDEM_GRUPOS: readonly GrupoMenu[] = ['principal', 'vendas', 'producao', 'conta'];
 
 export const ROTULO_GRUPO: Record<GrupoMenu, string> = {
   principal: 'Principal',
-  producao: 'Produção',
-  vendas: 'Vendas',
+  producao: 'Produção e custos',
+  vendas: 'Dia a dia',
   conta: 'Conta',
 };
 
@@ -23,9 +23,9 @@ export const CAMINHOS_ESCONDIDOS: readonly string[] = ['/equipe', '/loja'];
  */
 export const SLOTS_BARRA: readonly { caminho: string; rotulo: string; icone: LucideIcon }[] = [
   { caminho: '/', rotulo: 'Início', icone: House },
+  { caminho: '/vender', rotulo: 'Vender', icone: ShoppingCart },
+  { caminho: '/encomendas', rotulo: 'Encomendas', icone: ClipboardList },
   { caminho: '/financeiro', rotulo: 'Financeiro', icone: Wallet },
-  { caminho: '/fidelidade-painel', rotulo: 'Fidelidade', icone: Award },
-  { caminho: '/receitas', rotulo: 'Receitas', icone: ChefHat },
 ];
 
 export interface ItemNavegacao {

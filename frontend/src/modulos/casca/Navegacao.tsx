@@ -1,9 +1,8 @@
 import React from 'react';
 import { NavLink } from 'react-router-dom';
-import { Ellipsis, LogOut, Moon, Sun } from 'lucide-react';
+import { Ellipsis } from 'lucide-react';
 import Modal from '../../components/Modal';
 import { LogoMarca, TituloMarca } from '../../componentes/marca';
-import type { useTheme } from '../../hooks/useTheme';
 import { agruparPorGrupo, dividirBarraInferior, type ItemNavegacao } from './menu';
 
 interface ListaPorGrupoProps {
@@ -73,7 +72,7 @@ interface BarraInferiorProps {
 }
 
 /**
- * Barra inferior fixa do celular (e tablet): Início · Financeiro · Fidelidade · Receitas · Mais.
+ * Barra inferior fixa do celular (e tablet): Início · Vender · Encomendas · Financeiro · Mais.
  * Slot sem rota registrada fica oculto. Vinho, com o item ativo numa pílula creme.
  */
 export const BarraInferior: React.FC<BarraInferiorProps> = ({ itens, aoAbrirMais, maisAberto }) => {
@@ -93,13 +92,13 @@ export const BarraInferior: React.FC<BarraInferiorProps> = ({ itens, aoAbrirMais
                 to={slot.caminho}
                 end={slot.caminho === '/'}
                 className={({ isActive }) =>
-                  `flex min-h-14 flex-col items-center justify-center gap-0.5 rounded-pilula px-1 text-[11px] font-bold ${
+                  `flex min-h-14 flex-col items-center justify-center gap-0.5 rounded-pilula px-0 text-[11px] tracking-tight font-bold ${
                     isActive ? 'bg-creme text-vinho' : 'text-creme'
                   }`
                 }
               >
                 <Icone size={22} aria-hidden="true" />
-                <span className="max-w-full truncate">{slot.rotulo}</span>
+                <span className="whitespace-nowrap">{slot.rotulo}</span>
               </NavLink>
             </li>
           );
@@ -110,7 +109,7 @@ export const BarraInferior: React.FC<BarraInferiorProps> = ({ itens, aoAbrirMais
             aria-haspopup="dialog"
             aria-expanded={maisAberto}
             onClick={aoAbrirMais}
-            className={`flex min-h-14 w-full flex-col items-center justify-center gap-0.5 rounded-pilula px-1 text-[11px] font-bold ${
+            className={`flex min-h-14 w-full flex-col items-center justify-center gap-0.5 rounded-pilula px-0 text-[11px] tracking-tight font-bold ${
               maisAberto ? 'bg-creme text-vinho' : 'text-creme'
             }`}
           >
@@ -127,14 +126,11 @@ interface FolhaMaisProps {
   aberto: boolean;
   aoFechar: () => void;
   itens: ItemNavegacao[];
-  tema: ReturnType<typeof useTheme>;
-  aoSair: () => void;
 }
 
-/** Folha (bottom sheet) "Mais": os demais itens do menu, tema e sair. */
-export const FolhaMais: React.FC<FolhaMaisProps> = ({ aberto, aoFechar, itens, tema, aoSair }) => {
+/** Folha (bottom sheet) "Mais": os demais itens do menu, agrupados por frequência. */
+export const FolhaMais: React.FC<FolhaMaisProps> = ({ aberto, aoFechar, itens }) => {
   const { mais } = dividirBarraInferior(itens);
-  const escuro = tema.theme !== 'light';
   return (
     <Modal open={aberto} onClose={aoFechar} label="Mais opções" posicao="baixo" className="bg-background">
       <div className="space-y-2 p-5 pb-8">
@@ -146,24 +142,6 @@ export const FolhaMais: React.FC<FolhaMaisProps> = ({ aberto, aoFechar, itens, t
           </button>
         </div>
         <ListaPorGrupo itens={mais} prefixo="menu-mais" tom="claro" aoEscolher={aoFechar} />
-        <div className="grid grid-cols-2 gap-2 pt-4">
-          <button
-            type="button"
-            onClick={() => tema.setTheme(escuro ? 'light' : 'dark')}
-            className="flex min-h-12 items-center justify-center gap-2 rounded-pilula border-2 border-coral-claro bg-surface font-bold text-text-main"
-          >
-            {escuro ? <Sun size={18} aria-hidden="true" /> : <Moon size={18} aria-hidden="true" />}
-            {escuro ? 'Tema claro' : 'Tema escuro'}
-          </button>
-          <button
-            type="button"
-            onClick={aoSair}
-            className="flex min-h-12 items-center justify-center gap-2 rounded-pilula bg-vinho font-bold text-white"
-          >
-            <LogOut size={18} aria-hidden="true" />
-            Sair
-          </button>
-        </div>
       </div>
     </Modal>
   );

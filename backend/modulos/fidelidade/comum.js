@@ -85,6 +85,30 @@ function normalizarInstagramLoja(valor) {
   return limpo;
 }
 
+const HOSTS_AVALIACAO = ['g.page', 'google.com', 'maps.app.goo.gl', 'search.google.com'];
+const MSG_AVALIACAO = 'Link de avaliação inválido. Use um link https do Google (g.page, google.com, maps.app.goo.gl ou search.google.com).';
+
+/** Link de avaliação no Google (opcional): só https e hosts do Google; vazio -> null. */
+function normalizarAvaliacaoGoogleUrl(valor) {
+  if (valor === null) return null;
+  if (typeof valor !== 'string') throw new ErroFidelidade(MSG_AVALIACAO, 400);
+  const texto = valor.trim();
+  if (!texto) return null;
+  if (texto.length > 300) throw new ErroFidelidade('Link de avaliação deve ter no máximo 300 caracteres.', 400);
+  let url;
+  try {
+    url = new URL(texto);
+  } catch {
+    throw new ErroFidelidade(MSG_AVALIACAO, 400);
+  }
+  const host = url.hostname.toLowerCase();
+  const hostOk = HOSTS_AVALIACAO.some((h) => host === h || host.endsWith(`.${h}`));
+  if (url.protocol !== 'https:' || url.username || url.password || !hostOk) {
+    throw new ErroFidelidade(MSG_AVALIACAO, 400);
+  }
+  return url.href;
+}
+
 /** Texto público opcional com limite de caracteres. null ou vazio -> null. */
 function normalizarTextoOpcional(valor, maximo, rotulo) {
   if (valor === null) return null;
@@ -106,6 +130,7 @@ module.exports = {
   normalizarWhatsappLoja,
   normalizarInstagramLoja,
   normalizarTextoOpcional,
+  normalizarAvaliacaoGoogleUrl,
   gerarTexto,
   hashToken,
   novoToken,

@@ -16,6 +16,7 @@ interface FormularioConfig {
   url_publica: string;
   whatsapp_loja: string;
   instagram_loja: string;
+  avaliacao_google_url: string;
   horario_funcionamento: string;
   mensagem_cliente: string;
 }
@@ -30,6 +31,7 @@ function configParaFormulario(c: ConfigPainel): FormularioConfig {
     url_publica: c.url_publica,
     whatsapp_loja: c.whatsapp_loja ? mascararWhatsapp(c.whatsapp_loja) : '',
     instagram_loja: c.instagram_loja ? exibirInstagram(c.instagram_loja) : '',
+    avaliacao_google_url: c.avaliacao_google_url ?? '',
     horario_funcionamento: c.horario_funcionamento ?? '',
     mensagem_cliente: c.mensagem_cliente ?? '',
   };
@@ -77,6 +79,7 @@ function Configuracao() {
         url_publica: cfg.url_publica,
         whatsapp_loja: cfg.whatsapp_loja.trim() || null,
         instagram_loja: cfg.instagram_loja.trim() || null,
+        avaliacao_google_url: cfg.avaliacao_google_url.trim() || null,
         horario_funcionamento: cfg.horario_funcionamento.trim() || null,
         mensagem_cliente: cfg.mensagem_cliente.trim() || null,
       });
@@ -106,7 +109,7 @@ function Configuracao() {
         <fieldset className="space-y-3 border-t border-border-subtle pt-4">
           <legend className="font-marca text-lg text-titulo">Página do cliente (Cardápio e contato)</legend>
           <p className="px-1 text-xs text-text-muted">
-            Estes dados aparecem no cardápio e no botão de pedido pelo WhatsApp da página pública do cliente.
+            Estes dados aparecem no cardápio, no cartão e nos botões de contato (WhatsApp, Instagram e avaliação) da página pública do cliente.
           </p>
           {campo(
             'WhatsApp da loja',
@@ -133,6 +136,23 @@ function Configuracao() {
               className={classeCampo}
             />
           )}
+          {campo(
+            'Link de avaliação no Google',
+            <input
+              type="url"
+              inputMode="url"
+              autoCapitalize="none"
+              autoComplete="off"
+              maxLength={300}
+              placeholder="https://g.page/r/.../review"
+              value={cfg.avaliacao_google_url}
+              onChange={(e) => setCfg({ ...cfg, avaliacao_google_url: e.target.value })}
+              className={classeCampo}
+            />
+          )}
+          <p className="-mt-2 px-2 text-xs text-text-muted">
+            No Google Meu Negócio, copie o link em “Pedir avaliações”. Só links do Google (https) são aceitos.
+          </p>
           {campo(
             'Horário de atendimento',
             <input

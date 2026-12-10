@@ -8,6 +8,7 @@ import { api } from '../../services/apiClient';
 export interface ContatoLoja {
   whatsapp_loja: string | null;
   instagram_loja: string | null;
+  avaliacao_google_url?: string | null;
   horario_funcionamento: string | null;
   mensagem_cliente: string | null;
 }

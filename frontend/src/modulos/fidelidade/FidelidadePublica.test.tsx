@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { CardapioPublico, Cartao, ConfigPublica, PedidoCliente } from './api';
 
 vi.mock('./api', () => ({
@@ -23,6 +23,7 @@ const config: ConfigPublica = {
   ativo: true,
   whatsapp_loja: '5511999998888',
   instagram_loja: 'latruffadoces',
+  avaliacao_google_url: 'https://g.page/r/CUh4RKceQHFKEAE/review',
   horario_funcionamento: 'Ter a Dom, 13h às 20h',
   mensagem_cliente: 'Feito com carinho todos os dias!',
 };
@@ -115,8 +116,131 @@ describe('página pública do cartão fidelidade', () => {
     const caixas = screen.getAllByLabelText(/Código da compra, caractere/);
     fireEvent.change(caixas[0], { target: { value: 'ab2c' } });
     fireEvent.click(screen.getByRole('button', { name: /Validar compra/ }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Este código já foi usado.');
+    const alerta = await screen.findByRole('alert');
+    expect(alerta).toHaveTextContent('Código já usado');
+    expect(alerta).toHaveTextContent('Este código já foi usado.');
     expect(api.validarCodigo).toHaveBeenCalledWith('x'.repeat(43), 'AB2C');
+    // Começar a digitar outro código apaga o aviso.
+    fireEvent.change(caixas[0], { target: { value: 'z' } });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [429, 'Muitas tentativas erradas seguidas. Aguarde.', 'Muitas tentativas'],
+    [400, 'Código não encontrado. Confira.', 'Código não encontrado'],
+    [400, 'Este código expirou. A validade é de 15 dias após a compra.', 'Código expirado'],
+    [400, 'Este código foi cancelado pela loja.', 'Código cancelado'],
+  ])('erro %i vira cartão de alerta com título específico (%s)', async (status, error, titulo) => {
+    localStorage.setItem('latruffa_fidelidade_token', 'x'.repeat(43));
+    vi.mocked(api.lerCartao).mockResolvedValue(cartao(3));
+    vi.mocked(api.validarCodigo).mockRejectedValue({ response: { status, data: { error } } });
+    render(<FidelidadePublica />);
+    await screen.findByText('Seu progresso');
+    fireEvent.change(screen.getAllByLabelText(/Código da compra, caractere/)[0], { target: { value: 'ab2c' } });
+    fireEvent.click(screen.getByRole('button', { name: /Validar compra/ }));
+    const alerta = await screen.findByRole('alert');
+    expect(alerta).toHaveTextContent(titulo);
+    expect(alerta).toHaveTextContent(error);
+  });
+
+  it('código com menos de 4 caracteres avisa sem chamar a API', async () => {
+    localStorage.setItem('latruffa_fidelidade_token', 'x'.repeat(43));
+    vi.mocked(api.lerCartao).mockResolvedValue(cartao(3));
+    render(<FidelidadePublica />);
+    await screen.findByText('Seu progresso');
+    fireEvent.click(screen.getByRole('button', { name: /Validar compra/ }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Código incompleto');
+    expect(api.validarCodigo).not.toHaveBeenCalled();
+  });
+
+  it('código válido mostra cartão de sucesso com selos e some ao digitar outro código', async () => {
+    localStorage.setItem('latruffa_fidelidade_token', 'x'.repeat(43));
+    vi.mocked(api.lerCartao).mockResolvedValue(cartao(3));
+    vi.mocked(api.validarCodigo).mockResolvedValue(cartao(4));
+    render(<FidelidadePublica />);
+    await screen.findByText('Seu progresso');
+    const caixas = screen.getAllByLabelText(/Código da compra, caractere/);
+    fireEvent.change(caixas[0], { target: { value: 'ab2c' } });
+    fireEvent.click(screen.getByRole('button', { name: /Validar compra/ }));
+    const status = await screen.findByRole('status');
+    expect(status).toHaveTextContent('Código validado! +1 selo no seu cartão');
+    expect(status).toHaveTextContent('Você tem 4 de 10 selos. Faltam 6 compras');
+    fireEvent.change(screen.getAllByLabelText(/Código da compra, caractere/)[0], { target: { value: 'x' } });
+    expect(screen.queryByText(/Código validado!/)).not.toBeInTheDocument();
+  });
+
+  it('o aviso de sucesso some sozinho em 6 segundos', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      localStorage.setItem('latruffa_fidelidade_token', 'x'.repeat(43));
+      vi.mocked(api.lerCartao).mockResolvedValue(cartao(3));
+      vi.mocked(api.validarCodigo).mockResolvedValue(cartao(4));
+      render(<FidelidadePublica />);
+      await screen.findByText('Seu progresso');
+      fireEvent.change(screen.getAllByLabelText(/Código da compra, caractere/)[0], { target: { value: 'ab2c' } });
+      fireEvent.click(screen.getByRole('button', { name: /Validar compra/ }));
+      expect(await screen.findByText(/Código validado!/)).toBeInTheDocument();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(6100);
+      });
+      expect(screen.queryByText(/Código validado!/)).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('último selo: o aviso de sucesso comemora e aponta para o prêmio', async () => {
+    localStorage.setItem('latruffa_fidelidade_token', 'x'.repeat(43));
+    vi.mocked(api.lerCartao).mockResolvedValue(cartao(9));
+    vi.mocked(api.validarCodigo).mockResolvedValue(cartao(10));
+    render(<FidelidadePublica />);
+    await screen.findByText('Seu progresso');
+    fireEvent.change(screen.getAllByLabelText(/Código da compra, caractere/)[0], { target: { value: 'ab2c' } });
+    fireEvent.click(screen.getByRole('button', { name: /Validar compra/ }));
+    expect(await screen.findByRole('heading', { name: 'Parabéns!' })).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Cartão completo!');
+    expect(screen.getByRole('status')).toHaveTextContent('Resgatar prêmio');
+  });
+
+  it('falha ao resgatar mostra cartão de alerta', async () => {
+    localStorage.setItem('latruffa_fidelidade_token', 'x'.repeat(43));
+    vi.mocked(api.lerCartao).mockResolvedValue(cartao(10));
+    vi.mocked(api.resgatarPremio).mockRejectedValue({ response: { status: 409, data: { error: 'Você tem 8 de 10 selos.' } } });
+    render(<FidelidadePublica />);
+    await screen.findByRole('heading', { name: 'Parabéns!' });
+    fireEvent.click(screen.getByRole('button', { name: /Resgatar prêmio/ }));
+    const alerta = await screen.findByRole('alert');
+    expect(alerta).toHaveTextContent('Selos insuficientes');
+    expect(alerta).toHaveTextContent('Você tem 8 de 10 selos.');
+  });
+
+  it('botões de contato: aparecem no cartão só com o dado existente, abrindo em nova aba', async () => {
+    localStorage.setItem('latruffa_fidelidade_token', 'x'.repeat(43));
+    vi.mocked(api.lerCartao).mockResolvedValue(cartao(3));
+    render(<FidelidadePublica />);
+    await screen.findByText('Seu progresso');
+    const zap = screen.getByRole('link', { name: 'Falar no WhatsApp' });
+    expect(zap).toHaveAttribute('href', expect.stringContaining('https://wa.me/5511999998888'));
+    expect(screen.getByRole('link', { name: 'Instagram' })).toHaveAttribute('href', 'https://instagram.com/latruffadoces');
+    const google = screen.getByRole('link', { name: 'Avaliar no Google' });
+    expect(google).toHaveAttribute('href', 'https://g.page/r/CUh4RKceQHFKEAE/review');
+    for (const a of [zap, google]) {
+      expect(a).toHaveAttribute('target', '_blank');
+      expect(a).toHaveAttribute('rel', 'noopener noreferrer');
+    }
+  });
+
+  it('botões de contato somem quando a loja não cadastrou o dado (e o link do Google exige https)', async () => {
+    localStorage.setItem('latruffa_fidelidade_token', 'x'.repeat(43));
+    vi.mocked(api.lerCartao).mockResolvedValue(
+      cartao(3, { config: { ...config, whatsapp_loja: null, instagram_loja: null, avaliacao_google_url: 'javascript:alert(1)' } })
+    );
+    render(<FidelidadePublica />);
+    await screen.findByText('Seu progresso');
+    expect(screen.queryByRole('link', { name: 'Falar no WhatsApp' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Instagram' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Avaliar no Google' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Contato com a loja' })).not.toBeInTheDocument();
   });
 
   it('token inválido (401) apaga o token e volta ao cadastro', async () => {
@@ -221,8 +345,8 @@ describe('página pública do cartão fidelidade', () => {
     expect(screen.getByText(/Cadastre-se no Cartão Fidelidade para ver o histórico/)).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /Fale com a La Truffa/ })).toBeInTheDocument();
     expect(screen.getByText('Ter a Dom, 13h às 20h')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /@latruffadoces/ })).toHaveAttribute('href', 'https://instagram.com/latruffadoces');
-    expect(screen.getByRole('link', { name: /Chamar no WhatsApp/ })).toHaveAttribute('href', expect.stringContaining('https://wa.me/5511999998888'));
+    expect(screen.getByRole('link', { name: /Instagram/ })).toHaveAttribute('href', 'https://instagram.com/latruffadoces');
+    expect(screen.getByRole('link', { name: /Falar no WhatsApp/ })).toHaveAttribute('href', expect.stringContaining('https://wa.me/5511999998888'));
 
     fireEvent.click(screen.getByRole('button', { name: /Cadastrar no Cartão Fidelidade/ }));
     expect(await screen.findByRole('heading', { name: /Bem-vindo\(a\) ao Cartão Fidelidade/ })).toBeInTheDocument();

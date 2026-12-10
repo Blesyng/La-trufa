@@ -485,7 +485,11 @@ interface SeloGanho {
 }
 
 /** Título e texto do aviso de erro conforme o caso que o backend devolveu (a mensagem já é específica). */
-function descreverErroCodigo(err: unknown, padrao: string): { titulo: string; mensagem: string } {
+function descreverErroCodigo(err: unknown, padrao: string) {
+  return semRepetirTitulo(descreverErroCodigoBruto(err, padrao));
+}
+
+function descreverErroCodigoBruto(err: unknown, padrao: string): { titulo: string; mensagem: string } {
   const status = (err as { response?: { status?: number } }).response?.status;
   const mensagem = mensagemDeErro(err, padrao);
   if (status === 429) return { titulo: 'Muitas tentativas', mensagem };
@@ -496,6 +500,12 @@ function descreverErroCodigo(err: unknown, padrao: string): { titulo: string; me
   if (/4 letras|4 caracteres/.test(mensagem)) return { titulo: 'Código incompleto', mensagem };
   if (!status) return { titulo: 'Sem conexão', mensagem: 'Não conseguimos falar com a loja agora. Confira sua internet e tente de novo.' };
   return { titulo: 'Não foi possível validar', mensagem };
+}
+
+/** Tira do texto a primeira frase quando ela é igual ao título do aviso (ex.: "Código não encontrado."). */
+function semRepetirTitulo({ titulo, mensagem }: { titulo: string; mensagem: string }) {
+  const resto = mensagem.replace(new RegExp(`^${titulo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[.!]\\s*`, 'i'), '');
+  return { titulo, mensagem: resto || mensagem };
 }
 
 function textoProgresso(selos: number, total: number): string {

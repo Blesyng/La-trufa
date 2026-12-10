@@ -140,7 +140,10 @@ describe('página pública do cartão fidelidade', () => {
     fireEvent.click(screen.getByRole('button', { name: /Validar compra/ }));
     const alerta = await screen.findByRole('alert');
     expect(alerta).toHaveTextContent(titulo);
-    expect(alerta).toHaveTextContent(error);
+    // A frase igual ao título não se repete no texto; o resto da mensagem do servidor aparece.
+    const resto = error.startsWith(`${titulo}.`) ? error.slice(titulo.length + 1).trim() : error;
+    expect(alerta).toHaveTextContent(resto);
+    if (resto !== error) expect(alerta.textContent?.split(titulo).length).toBe(2);
   });
 
   it('código com menos de 4 caracteres avisa sem chamar a API', async () => {

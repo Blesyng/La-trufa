@@ -71,7 +71,7 @@ type AbaPortal = 'fidelidade' | 'cardapio' | 'compras';
 const ABAS_PORTAL: { id: AbaPortal; rotulo: string }[] = [
   { id: 'fidelidade', rotulo: 'Fidelidade' },
   { id: 'cardapio', rotulo: 'Cardápio' },
-  { id: 'compras', rotulo: 'Minhas Compras & Loja' },
+  { id: 'compras', rotulo: 'Minhas compras' },
 ];
 
 function lerTokenSalvo(): string | null {
@@ -315,7 +315,7 @@ export default function FidelidadePublica() {
                 tabIndex={ativa ? 0 : -1}
                 onClick={() => selecionarAba(item.id)}
                 onKeyDown={(e) => aoTeclarAba(e, i)}
-                className={`flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-2xl px-2 py-1.5 text-center text-xs font-bold leading-tight transition ${
+                className={`flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-2xl px-1 py-1.5 text-center text-xs font-bold leading-tight whitespace-nowrap transition ${
                   ativa ? 'bg-vinho text-white shadow-marca' : 'text-titulo hover:bg-coral-claro/30'
                 }`}
               >

@@ -1,8 +1,9 @@
 import { useContext, useEffect, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { Printer } from 'lucide-react';
+import { Printer, X } from 'lucide-react';
 import { BotaoPilula, CartaoMarca, CaixasCodigo } from '../../../componentes/marca';
 import { AuthContext } from '../../../context/AuthContextValue';
+import { useConfirm } from '../../../context/ConfirmContextValue';
 import { mensagemDeErro } from '../../../utils/apiError';
 import { nomeDaLoja } from '../../casca/perfil';
 import {
@@ -34,7 +35,7 @@ function Linha({
   imprimindo,
 }: {
   c: CodigoFidelidade;
-  aoCancelar: (id: number) => void;
+  aoCancelar: (codigo: CodigoFidelidade) => void;
   aoImprimir: (codigo: CodigoFidelidade) => void;
   imprimindo: boolean;
 }) {
@@ -57,7 +58,7 @@ function Linha({
       {c.observacao && !c.sabores && <p className="text-xs text-text-muted">{c.observacao}</p>}
       {c.usado_por_nome && <p className="mt-1 text-sm">Cliente: <strong>{c.usado_por_nome}</strong> ({exibirWhatsapp(c.usado_por_whatsapp ?? '')})</p>}
       {c.status === 'aberto' && (
-        <div className="mt-2 flex flex-wrap gap-2">
+        <div className="mt-2 flex items-center justify-between gap-3">
           <button
             type="button"
             disabled={imprimindo}
@@ -70,10 +71,12 @@ function Linha({
           </button>
           <button
             type="button"
-            onClick={() => aoCancelar(c.id)}
-            className="min-h-12 rounded-pilula border-2 border-coral-claro px-5 text-sm font-bold text-titulo"
+            onClick={() => aoCancelar(c)}
+            aria-label={`Cancelar código ${c.codigo}`}
+            className="inline-flex min-h-12 items-center gap-1 rounded-pilula px-3 text-sm font-bold text-danger underline-offset-2 hover:underline"
           >
-            Cancelar código
+            <X size={16} aria-hidden="true" />
+            Cancelar
           </button>
         </div>
       )}
@@ -83,6 +86,7 @@ function Linha({
 
 export default function Codigos({ aoMudar }: { aoMudar: () => void }) {
   const auth = useContext(AuthContext);
+  const confirmar = useConfirm();
   const loja = nomeDaLoja(auth?.user ?? null) ?? 'La Truffa Doces';
 
   const [status, setStatus] = useState<'' | StatusCodigo>('');
@@ -116,7 +120,7 @@ export default function Codigos({ aoMudar }: { aoMudar: () => void }) {
     setAvisoAcao('');
     setGerando(true);
     try {
-      setNovos(await gerarCodigosAvulsos(qtd, 'Lote avulso'));
+      setNovos(await gerarCodigosAvulsos(qtd, 'Código avulso (sem venda)'));
       recarregar();
       aoMudar();
     } catch (e) {
@@ -126,7 +130,15 @@ export default function Codigos({ aoMudar }: { aoMudar: () => void }) {
     }
   };
 
-  const cancelar = async (id: number) => {
+  const cancelar = async ({ id, codigo }: CodigoFidelidade) => {
+    const ok = await confirmar({
+      variant: 'danger',
+      title: 'Cancelar este código?',
+      message: `O código ${codigo} deixa de valer e não poderá ser usado pela cliente. Esta ação não pode ser desfeita.`,
+      confirmText: 'Sim, cancelar',
+      cancelText: 'Voltar',
+    });
+    if (!ok) return;
     setErroAcao('');
     setAvisoAcao('');
     try {

@@ -1,17 +1,20 @@
 import { lazy, Suspense, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { BrilhoDourado, TituloMarca } from '../../../componentes/marca';
 import Ajustes from '../painel/Ajustes';
 import Clientes from '../painel/Clientes';
 import Codigos from '../painel/Codigos';
 import Insights from '../painel/Insights';
+import Premio from '../painel/Premio';
 
 // A impressão (QR, pôster, etiquetas) é a parte mais pesada: só carrega quando a aba abre.
 const Imprimir = lazy(() => import('../impressao/Imprimir'));
 
 const ABAS = [
-  { id: 'clientes', rotulo: 'Clientes' },
+  { id: 'premio', rotulo: 'Entregar prêmio' },
   { id: 'codigos', rotulo: 'Códigos' },
-  { id: 'insights', rotulo: 'Insights' },
+  { id: 'selos', rotulo: 'Selos' },
+  { id: 'resumo', rotulo: 'Resumo' },
   { id: 'imprimir', rotulo: 'Imprimir' },
   { id: 'ajustes', rotulo: 'Ajustes' },
 ] as const;
@@ -19,7 +22,10 @@ const ABAS = [
 type IdAba = (typeof ABAS)[number]['id'];
 
 export default function FidelidadePainel() {
-  const [aba, setAba] = useState<IdAba>('clientes');
+  // Contrato: /fidelidade-painel?aba=premio abre direto em "Entregar prêmio" (o Vender linka para cá).
+  const [params] = useSearchParams();
+  const abaDaUrl = ABAS.find((a) => a.id === params.get('aba'))?.id;
+  const [aba, setAba] = useState<IdAba>(abaDaUrl ?? 'premio');
   // Muda quando algo muda em outra aba (ajuste de selo, código novo), para as listas recarregarem.
   const [versao, setVersao] = useState(0);
   const mudou = () => setVersao((v) => v + 1);
@@ -38,7 +44,7 @@ export default function FidelidadePainel() {
         <TituloMarca como="h1" tamanho="lg">Cartão Fidelidade</TituloMarca>
       </header>
 
-      <div role="tablist" aria-label="Seções da fidelidade" className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
+      <div role="tablist" aria-label="Seções da fidelidade" className="grid grid-cols-3 gap-2">
         {ABAS.map((a, i) => (
           <button
             key={a.id}
@@ -50,7 +56,7 @@ export default function FidelidadePainel() {
             tabIndex={aba === a.id ? 0 : -1}
             onClick={() => setAba(a.id)}
             onKeyDown={(e) => aoTeclar(e, i)}
-            className={`min-h-12 shrink-0 rounded-pilula px-5 text-sm font-bold transition ${aba === a.id ? 'bg-vinho text-white shadow-marca' : 'border-2 border-coral-claro bg-surface text-titulo'}`}
+            className={`min-h-12 rounded-pilula px-2 text-sm font-bold leading-tight transition ${aba === a.id ? 'bg-vinho text-white shadow-marca' : 'border-2 border-coral-claro bg-surface text-titulo'}`}
           >
             {a.rotulo}
           </button>
@@ -58,9 +64,10 @@ export default function FidelidadePainel() {
       </div>
 
       <div role="tabpanel" id={`painel-${aba}`} aria-labelledby={`aba-${aba}`}>
-        {aba === 'clientes' && <Clientes key={versao} aoMudar={mudou} />}
+        {aba === 'premio' && <Premio />}
         {aba === 'codigos' && <Codigos aoMudar={mudou} />}
-        {aba === 'insights' && <Insights key={versao} />}
+        {aba === 'selos' && <Clientes key={versao} aoMudar={mudou} />}
+        {aba === 'resumo' && <Insights key={versao} />}
         {aba === 'imprimir' && (
           <Suspense fallback={<p role="status" className="p-4 text-center text-sm text-text-muted">Carregando...</p>}>
             <Imprimir />

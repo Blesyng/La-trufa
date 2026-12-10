@@ -16,11 +16,11 @@ const rotas: RotaModulo[] = [
 ];
 
 describe('itensDeMenu', () => {
-  it('ordena por grupo (principal, producao, vendas, conta) e depois por ordem', () => {
+  it('ordena por grupo (principal, vendas, producao, conta) e depois por ordem', () => {
     expect(itensDeMenu(rotas, 'owner').map((i) => i.caminho)).toEqual([
       '/',
-      '/insumos',
       '/vendas',
+      '/insumos',
       '/conta',
     ]);
   });
@@ -67,6 +67,7 @@ describe('dividirBarraInferior', () => {
     { caminho: '/receitas', elemento, menu: { rotulo: 'Receitas', icone: House, grupo: 'producao', ordem: 2 } },
     { caminho: '/', elemento, menu: { rotulo: 'Início', icone: House, grupo: 'principal', ordem: 0 } },
     { caminho: '/vender', elemento, menu: { rotulo: 'Vender', icone: ShoppingCart, grupo: 'vendas', ordem: 1 } },
+    { caminho: '/encomendas', elemento, menu: { rotulo: 'Encomendas', icone: House, grupo: 'vendas', ordem: 3 } },
     { caminho: '/fidelidade-painel', elemento, menu: { rotulo: 'Fidelidade', icone: House, grupo: 'vendas', ordem: 2 } },
     {
       caminho: '/financeiro',
@@ -77,35 +78,33 @@ describe('dividirBarraInferior', () => {
     { caminho: '/conta', elemento, menu: { rotulo: 'Minha conta', icone: UserRound, grupo: 'conta', ordem: 2 } },
   ];
 
-  it('para owner e manager, barra segue [Início, Financeiro, Fidelidade, Receitas] e /vender vai para Mais', () => {
+  it('para owner e manager, barra segue [Início, Vender, Encomendas, Financeiro] e o resto vai para Mais', () => {
     for (const papel of ['owner', 'manager'] as const) {
       const { barra, mais } = dividirBarraInferior(itensDeMenu(rotasCompletas, papel));
-      expect(barra.map((b) => b.rotulo)).toEqual(['Início', 'Financeiro', 'Fidelidade', 'Receitas']);
-      expect(barra.map((b) => b.caminho)).toEqual(['/', '/financeiro', '/fidelidade-painel', '/receitas']);
-      expect(mais.map((m) => m.caminho)).toContain('/vender');
-      expect(mais.map((m) => m.caminho)).toContain('/conta');
+      expect(barra.map((b) => b.rotulo)).toEqual(['Início', 'Vender', 'Encomendas', 'Financeiro']);
+      expect(barra.map((b) => b.caminho)).toEqual(['/', '/vender', '/encomendas', '/financeiro']);
+      expect(mais.map((m) => m.caminho)).toEqual(expect.arrayContaining(['/receitas', '/fidelidade-painel', '/conta']));
+      expect(mais.map((m) => m.caminho)).not.toContain('/vender');
     }
   });
 
-  it('para staff, Financeiro some da barra (papel restrito) e /vender continua na folha Mais', () => {
+  it('para staff, Financeiro some da barra (papel restrito) e não aparece em Mais', () => {
     const { barra, mais } = dividirBarraInferior(itensDeMenu(rotasCompletas, 'staff'));
-    expect(barra.map((b) => b.rotulo)).toEqual(['Início', 'Fidelidade', 'Receitas']);
-    expect(barra.map((b) => b.caminho)).toEqual(['/', '/fidelidade-painel', '/receitas']);
+    expect(barra.map((b) => b.caminho)).toEqual(['/', '/vender', '/encomendas']);
     expect(mais.map((m) => m.caminho)).not.toContain('/financeiro');
-    expect(mais.map((m) => m.caminho)).toContain('/vender');
   });
 
   it('só entram na barra os slots cuja rota existe, mantendo o resto em Mais', () => {
-    const { barra, mais } = dividirBarraInferior(itensDeMenu(com('/receitas', '/', '/insumos', '/fidelidade-painel', '/conta'), 'owner'));
-    expect(barra.map((b) => b.caminho)).toEqual(['/', '/fidelidade-painel', '/receitas']);
-    expect(mais.map((m) => m.caminho).sort()).toEqual(['/conta', '/insumos']);
+    const { barra, mais } = dividirBarraInferior(itensDeMenu(com('/receitas', '/', '/insumos', '/vender', '/conta'), 'owner'));
+    expect(barra.map((b) => b.caminho)).toEqual(['/', '/vender']);
+    expect(mais.map((m) => m.caminho).sort()).toEqual(['/conta', '/insumos', '/receitas']);
   });
 });
 
 describe('agruparPorGrupo', () => {
   it('mantém a ordem dos grupos e omite grupos vazios', () => {
     const blocos = agruparPorGrupo(itensDeMenu(rotas, 'owner'));
-    expect(blocos.map((b) => b.rotulo)).toEqual(['Principal', 'Produção', 'Vendas', 'Conta']);
+    expect(blocos.map((b) => b.rotulo)).toEqual(['Principal', 'Dia a dia', 'Produção e custos', 'Conta']);
     expect(blocos.find((b) => b.grupo === 'conta')?.itens.map((i) => i.rotulo)).toEqual(['Minha conta']);
   });
 });

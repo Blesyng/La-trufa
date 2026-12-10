@@ -168,7 +168,7 @@ describe('faixa de teste grátis (escondida na v1.2)', () => {
 describe('menu, navegação e acessibilidade', () => {
   beforeEach(() => prepararAmbiente());
 
-  it('menu lateral agrupado na ordem principal, produção, vendas, conta', async () => {
+  it('menu lateral agrupado na ordem principal, dia a dia, produção e custos, conta', async () => {
     instalarApi(roteiroLogado());
     renderizarCasca({
       rotas: [
@@ -181,7 +181,7 @@ describe('menu, navegação e acessibilidade', () => {
     });
     await screen.findByText('PAGINA Início');
     const texto = menuPrincipal().textContent ?? '';
-    const posicoes = ['Principal', 'Início', 'Produção', 'Insumos', 'Vendas', 'Conta', 'Minha conta'].map((t) => texto.indexOf(t));
+    const posicoes = ['Principal', 'Início', 'Dia a dia', 'Vendas', 'Produção e custos', 'Insumos', 'Conta', 'Minha conta'].map((t) => texto.indexOf(t));
     expect(posicoes.every((p) => p >= 0)).toBe(true);
     expect([...posicoes].sort((a, b) => a - b)).toEqual(posicoes);
   });
@@ -216,6 +216,7 @@ describe('menu, navegação e acessibilidade', () => {
     instalarApi(roteiroLogado());
     const rotas = [
       rotaComMenu('/', 'Início', 'principal', 0),
+      rotaComMenu('/vender', 'Vender', 'vendas', 1),
       rotaComMenu('/receitas', 'Receitas', 'producao', 2),
       rotaComMenu('/insumos', 'Insumos', 'producao', 1),
       rotaComMenu('/relatorios', 'Relatórios', 'vendas', 5),
@@ -224,23 +225,35 @@ describe('menu, navegação e acessibilidade', () => {
     renderizarCasca({ rotas, rota: '/' });
     await screen.findByText('PAGINA Início');
     const barra = navInferior();
-    // /financeiro e /fidelidade-painel não existem aqui, então só Início e Receitas aparecem como links.
-    expect(within(barra).getAllByRole('link').map((l) => l.textContent)).toEqual(['Início', 'Receitas']);
+    // /financeiro e /fidelidade-painel não existem aqui, então só Início e Vender aparecem como links.
+    expect(within(barra).getAllByRole('link').map((l) => l.textContent)).toEqual(['Início', 'Vender']);
     fireEvent.click(within(barra).getByRole('button', { name: 'Mais' }));
     const folha = await screen.findByRole('dialog', { name: 'Mais opções' });
     expect(within(folha).getByRole('link', { name: 'Insumos' })).toBeInTheDocument();
     expect(within(folha).getByRole('link', { name: 'Relatórios' })).toBeInTheDocument();
     expect(within(folha).queryByRole('link', { name: 'Equipe' })).not.toBeInTheDocument();
-    expect(within(folha).queryByRole('link', { name: 'Receitas' })).not.toBeInTheDocument();
+    expect(within(folha).getByRole('link', { name: 'Receitas' })).toBeInTheDocument();
+    expect(within(folha).queryByRole('link', { name: 'Vender' })).not.toBeInTheDocument();
+    expect(within(folha).getByText('Dia a dia')).toBeInTheDocument();
+    expect(within(folha).getByText('Produção e custos')).toBeInTheDocument();
+    // Tema e Sair vivem só em Minha conta.
+    expect(within(folha).queryByRole('button', { name: 'Sair' })).not.toBeInTheDocument();
   });
 
-  it('o botão do cabeçalho "Abrir menu" abre a mesma folha e "Sair" fica nela', async () => {
+  it('sem o botão ☰ no cabeçalho; logo grande só no Início e cabeçalho compacto com título nas demais', async () => {
     instalarApi(roteiroLogado());
-    renderizarCasca({ rotas: [rotaComMenu('/', 'Início', 'principal', 0), rotaEntrada], rota: '/' });
-    await screen.findByText('PAGINA Início');
-    fireEvent.click(screen.getByRole('button', { name: 'Abrir menu' }));
-    const folha = await screen.findByRole('dialog', { name: 'Mais opções' });
-    expect(within(folha).getByRole('button', { name: 'Sair' })).toBeInTheDocument();
+    const { unmount } = renderizarCasca({ rotas: rotasCasca, rota: '/' });
+    await screen.findByRole('heading', { name: 'Olá, Ana!' });
+    expect(screen.queryByRole('button', { name: 'Abrir menu' })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: /La Truffa Doces, ir para o início/ }).length).toBeGreaterThan(0);
+    unmount();
+
+    instalarApi(roteiroLogado());
+    renderizarCasca({ rotas: rotasCasca, rota: '/conta' });
+    await screen.findByRole('heading', { name: 'Minha conta' });
+    expect(screen.queryByRole('link', { name: /La Truffa Doces, ir para o início/ })).not.toBeInTheDocument();
+    expect(screen.getByTestId('titulo-cabecalho')).toHaveTextContent('Minha conta');
+    expect(screen.queryByRole('button', { name: 'Voltar' })).not.toBeInTheDocument();
   });
 
   it('a página principal tem <main> com rótulo único', async () => {
@@ -252,16 +265,17 @@ describe('menu, navegação e acessibilidade', () => {
   });
 });
 
-describe('cabeçalho, tema e sessão', () => {
+describe('cabeçalho, tema e sessão (tema e Sair ficam em Minha conta)', () => {
   beforeEach(() => prepararAmbiente());
 
-  it('alterna o tema pelo cabeçalho e grava só a preferência de tema', async () => {
+  it('alterna o tema em Minha conta e grava só a preferência de tema', async () => {
     const setItem = vi.spyOn(Storage.prototype, 'setItem');
     instalarApi(roteiroLogado());
-    renderizarCasca({ rotas: rotasCasca, rota: '/' });
-    await screen.findByRole('heading', { name: 'Olá, Ana!' });
+    renderizarCasca({ rotas: rotasCasca, rota: '/conta' });
+    await screen.findByRole('heading', { name: 'Minha conta' });
+    expect(screen.queryByRole('button', { name: 'Usar tema escuro' })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Usar tema escuro' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Escuro' }));
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
 
     const chaves = setItem.mock.calls.map(([chave]) => chave);
@@ -276,18 +290,17 @@ describe('cabeçalho, tema e sessão', () => {
     expect(await screen.findByText('Doces da Ana')).toBeInTheDocument();
   });
 
-  it('menu do usuário: "Sair" encerra a sessão no servidor e leva para /entrar', async () => {
+  it('Minha conta: "Sair da conta" encerra a sessão no servidor e leva para /entrar', async () => {
     const roteiro = roteiroLogado(USUARIO_DONO, undefined, {
       'POST /auth/logout': { status: 200, corpo: { ok: true } },
       'GET /auth/session': { status: 200, corpo: { user: USUARIO_DONO } },
     });
     instalarApi(roteiro);
-    renderizarCasca({ rotas: [rotaEntrada, ...rotasCasca], rota: '/' });
-    await screen.findByRole('heading', { name: 'Olá, Ana!' });
+    renderizarCasca({ rotas: [rotaEntrada, ...rotasCasca], rota: '/conta' });
+    await screen.findByRole('heading', { name: 'Minha conta' });
 
-    fireEvent.click(screen.getByRole('button', { name: /menu do usuário/ }));
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Sair' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Sair da conta' }));
     });
     await waitFor(() => expect(localAtual()).toBe('/entrar'));
     expect(await screen.findByText(ROTULO_ENTRADA)).toBeInTheDocument();

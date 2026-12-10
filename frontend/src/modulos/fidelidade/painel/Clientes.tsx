@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link2 } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { CartaoMarca } from '../../../componentes/marca';
 import { mensagemDeErro } from '../../../utils/apiError';
 import { gerarLinkAcesso, lerConfigPainel, lerLead, listarLeads, type Lead, type LeadDetalhe } from '../api';
@@ -100,6 +101,10 @@ export default function Clientes({ aoMudar, selosNecessarios, descricaoPremio }:
 
   return (
     <div className="space-y-3">
+      <p className="text-sm text-text-muted">
+        Aqui você vê e ajusta os selos de quem participa do cartão. O cadastro completo fica em{' '}
+        <Link to="/clientes" className="font-bold text-titulo underline">Clientes</Link>.
+      </p>
       <label className="block">
         <span className="sr-only">Buscar cliente</span>
         <input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar por nome ou WhatsApp" className={classeCampo} />

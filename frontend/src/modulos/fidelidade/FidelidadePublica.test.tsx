@@ -210,12 +210,12 @@ describe('página pública do cartão fidelidade', () => {
     expect(await screen.findByText('Ninho com Nutella')).toBeInTheDocument();
   });
 
-  it('aba Minhas Compras & Loja sem cadastro convida a cadastrar e exibe contato da loja', async () => {
+  it('aba Minhas compras sem cadastro convida a cadastrar e exibe contato da loja', async () => {
     vi.mocked(api.lerConfigPublica).mockResolvedValue({ loja: { nome: 'La Truffa Doces', slug: 'la-truffa' }, config });
     render(<FidelidadePublica />);
     await screen.findByRole('heading', { name: /Bem-vindo/ });
 
-    fireEvent.click(screen.getByRole('tab', { name: /Minhas Compras/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /Minhas compras/ }));
 
     expect(await screen.findByRole('heading', { name: 'Minhas Compras' })).toBeInTheDocument();
     expect(screen.getByText(/Cadastre-se no Cartão Fidelidade para ver o histórico/)).toBeInTheDocument();
@@ -228,7 +228,7 @@ describe('página pública do cartão fidelidade', () => {
     expect(await screen.findByRole('heading', { name: /Bem-vindo\(a\) ao Cartão Fidelidade/ })).toBeInTheDocument();
   });
 
-  it('aba Minhas Compras & Loja com token carrega e exibe histórico de compras validadas', async () => {
+  it('aba Minhas compras com token carrega e exibe histórico de compras validadas', async () => {
     const token = 'y'.repeat(43);
     localStorage.setItem('latruffa_fidelidade_token', token);
     vi.mocked(api.lerCartao).mockResolvedValue(cartao(4));
@@ -237,7 +237,7 @@ describe('página pública do cartão fidelidade', () => {
     render(<FidelidadePublica />);
     await screen.findByText('Seu progresso');
 
-    fireEvent.click(screen.getByRole('tab', { name: /Minhas Compras/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /Minhas compras/ }));
 
     expect(await screen.findByText('Pedido #42')).toBeInTheDocument();
     expect(api.lerPedidosCliente).toHaveBeenCalledWith(token);

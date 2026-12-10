@@ -1,8 +1,8 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { BotaoPilula, CartaoMarca } from '../../../componentes/marca';
 import { mensagemDeErro } from '../../../utils/apiError';
-import { darBaixaResgate, lerConfigPainel, listarLeads, listarResgates, salvarConfigPainel, type ConfigPainel } from '../api';
-import { dataHora, exibirInstagram, exibirWhatsapp, mascararWhatsapp } from '../formatacao';
+import { lerConfigPainel, listarLeads, salvarConfigPainel, type ConfigPainel } from '../api';
+import { exibirInstagram, mascararWhatsapp } from '../formatacao';
 import AjusteSelos from './AjusteSelos';
 import { Estado, classeCampo } from './ui';
 import { useCarga } from './useCarga';
@@ -33,51 +33,6 @@ function configParaFormulario(c: ConfigPainel): FormularioConfig {
     horario_funcionamento: c.horario_funcionamento ?? '',
     mensagem_cliente: c.mensagem_cliente ?? '',
   };
-}
-
-function BaixaResgate() {
-  const { dados, erro, carregando, recarregar } = useCarga(listarResgates);
-  const [codigo, setCodigo] = useState('');
-  const [msg, setMsg] = useState<{ ok: boolean; texto: string } | null>(null);
-
-  const baixar = async (e: FormEvent) => {
-    e.preventDefault();
-    setMsg(null);
-    try {
-      const r = await darBaixaResgate(codigo);
-      setMsg({ ok: true, texto: `Prêmio entregue a ${r.nome}: ${r.descricao_premio}.` });
-      setCodigo('');
-      recarregar();
-    } catch (err) {
-      setMsg({ ok: false, texto: mensagemDeErro(err, 'Não foi possível dar baixa.') });
-    }
-  };
-  const abertos = (dados ?? []).filter((r) => !r.usado_em);
-
-  return (
-    <CartaoMarca como="div">
-      <h3 className="font-marca text-xl text-titulo">Dar baixa em prêmio</h3>
-      <p className="mb-3 text-xs text-text-muted">O cliente mostra o código de 6 caracteres. Digite aqui para validar (uso único).</p>
-      <form onSubmit={baixar} className="flex gap-3">
-        <label className="flex-1"><span className="sr-only">Código de resgate</span>
-          <input value={codigo} onChange={(e) => setCodigo(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6))} placeholder="Código do prêmio" autoCapitalize="characters" className={`${classeCampo} text-center font-codigo font-extrabold tracking-widest tabular-nums`} />
-        </label>
-        <BotaoPilula type="submit" seta={false} larguraTotal={false} disabled={codigo.length !== 6}>Validar</BotaoPilula>
-      </form>
-      {msg && <p role={msg.ok ? 'status' : 'alert'} className={`mt-2 text-sm font-semibold ${msg.ok ? 'text-titulo' : 'text-danger'}`}>{msg.texto}</p>}
-      <Estado carregando={carregando} erro={erro}>
-        {abertos.length > 0 && (
-          <ul className="mt-3 space-y-1 text-sm" aria-label="Prêmios aguardando retirada">
-            {abertos.map((r) => (
-              <li key={r.id}>
-                <strong>{r.nome}</strong> ({exibirWhatsapp(r.whatsapp)}) · <span className="font-codigo font-bold tracking-wider tabular-nums">{r.codigo}</span> · {dataHora(r.gerado_em)}
-              </li>
-            ))}
-          </ul>
-        )}
-      </Estado>
-    </CartaoMarca>
-  );
 }
 
 function Configuracao() {
@@ -213,7 +168,6 @@ export default function Ajustes({ versao, aoMudar }: { versao: number; aoMudar: 
   const { dados, erro, carregando } = useCarga(listarLeads, versao);
   return (
     <div className="space-y-4">
-      <BaixaResgate />
       <CartaoMarca como="div">
         <h3 className="mb-3 font-marca text-xl text-titulo">Dar ou tirar selo</h3>
         <Estado carregando={carregando} erro={erro}>

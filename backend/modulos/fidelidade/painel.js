@@ -77,6 +77,7 @@ async function insights(pool, organizationId) {
     FROM order_items i
     JOIN orders o ON o.id = i.order_id AND o.organization_id = i.organization_id
    WHERE o.organization_id = $1 AND o.status <> 'cancelado'
+     AND (o.status = 'entregue' OR o.pago_centavos >= o.total_centavos)
      AND EXISTS (SELECT 1 FROM fidelidade_codigos c
                   WHERE c.pedido_id = o.id AND c.organization_id = o.organization_id AND c.cancelado_em IS NULL)`;
   const { rows: geral } = await pool.query(

@@ -601,8 +601,7 @@ describe('insumos: /api/insumos', () => {
       assert.equal(finA.status, 200);
       assert.equal(finA.json.itens.length, 3);
       assert.equal(finA.json.total_centavos, 8990 + 3600 + 4250);
-      assert.equal(finA.json.total_insumos_centavos, 8990 + 3600 + 4250);
-      assert.equal(finA.json.total_outros_centavos, 0);
+      assert.equal(finA.json.total_compras_insumos_centavos, 3600 + 4250);
 
       const finB = await chamar(base, 'GET', '/api/financeiro/gastos?mes=2026-05', { cookies: cookieDe(ids.donoB) });
       assert.equal(finB.status, 200);

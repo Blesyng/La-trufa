@@ -90,7 +90,7 @@ function criarRotasLoja({ pool, limites } = {}) {
           tipo_venda: p.tipo_venda ?? null,
           antecedencia_horas: Number(p.antecedencia_horas),
           foto: p.foto ?? null,
-          saldo_unidades: Number(p.saldo_unidades),
+          disponivel_agora: Number(p.saldo_unidades) > 0,
         })),
         contato,
       });

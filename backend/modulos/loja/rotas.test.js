@@ -150,7 +150,7 @@ describe('loja: /api/loja/produtos', () => {
       tipo_venda: 'pronta_entrega',
       antecedencia_horas: 0,
       foto,
-      saldo_unidades: 16,
+      disponivel_agora: true,
     });
     assert.deepEqual(rA.json.produtos[1], {
       id: p2,
@@ -161,7 +161,7 @@ describe('loja: /api/loja/produtos', () => {
       tipo_venda: 'encomenda',
       antecedencia_horas: 24,
       foto: null,
-      saldo_unidades: 0,
+      disponivel_agora: false,
     });
     assert.ok(!rA.texto.includes('custo_'));
     assert.ok(!rA.texto.includes('margem_'));
@@ -179,7 +179,8 @@ describe('loja: /api/loja/produtos', () => {
     });
     assert.equal(rB.json.produtos.length, 1);
     assert.equal(rB.json.produtos[0].nome, 'Doce Exclusivo B');
-    assert.equal(rB.json.produtos[0].saldo_unidades, 5);
+    assert.equal(rB.json.produtos[0].disponivel_agora, true);
+    assert.ok(!rA.texto.includes('saldo_unidades'));
   });
 
   it('resolução segura sem slug: 400 com duas lojas ativas, 404 para slug inexistente, 200 com uma única loja ativa', async () => {

@@ -31,6 +31,7 @@ describe('pedidos: venda rápida (preço praticado, nº externo, sequência)', (
       [ids.org]
     );
     ids.dona = await criarUsuario(pool, { org: ids.org, email: 'dona@venda-rapida.test', papel: 'owner', nome: 'Dona' });
+    ids.staff = await criarUsuario(pool, { org: ids.org, email: 'staff@venda-rapida.test', papel: 'staff', nome: 'Staff' });
     ({ base, fechar } = await subir(criarApp({ pool, limites: LIMITE_ALTO })));
     const r = await chamar(base, 'POST', '/api/produtos', {
       cookies: cookies(), corpo: { nome: 'Ninho', custo_manual: '2,00', preco: '6,00' },
@@ -67,11 +68,34 @@ describe('pedidos: venda rápida (preço praticado, nº externo, sequência)', (
   });
 
   it('preço praticado precisa ser texto em reais; número JSON e valor ruim dão 400', async () => {
-    for (const preco_praticado of [7.5, 'abc', '-1']) {
+    for (const preco_praticado of [7.5, 'abc', '-1', '0', '0,00', '10000,01', '99999999']) {
       const r = await criar(venda([{ product_id: ids.produto, quantidade: 1, preco_praticado }]));
       assert.equal(r.status, 400, JSON.stringify(preco_praticado));
       assert.deepEqual(r.json, { error: MSG_PRECO });
     }
+  });
+
+  it('preço praticado: limite de R$ 10 mil aceito, staff recebe 403 e a diferença vai para activity_logs', async () => {
+    const ok = await criar(venda([{ product_id: ids.produto, quantidade: 1, preco_praticado: '10000,00' }]));
+    assert.equal(ok.status, 201, ok.texto);
+    assert.equal(ok.json.total_centavos, 1000000);
+    const { rows } = await banco.pool.query(
+      "SELECT detalhes FROM activity_logs WHERE organization_id = $1 AND acao = 'pedido_criado' AND (detalhes->>'pedido_id')::bigint = $2",
+      [ids.org, ok.json.id]
+    );
+    assert.deepEqual(rows[0].detalhes.precos_praticados, [{
+      product_id: ids.produto, preco_cadastro_centavos: 600, preco_praticado_centavos: 1000000, diferenca_centavos: 999400,
+    }]);
+    const staff = await chamar(base, 'POST', '/api/pedidos', {
+      cookies: { ladoces_access: emitirAccess({ id: ids.staff }) },
+      corpo: venda([{ product_id: ids.produto, quantidade: 1, preco_praticado: '5,00' }]),
+    });
+    assert.equal(staff.status, 403, staff.texto);
+    const semPreco = await chamar(base, 'POST', '/api/pedidos', {
+      cookies: { ladoces_access: emitirAccess({ id: ids.staff }) },
+      corpo: venda([{ product_id: ids.produto, quantidade: 1 }]),
+    });
+    assert.equal(semPreco.status, 201, semPreco.texto);
   });
 
   it('canal loja (público) não aceita preço praticado', async () => {

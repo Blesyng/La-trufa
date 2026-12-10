@@ -241,34 +241,28 @@ async function financeiro(q, organizationId, mesInformado, quantidade) {
   const cfg = calc.configDe(await carregarConfigLinha(q, organizationId));
   const pedidos = await carregarPedidos(q, organizationId, de, ate);
   const gastos = await q.query(
-    `SELECT to_char(data, 'YYYY-MM') AS mes,
-            SUM(valor_centavos) AS total,
-            COALESCE(
-              SUM(valor_centavos) FILTER (
-                WHERE translate(LOWER(btrim(categoria)), 'Í', 'í')
-                      IN ('insumos', 'ingredientes', 'embalagem', 'utensílios', 'utensilios')
-              ),
-              0
-            ) AS total_insumos
-       FROM gastos_extras WHERE organization_id = $1 AND data BETWEEN $2::date AND $3::date GROUP BY 1`,
+    `SELECT to_char(data, 'YYYY-MM') AS mes, categoria, SUM(valor_centavos) AS total
+       FROM gastos_extras WHERE organization_id = $1 AND data BETWEEN $2::date AND $3::date GROUP BY 1, 2`,
     [organizationId, de, ate]
   );
-  const gastoPorMes = new Map(
-    gastos.rows.map((l) => [l.mes, { total: Number(l.total), insumos: Number(l.total_insumos) }])
-  );
+  const gastoPorMes = new Map();
+  for (const l of gastos.rows) {
+    const g = gastoPorMes.get(l.mes) || { extras: 0, compras: 0 };
+    if (calc.ehCompraDeInsumo(l.categoria)) g.compras += Number(l.total);
+    else g.extras += Number(l.total);
+    gastoPorMes.set(l.mes, g);
+  }
   const serie = meses.map((m) => {
     const grupos = calc.calcularCanais(pedidos.filter((p) => p.dia.startsWith(m)), cfg);
     const t = calc.totalDosCanais(grupos);
     const taxas = t.taxas_99_centavos + t.taxa_cartao_centavos + t.entrega_propria_centavos + t.mensalidade_99_centavos;
-    const gastoMes = gastoPorMes.get(m) || { total: 0, insumos: 0 };
-    const extras = gastoMes.total;
-    const gastosInsumos = gastoMes.insumos;
-    const gastosOutros = extras - gastosInsumos;
+    const gastoMes = gastoPorMes.get(m) || { extras: 0, compras: 0 };
+    const extras = gastoMes.extras; // só o que entra no lucro (utensílios e outros)
     const custos = t.custo_producao_centavos + taxas + extras;
     return {
       mes: m, pedidos: t.pedidos, faturamento_centavos: t.faturamento_centavos,
       custo_producao_centavos: t.custo_producao_centavos, taxas_centavos: taxas,
-      gastos_extras_centavos: extras, gastos_insumos_centavos: gastosInsumos, gastos_outros_centavos: gastosOutros,
+      gastos_extras_centavos: extras, compras_insumos_centavos: gastoMes.compras,
       custos_centavos: custos, lucro_centavos: t.faturamento_centavos - custos,
     };
   });

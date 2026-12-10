@@ -54,3 +54,11 @@ describe('calculo dos relatórios (puro)', () => {
     assert.equal(g['99food'].comissao_99_centavos, 200);
   });
 });
+
+describe('ehCompraDeInsumo', () => {
+  it('ingrediente/embalagem sim; utensílio e outros não', () => {
+    const { ehCompraDeInsumo } = require('./calculo');
+    for (const c of ['Insumos', ' ingredientes ', 'EMBALAGEM']) assert.equal(ehCompraDeInsumo(c), true, c);
+    for (const c of ['Utensílios', 'utensilios', 'Aluguel', null, '']) assert.equal(ehCompraDeInsumo(c), false, String(c));
+  });
+});

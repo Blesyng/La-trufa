@@ -355,19 +355,19 @@ describe('relatórios, financeiro (gastos) e backup', () => {
       assert.equal(mar.custo_producao_centavos, 1259);
       assert.equal(mar.taxas_centavos, 780 + 200 + 36 + 1500 + 3100);
       assert.equal(mar.gastos_extras_centavos, 5000);
-      assert.equal(mar.gastos_insumos_centavos, 0);
-      assert.equal(mar.gastos_outros_centavos, 5000);
+      assert.equal(mar.compras_insumos_centavos, 0);
+      assert.equal('gastos_insumos_centavos' in mar, false);
+      assert.equal('gastos_outros_centavos' in mar, false);
       assert.equal(mar.custos_centavos, 1259 + 5616 + 5000);
       assert.equal(mar.lucro_centavos, 6200 - 11875);
       const fev = r.json.serie[1];
       assert.equal(fev.gastos_extras_centavos, 1000);
-      assert.equal(fev.gastos_insumos_centavos, 0);
-      assert.equal(fev.gastos_outros_centavos, 1000);
+      assert.equal(fev.compras_insumos_centavos, 0);
       assert.equal(fev.faturamento_centavos, 0);
       assert.equal(fev.taxas_centavos, 3100);
     });
 
-    it('financeiro separa gastos_insumos_centavos e gastos_outros_centavos na série e no resumo, isolando lojas', async () => {
+    it('financeiro: compra de ingrediente/embalagem fica fora do lucro (compras_insumos_centavos), utensílio entra, na série e no resumo, isolando lojas', async () => {
       // Compra registrada pela despensa (utensílio -> categoria Utensílios, 4500 centavos) em 2026-04.
       const compra = await chamar(base, 'POST', '/api/insumos', {
         cookies: dona(),
@@ -383,9 +383,8 @@ describe('relatórios, financeiro (gastos) e backup', () => {
       assert.equal(compra.status, 201, compra.texto);
 
       // Gastos variados em 2026-04 na loja A:
-      // Insumos: 4500 (Utensílios) + 1200 (Insumos) + 800 (Ingredientes) + 550 (Embalagem) + 350 (utensilios) + 100 (UTENSÍLIOS) = 7500
-      // Outros:  2500 (Aluguel)
-      // Total:   10000
+      // Compras de insumo (fora do lucro): 1200 + 800 + 550 = 2550
+      // Entram no lucro: utensílios 4500 + 350 + 100 = 4950, Aluguel 2500 = 7450
       for (const item of [
         { data: '2026-04-06', descricao: 'Açúcar', categoria: 'Insumos', valor_centavos: 1200 },
         { data: '2026-04-07', descricao: 'Cacau', categoria: 'Ingredientes', valor_centavos: 800 },
@@ -413,23 +412,40 @@ describe('relatórios, financeiro (gastos) e backup', () => {
 
       const abr = relA.json.resumo;
       assert.equal(abr.mes, '2026-04');
-      assert.equal(abr.gastos_extras_centavos, 10000);
-      assert.equal(abr.gastos_insumos_centavos, 7500);
-      assert.equal(abr.gastos_outros_centavos, 2500);
-      assert.equal(abr.gastos_insumos_centavos + abr.gastos_outros_centavos, abr.gastos_extras_centavos);
+      assert.equal(abr.gastos_extras_centavos, 7450);
+      assert.equal(abr.compras_insumos_centavos, 2550);
+      assert.equal(abr.custos_centavos, abr.custo_producao_centavos + abr.taxas_centavos + 7450);
 
       // Conferir que meses anteriores da série também expõem o breakdown exato.
       const mar = relA.json.serie[1];
       assert.equal(mar.gastos_extras_centavos, 5000);
-      assert.equal(mar.gastos_insumos_centavos, 0);
-      assert.equal(mar.gastos_outros_centavos, 5000);
+      assert.equal(mar.compras_insumos_centavos, 0);
+      assert.equal('gastos_insumos_centavos' in mar, false);
+      assert.equal('gastos_outros_centavos' in mar, false);
 
       // Loja B enxerga apenas os próprios gastos.
       const relB = await chamar(base, 'GET', '/api/relatorios/financeiro?mes=2026-04&meses=1', { cookies: cookieDe(ids.donoB) });
       assert.equal(relB.status, 200);
-      assert.equal(relB.json.resumo.gastos_extras_centavos, 99900);
-      assert.equal(relB.json.resumo.gastos_insumos_centavos, 99900);
-      assert.equal(relB.json.resumo.gastos_outros_centavos, 0);
+      assert.equal(relB.json.resumo.gastos_extras_centavos, 0);
+      assert.equal(relB.json.resumo.compras_insumos_centavos, 99900);
+    });
+
+    it('financeiro: compra de ingrediente não conta duas vezes (faturamento 10000, CMV 3000, ingrediente 2000, utensílio 500, outro 300 => lucro 6200)', async () => {
+      await pedido(ids.orgA, { canal: 'whatsapp', quando: '2026-10-10T12:00:00-03:00', itens: [{ nome: 'Oreo', qtd: 10, preco: 1000, custo: 300 }], pagamentos: [{ forma: 'pix', valor: 10000 }] });
+      for (const item of [
+        { data: '2026-10-02', descricao: 'Cacau', categoria: 'Ingredientes', valor_centavos: 2000 },
+        { data: '2026-10-03', descricao: 'Espátula', categoria: 'Utensílios', valor_centavos: 500 },
+        { data: '2026-10-04', descricao: 'Gás', categoria: 'outros', valor_centavos: 300 },
+      ]) assert.equal((await g('POST', '', item)).status, 201);
+      const r = await chamar(base, 'GET', '/api/relatorios/financeiro?mes=2026-10&meses=1', { cookies: dona() });
+      const m = r.json.resumo;
+      assert.equal(m.faturamento_centavos, 10000);
+      assert.equal(m.custo_producao_centavos, 3000);
+      // taxas da config de teste (entrega própria + mensalidade 99) existem à parte; o resto é a regra nova.
+      assert.equal(m.gastos_extras_centavos, 800);
+      assert.equal(m.compras_insumos_centavos, 2000);
+      assert.equal(m.custos_centavos, 3000 + m.taxas_centavos + 800);
+      assert.equal(m.lucro_centavos + m.taxas_centavos, 6200);
     });
 
     it('financeiro valida mês e quantidade, e exige gestão', async () => {
@@ -449,7 +465,7 @@ describe('relatórios, financeiro (gastos) e backup', () => {
         'fidelidade_clientes', 'fidelidade_codigos', 'gastos_extras', 'configuracao_custos']) {
         assert.ok(Array.isArray(r.json.dados[chave]), chave);
       }
-      assert.equal(r.json.dados.pedidos.length, 8);
+      assert.equal(r.json.dados.pedidos.length, 9);
       assert.equal(r.json.dados.clientes.length, 1);
       assert.equal(r.json.dados.clientes[0].nome, 'Cliente da A');
       assert.equal(r.json.dados.fidelidade_clientes.length, 1);

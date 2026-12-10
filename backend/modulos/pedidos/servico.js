@@ -87,6 +87,7 @@ const MSG_ENCOMENDA_SEM_DATA = 'Encomenda exige data e hora de entrega.';
 const MSG_ANTECEDENCIA = 'Prazo insuficiente para esta encomenda.';
 const MSG_DESCONTO = 'Desconto inválido: informe em reais como texto, sem passar do subtotal.';
 const MSG_SINAL = 'Sinal inválido: informe um percentual de 0 a 100.';
+const MAX_PRECO_PRATICADO = 1000000; // R$ 10 mil por unidade
 const MSG_PRECO_PRATICADO = 'Preço praticado inválido: informe em reais como texto (ex.: "6,50"), só em vendas de balcão, WhatsApp, 99Food, iFood ou manual.';
 const MSG_CODIGO_EXTERNO = 'Número do pedido externo inválido: use texto de até 60 caracteres.';
 const MAX_CODIGO_EXTERNO = 60;
@@ -241,7 +242,9 @@ function parseCodigoExterno(valor) {
 function parsePrecoPraticado(valor) {
   if (valor === undefined || valor === null) return null;
   const centavos = typeof valor === 'string' ? precoParaCentavos(valor) : null;
-  if (centavos === null) throw regraDeNegocio(MSG_PRECO_PRATICADO);
+  if (centavos === null || !Number.isSafeInteger(centavos) || centavos < 1 || centavos > MAX_PRECO_PRATICADO) {
+    throw regraDeNegocio(MSG_PRECO_PRATICADO);
+  }
   return centavos;
 }
 
@@ -290,6 +293,13 @@ function exigirPrazo(itens, entregaEm, agora) {
     erro.corpo = { error: MSG_ANTECEDENCIA, entrega_minima: minimo.toISOString() };
     throw erro;
   }
+}
+
+/** Preço praticado (preço diferente do cadastro) é só de owner e manager, como o desconto. */
+function exigirPapelPrecoPraticado(obj, papel) {
+  if (!Array.isArray(obj.itens)) return;
+  const usa = obj.itens.some((i) => i && typeof i === 'object' && i.preco_praticado !== undefined && i.preco_praticado !== null);
+  if (usa && papel !== 'owner' && papel !== 'manager') throw regraDeNegocio(MSG_PERMISSAO, 403);
 }
 
 /** Desconto é só de owner e manager. Qualquer outro papel (inclusive desconhecido) recebe 403. */
@@ -615,6 +625,7 @@ async function criarPedido(pool, organizationId, corpo, { usuarioId = null, pape
   if (!obj) throw regraDeNegocio(MSG_DADOS);
   recusarCamposDesconhecidos(obj, CAMPOS_PEDIDO);
   exigirPapelDesconto(obj, papel);
+  exigirPapelPrecoPraticado(obj, papel);
 
   const entrada = {
     clienteId: idOpcional(obj.customer_id, MSG_CLIENTE),
@@ -713,7 +724,17 @@ async function criarPedido(pool, organizationId, corpo, { usuarioId = null, pape
       organizationId,
       usuarioId,
       acao: 'pedido_criado',
-      detalhes: { pedido_id: pedidoId, numero, total_centavos: total },
+      detalhes: {
+        pedido_id: pedidoId, numero, total_centavos: total,
+        ...(linhas.some((l) => l.item.precoPraticado !== null) ? {
+          precos_praticados: linhas.filter((l) => l.item.precoPraticado !== null).map((l) => ({
+            product_id: l.item.productId,
+            preco_cadastro_centavos: Number(l.produto.preco_centavos),
+            preco_praticado_centavos: l.item.precoPraticado,
+            diferenca_centavos: l.item.precoPraticado - Number(l.produto.preco_centavos),
+          })),
+        } : {}),
+      },
     });
     return montarVisivel(cliente, organizationId, pedidoId, papel);
   });

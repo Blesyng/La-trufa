@@ -7,7 +7,7 @@ const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { criarApp } = require('../../index');
 const { emitirAccess } = require('../../utils/tokens');
-const { ehCategoriaInsumo } = require('./rotas');
+const { ehCompraDeInsumo } = require('../relatorios/calculo');
 const {
   LIMITE_ALTO,
   criarBanco,
@@ -25,12 +25,12 @@ let fechar;
 const cookieDe = (id) => ({ ladoces_access: emitirAccess({ id }) });
 
 describe('financeiro: classificação de categorias (puro)', () => {
-  it('reconhece categorias de insumos/utensílios sem diferenciar maiúsculas nem espaços', () => {
-    for (const cat of ['Insumos', 'insumos', 'INSUMOS', 'Ingredientes', 'Embalagem', '  embalagem  ', 'Utensílios', 'UTENSÍLIOS', 'utensilios']) {
-      assert.equal(ehCategoriaInsumo(cat), true, cat);
+  it('reconhece compra de ingrediente/embalagem sem diferenciar maiúsculas, acento nem espaços; utensílio não é', () => {
+    for (const cat of ['Insumos', 'insumos', 'INSUMOS', 'Ingredientes', 'Embalagem', '  embalagem  ', 'EMBALAGENS']) {
+      assert.equal(ehCompraDeInsumo(cat), true, cat);
     }
-    for (const cat of ['Aluguel', 'fixo', 'outros', 'Gás', 'Energia', '', null, undefined]) {
-      assert.equal(ehCategoriaInsumo(cat), false, String(cat));
+    for (const cat of ['Utensílios', 'UTENSÍLIOS', 'utensilios', 'Aluguel', 'fixo', 'outros', 'Gás', 'Energia', '', null, undefined]) {
+      assert.equal(ehCompraDeInsumo(cat), false, String(cat));
     }
   });
 });
@@ -113,15 +113,15 @@ describe('financeiro: /api/financeiro/gastos', () => {
     assert.equal(daB.status, 201);
 
     // Totais da loja A em 2026-07 conferidos à mão:
-    // Insumos: 1850 + 2400 + 1100 + 1950 + 700 + 1500 + 5500 = 15000
-    // Outros:  9500 + 3000 = 12500
-    // Total:   15000 + 12500 = 27500
+    // Compras de ingrediente/embalagem: 1850 + 2400 + 1100 = 5350 (utensílios e outros não entram)
+    // Total:   27500
     const lista = await gastos('GET', '?mes=2026-07');
     assert.equal(lista.status, 200);
     assert.equal(lista.json.mes, '2026-07');
     assert.equal(lista.json.total_centavos, 27500);
-    assert.equal(lista.json.total_insumos_centavos, 15000);
-    assert.equal(lista.json.total_outros_centavos, 12500);
+    assert.equal(lista.json.total_compras_insumos_centavos, 5350);
+    assert.equal('total_insumos_centavos' in lista.json, false);
+    assert.equal('total_outros_centavos' in lista.json, false);
     assert.equal(lista.json.itens.length, 9);
 
     const vindoDaDespensa = lista.json.itens.find((i) => i.origem_id === insumo.json.id);
@@ -136,8 +136,7 @@ describe('financeiro: /api/financeiro/gastos', () => {
     assert.deepEqual(vazio.json, {
       mes: '2026-01',
       total_centavos: 0,
-      total_insumos_centavos: 0,
-      total_outros_centavos: 0,
+      total_compras_insumos_centavos: 0,
       itens: [],
     });
   });
@@ -174,5 +173,29 @@ describe('financeiro: /api/financeiro/gastos', () => {
     assert.equal(editado.json.origem_id, null);
 
     assert.equal((await gastos('DELETE', `/${gerente.json.id}`, undefined, cookieDe(ids.gerenteA))).status, 204);
+  });
+
+  it('gasto vindo da Despensa não pode ser editado nem apagado (409); gasto manual pode', async () => {
+    const msg = 'Este lançamento veio da Despensa. Para corrigir, ajuste pela Despensa.';
+    const insumo = await chamar(base, 'POST', '/api/insumos', {
+      cookies: cookieDe(ids.donaA),
+      corpo: {
+        nome: 'Colher de pau', tipo: 'utensilio', embalagem: { quantidade: '1', unidade: 'un' },
+        preco: '10,00', registrar_financeiro: true, data_compra: '2026-09-03',
+      },
+    });
+    assert.equal(insumo.status, 201, insumo.texto);
+    const gid = insumo.json.gasto_registrado.id;
+    for (const m of ['PATCH', 'PUT']) {
+      const r = await gastos(m, `/${gid}`, { valor_centavos: 5 });
+      assert.equal(r.status, 409, m);
+      assert.equal(r.json.error, msg);
+    }
+    const d = await gastos('DELETE', `/${gid}`);
+    assert.equal(d.status, 409);
+    assert.equal(d.json.error, msg);
+    const { rows } = await banco.pool.query('SELECT valor_centavos FROM gastos_extras WHERE id = $1', [gid]);
+    assert.equal(Number(rows[0].valor_centavos), 1000);
+    assert.equal((await gastos('PATCH', '/999999', { valor_centavos: 5 })).status, 404);
   });
 });

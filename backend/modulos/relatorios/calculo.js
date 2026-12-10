@@ -267,7 +267,18 @@ function mensalidadeDoPeriodo(mensalidadeCentavos, de, ate) {
   return Math.round(total + 1e-9);
 }
 
+/**
+ * Compra de ingrediente/embalagem lançada no financeiro: o consumo já está no custo de produção (CMV),
+ * então NÃO entra no lucro (só informativo). Utensílio e demais gastos entram. Sem acento/caixa.
+ */
+const CATEGORIAS_COMPRA_INSUMO = new Set(['insumo', 'insumos', 'ingrediente', 'ingredientes', 'embalagem', 'embalagens']);
+function ehCompraDeInsumo(categoria) {
+  if (typeof categoria !== 'string') return false;
+  const c = categoria.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  return CATEGORIAS_COMPRA_INSUMO.has(c);
+}
+
 module.exports = {
-  divArredonda, porBp, ratear, configDe, grupoDoCanal, calcularCanais, totalDosCanais, veredito,
+  ehCompraDeInsumo, divArredonda, porBp, ratear, configDe, grupoDoCanal, calcularCanais, totalDosCanais, veredito,
   diaValido, mesValido, limitesDoMes, ultimosMeses, mensalidadeDoPeriodo, diasNoMes,
 };

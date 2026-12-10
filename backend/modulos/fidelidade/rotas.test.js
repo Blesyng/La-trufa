@@ -571,7 +571,7 @@ describe('fidelidade: /api/fidelidade', () => {
   });
 
   describe('portal do cliente: GET /publico/cardapio', () => {
-    it('retorna produtos ativos com preço, saldo_unidades, foto e categoria sem expor custo/margem nem outra loja', async () => {
+    it('retorna produtos ativos com preço, disponivel_agora, foto e categoria sem expor custo/margem nem outra loja', async () => {
       const { rows: [receitaA] } = await banco.pool.query(
         `INSERT INTO recipes (organization_id, nome, rendimento_unidades, categoria)
          VALUES ($1, 'Receita Ninho', 10, 'Dindins — Especiais') RETURNING id`,
@@ -646,20 +646,21 @@ describe('fidelidade: /api/fidelidade', () => {
         categoria: 'Dindins — Especiais',
         preco_centavos: 700,
         foto: fotoTeste,
-        saldo_unidades: 12,
+        disponivel_agora: true,
       });
 
       const ninho = r.json.produtos.find((p) => p.id === pComReceita);
       assert.equal(ninho.categoria, 'Dindins — Especiais');
-      assert.equal(ninho.saldo_unidades, 0);
+      assert.equal(ninho.disponivel_agora, false);
 
       const abacaxi = r.json.produtos.find((p) => p.id === pSemSaldo);
-      assert.equal(abacaxi.saldo_unidades, 0);
+      assert.equal(abacaxi.disponivel_agora, false);
+      assert.ok(!r.texto.includes('saldo_unidades'));
 
       // Nenhum campo interno de custo/margem/receita/99food vaza.
       for (const prod of r.json.produtos) {
         assert.deepEqual(Object.keys(prod).sort(), [
-          'categoria', 'descricao', 'foto', 'id', 'nome', 'preco_centavos', 'saldo_unidades',
+          'categoria', 'descricao', 'disponivel_agora', 'foto', 'id', 'nome', 'preco_centavos',
         ]);
       }
 
@@ -669,7 +670,7 @@ describe('fidelidade: /api/fidelidade', () => {
       assert.equal(rB.json.loja, 'Loja B');
       assert.equal(rB.json.produtos.length, 1);
       assert.equal(rB.json.produtos[0].nome, 'Segredo Loja B');
-      assert.equal(rB.json.produtos[0].saldo_unidades, 7);
+      assert.equal(rB.json.produtos[0].disponivel_agora, true);
 
       // Resolução segura de loja: sem slug com 2 lojas -> 400; slug inexistente -> 404.
       assert.equal((await pub('GET', '/api/fidelidade/publico/cardapio', { ip: ipNovo() })).status, 400);
@@ -709,7 +710,7 @@ describe('fidelidade: /api/fidelidade', () => {
       assert.deepEqual(vazio.json, { pedidos: [] });
     });
 
-    it('retorna apenas os pedidos do próprio cliente (por código validado e por customer_id), sem duplicar e sem vazar outros clientes/lojas', async () => {
+    it('retorna apenas os pedidos cujo código o próprio cartão validou (customer_id sozinho não basta), sem duplicar e sem vazar outros clientes/lojas', async () => {
       const cli1 = await cadastrar('loja-a', 'Cliente Um');
       const cli2 = await cadastrar('loja-a', 'Cliente Dois');
       const cliB = await cadastrar('loja-b', 'Cliente Loja B');
@@ -760,21 +761,15 @@ describe('fidelidade: /api/fidelidade', () => {
         token: cli1.token, headerToken: 'x-fidelidade-token', ip: ipNovo(),
       });
       assert.equal(r1.status, 200, r1.texto);
-      assert.equal(r1.json.pedidos.length, 2);
-      assert.deepEqual(r1.json.pedidos.map((p) => p.id), [pDireto, pCodigo]);
+      assert.equal(r1.json.pedidos.length, 1);
+      assert.deepEqual(r1.json.pedidos.map((p) => p.id), [pCodigo]);
+      assert.ok(pDireto); // ligado só por customer_id: não aparece
+      assert.ok(!r1.texto.includes('Coco Queimado'));
 
-      const pedDireto = r1.json.pedidos[0];
-      assert.deepEqual(Object.keys(pedDireto).sort(), [
+      const pedCod = r1.json.pedidos[0];
+      assert.deepEqual(Object.keys(pedCod).sort(), [
         'canal', 'criado_em', 'id', 'itens', 'numero', 'status', 'total_centavos',
       ]);
-      assert.equal(pedDireto.status, 'em_producao');
-      assert.equal(pedDireto.canal, 'whatsapp');
-      assert.equal(pedDireto.total_centavos, 1650);
-      assert.deepEqual(pedDireto.itens, [
-        { nome_produto: 'Coco Queimado', quantidade: 3, preco_unitario_centavos: 550 },
-      ]);
-
-      const pedCod = r1.json.pedidos[1];
       assert.equal(pedCod.canal, '99food');
       assert.equal(pedCod.total_centavos, 2100);
       assert.deepEqual(pedCod.itens, [
@@ -787,19 +782,39 @@ describe('fidelidade: /api/fidelidade', () => {
       assert.ok(!r1.texto.includes('Venda Balcão Anônima'));
       assert.ok(!r1.texto.includes('Sabor Loja B'));
 
-      // Cliente Dois vê apenas o próprio pedido.
+      // Cliente Dois não validou código algum: não vê nada (pedido só com customer_id não conta).
       const r2 = await pub('GET', '/api/fidelidade/publico/pedidos', {
         token: cli2.token, headerToken: 'x-fidelidade-token', ip: ipNovo(),
       });
       assert.equal(r2.status, 200);
-      assert.deepEqual(r2.json.pedidos.map((p) => p.id), [pOutroCliente]);
+      assert.ok(pOutroCliente);
+      assert.deepEqual(r2.json.pedidos, []);
 
       // Cliente da Loja B vê apenas o próprio pedido da Loja B.
       const rB = await pub('GET', '/api/fidelidade/publico/pedidos', {
         token: cliB.token, headerToken: 'x-fidelidade-token', ip: ipNovo(),
       });
       assert.equal(rB.status, 200);
-      assert.deepEqual(rB.json.pedidos.map((p) => p.id), [pLojaB]);
+      assert.ok(pLojaB);
+      assert.deepEqual(rB.json.pedidos, []);
+    });
+
+    it('VAZAMENTO: cliente que cadastra o WhatsApp de outra pessoa não vê o pedido dela', async () => {
+      const a = await cadastrar('loja-a', 'Dona do Número');
+      const { rows: [rowA] } = await banco.pool.query(
+        'SELECT customer_id FROM fidelidade_clientes WHERE organization_id = $1 AND whatsapp = $2', [A.org, a.whatsapp]
+      );
+      await criarPedido(A.org, [{ nome: 'Pedido Privado da A', qtd: 1, preco: 650 }], 'whatsapp', { customerId: Number(rowA.customer_id) });
+      // B cadastra "o número de A": o cartão de B fica ligado ao mesmo customers.
+      const intruso = await cadastrar('loja-a', 'Intruso');
+      await banco.pool.query(
+        'UPDATE fidelidade_clientes SET customer_id = $1 WHERE organization_id = $2 AND whatsapp = $3',
+        [rowA.customer_id, A.org, intruso.whatsapp]
+      );
+      const rB = await pub('GET', '/api/fidelidade/publico/pedidos', { token: intruso.token, headerToken: 'x-fidelidade-token', ip: ipNovo() });
+      assert.equal(rB.status, 200);
+      assert.deepEqual(rB.json.pedidos, []);
+      assert.ok(!rB.texto.includes('Pedido Privado da A'));
     });
 
     it('cliente sem customer_id (NULL) não recebe pedidos sem cliente da loja, mas vê pedidos cujo código validou', async () => {
@@ -834,14 +849,17 @@ describe('fidelidade: /api/fidelidade', () => {
     it('limita o histórico aos 20 pedidos mais recentes', async () => {
       const cli = await cadastrar('loja-a', 'Cliente Frequente');
       const { rows: [row] } = await banco.pool.query(
-        'SELECT customer_id FROM fidelidade_clientes WHERE organization_id = $1 AND whatsapp = $2',
+        'SELECT id FROM fidelidade_clientes WHERE organization_id = $1 AND whatsapp = $2',
         [A.org, cli.whatsapp]
       );
       const ids = [];
       for (let i = 1; i <= 23; i++) {
-        ids.push(await criarPedido(A.org, [{ nome: `Sabor ${i}`, qtd: 1, preco: 500 }], 'whatsapp', {
-          customerId: Number(row.customer_id),
-        }));
+        const pid = await criarPedido(A.org, [{ nome: `Sabor ${i}`, qtd: 1, preco: 500 }], 'whatsapp');
+        const [cod] = await gerar(A.cookies, { pedido_id: pid });
+        await banco.pool.query(
+          'UPDATE fidelidade_codigos SET usado_em = now(), usado_por_cliente_id = $1 WHERE id = $2', [row.id, cod.id]
+        );
+        ids.push(pid);
       }
       const r = await pub('GET', '/api/fidelidade/publico/pedidos', {
         token: cli.token, headerToken: 'x-fidelidade-token', ip: ipNovo(),

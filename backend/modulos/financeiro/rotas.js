@@ -11,15 +11,11 @@ const express = require('express');
 const { criarExigeLogin, exigePapel } = require('../../middlewares/auth');
 const { escopo, idDoParametro } = require('../../middlewares/tenant');
 const { responderErro, regraDeNegocio } = require('../../utils/http');
-const { diaValido, mesValido, limitesDoMes } = require('../relatorios/calculo');
+const { diaValido, mesValido, limitesDoMes, ehCompraDeInsumo } = require('../relatorios/calculo');
 
 const COLUNAS = "id, data::text AS data, descricao, categoria, valor_centavos, criado_por, origem_tipo, origem_id, created_at, updated_at";
 const MAX_VALOR = 100000000000; // R$ 1 bilhão em centavos: limite de sanidade
-const CATEGORIAS_INSUMOS = new Set(['insumos', 'ingredientes', 'embalagem', 'utensílios', 'utensilios']);
-
-function ehCategoriaInsumo(categoria) {
-  return typeof categoria === 'string' && CATEGORIAS_INSUMOS.has(categoria.trim().toLowerCase());
-}
+const MSG_DESPENSA = 'Este lançamento veio da Despensa. Para corrigir, ajuste pela Despensa.';
 
 function validar(corpo, parcial) {
   if (!corpo || typeof corpo !== 'object' || Array.isArray(corpo)) throw regraDeNegocio('Corpo inválido.');
@@ -71,16 +67,14 @@ function criarRotasFinanceiro({ pool } = {}) {
         [organizationId, de, ate]
       );
       const total = rows.reduce((s, l) => s + Number(l.valor_centavos), 0);
-      const totalInsumos = rows.reduce(
-        (s, l) => s + (ehCategoriaInsumo(l.categoria) ? Number(l.valor_centavos) : 0),
+      const totalCompras = rows.reduce(
+        (s, l) => s + (ehCompraDeInsumo(l.categoria) ? Number(l.valor_centavos) : 0),
         0
       );
-      const totalOutros = total - totalInsumos;
       return res.status(200).json({
         mes,
         total_centavos: total,
-        total_insumos_centavos: totalInsumos,
-        total_outros_centavos: totalOutros,
+        total_compras_insumos_centavos: totalCompras,
         itens: rows.map(saida),
       });
     } catch (erro) {
@@ -109,10 +103,13 @@ function criarRotasFinanceiro({ pool } = {}) {
       const id = idDoParametro(req.params.id);
       if (id === null) return res.status(404).json({ error: 'Gasto não encontrado.' });
       const d = validar(req.body, true);
+      const atual = await pool.query('SELECT origem_tipo FROM gastos_extras WHERE organization_id = $1 AND id = $2', [organizationId, id]);
+      if (!atual.rows[0]) return res.status(404).json({ error: 'Gasto não encontrado.' });
+      if (atual.rows[0].origem_tipo !== null && atual.rows[0].origem_tipo !== undefined) return res.status(409).json({ error: MSG_DESPENSA });
       const campos = Object.keys(d);
       const sets = campos.map((c, i) => `${c} = $${i + 3}`).join(', ');
       const { rows } = await pool.query(
-        `UPDATE gastos_extras SET ${sets}, updated_at = now() WHERE organization_id = $1 AND id = $2 RETURNING ${COLUNAS}`,
+        `UPDATE gastos_extras SET ${sets}, updated_at = now() WHERE organization_id = $1 AND id = $2 AND origem_tipo IS NULL RETURNING ${COLUNAS}`,
         [organizationId, id, ...campos.map((c) => d[c])]
       );
       if (!rows[0]) return res.status(404).json({ error: 'Gasto não encontrado.' });
@@ -129,7 +126,10 @@ function criarRotasFinanceiro({ pool } = {}) {
       const { organizationId } = escopo(req);
       const id = idDoParametro(req.params.id);
       if (id === null) return res.status(404).json({ error: 'Gasto não encontrado.' });
-      const r = await pool.query('DELETE FROM gastos_extras WHERE organization_id = $1 AND id = $2', [organizationId, id]);
+      const atual = await pool.query('SELECT origem_tipo FROM gastos_extras WHERE organization_id = $1 AND id = $2', [organizationId, id]);
+      if (!atual.rows[0]) return res.status(404).json({ error: 'Gasto não encontrado.' });
+      if (atual.rows[0].origem_tipo !== null && atual.rows[0].origem_tipo !== undefined) return res.status(409).json({ error: MSG_DESPENSA });
+      const r = await pool.query('DELETE FROM gastos_extras WHERE organization_id = $1 AND id = $2 AND origem_tipo IS NULL', [organizationId, id]);
       if (r.rowCount === 0) return res.status(404).json({ error: 'Gasto não encontrado.' });
       return res.status(204).end();
     } catch (erro) {
@@ -150,4 +150,4 @@ function saida(l) {
   };
 }
 
-module.exports = { criarRotasFinanceiro, ehCategoriaInsumo };
+module.exports = { criarRotasFinanceiro };

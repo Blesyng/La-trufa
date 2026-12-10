@@ -195,7 +195,7 @@ async function cartao(pool, token, ip) {
  * priorizando na ordenação os marcados com `publicado_loja = true`.
  *
  * Nenhum dado interno de custo, margem, receita ou canal externo é exposto.
- * `saldo_unidades` soma os movimentos em `stock_movements` (item_tipo = 'produto'), sempre >= 0.
+ * `disponivel_agora` (saldo > 0, calculado a partir de `stock_movements`, item_tipo = 'produto'); o saldo exato não é exposto. Antes: soma dos movimentos em `stock_movements` (item_tipo = 'produto'), sempre >= 0.
  */
 async function listarCardapio(pool, slug) {
   const loja = await resolverLoja(pool, slug);
@@ -235,15 +235,15 @@ async function listarCardapio(pool, slug) {
       categoria: p.categoria,
       preco_centavos: Number(p.preco_centavos),
       foto: p.foto ?? null,
-      saldo_unidades: Number(p.saldo_unidades),
+      disponivel_agora: Number(p.saldo_unidades) > 0,
     })),
   };
 }
 
 /**
  * Últimos 20 pedidos do cliente autenticado exclusivamente pelo token opaco.
- * Considera pedidos ligados ao código validado pelo cliente OU ao `customer_id` dele (quando não nulo),
- * sempre restritos à `organization_id` do token. Nenhum dado de custo ou de outros clientes sai daqui.
+ * Só pedidos ligados a códigos validados por ESTE cartão (usado_por_cliente_id). NÃO usa customer_id:
+ * o WhatsApp digitado no cadastro pode ser de outra pessoa. Sempre restritos à `organization_id` do token. Nenhum dado de custo ou de outros clientes sai daqui.
  */
 async function listarPedidosCliente(pool, token, ip) {
   const cliente = await clientePorToken(pool, token, ip);
@@ -251,19 +251,16 @@ async function listarPedidosCliente(pool, token, ip) {
     `SELECT o.id, o.numero, o.created_at AS criado_em, o.status, o.canal, o.total_centavos
        FROM orders o
       WHERE o.organization_id = $1
-        AND (
-          ($3::bigint IS NOT NULL AND o.customer_id = $3)
-          OR EXISTS (
-            SELECT 1
-              FROM fidelidade_codigos c
-             WHERE c.organization_id = o.organization_id
-               AND c.pedido_id = o.id
-               AND c.usado_por_cliente_id = $2
-          )
+        AND EXISTS (
+          SELECT 1
+            FROM fidelidade_codigos c
+           WHERE c.organization_id = o.organization_id
+             AND c.pedido_id = o.id
+             AND c.usado_por_cliente_id = $2
         )
       ORDER BY o.created_at DESC, o.id DESC
       LIMIT 20`,
-    [cliente.organization_id, cliente.id, cliente.customer_id]
+    [cliente.organization_id, cliente.id]
   );
 
   if (pedidos.length === 0) return { pedidos: [] };

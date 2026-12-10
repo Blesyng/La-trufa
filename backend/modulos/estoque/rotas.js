@@ -5,7 +5,8 @@
  * Acesso:
  *  - GET /saldos, GET /movimentos e GET /produtos: qualquer papel logado (staff lê).
  *  - POST /movimentos: owner e manager, e só os tipos manuais (entrada, perda, ajuste).
- *  - POST /produtos/movimentos e PATCH /produtos/:id/minimo: owner e manager.
+ *  - POST /produtos/movimentos: qualquer papel lança PRODUÇÃO (entrada); perda e ajuste só owner e manager.
+ *  - PATCH /produtos/:id/minimo: owner e manager.
  *  - PUT /configuracao: só owner.
  *
  * Nenhuma rota aceita delta, origem, estorno ou criado_por do cliente: esses campos são
@@ -110,10 +111,14 @@ function criarRotasEstoque({ pool } = {}) {
     }
   });
 
-  router.post('/produtos/movimentos', somenteGestao, async (req, res) => {
+  router.post('/produtos/movimentos', async (req, res) => {
     const { organizationId } = escopo(req);
     const corpo = objetoSimples(req.body);
     if (!corpo) return res.status(400).json({ error: servico.MSG_DADOS });
+    // Staff só lança produção; perda e ajuste (e qualquer outro tipo) ficam com a gestão.
+    if (corpo.tipo !== 'producao' && !['owner', 'manager'].includes(req.user.papel)) {
+      return res.status(403).json({ error: 'Permissão insuficiente' });
+    }
     if (CAMPOS_PROIBIDOS.some((campo) => campo in corpo)) {
       return res.status(400).json({ error: 'Campo não permitido nesta tela.' });
     }

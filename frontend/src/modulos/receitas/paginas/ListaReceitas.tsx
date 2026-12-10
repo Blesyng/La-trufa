@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Plus, Search } from 'lucide-react';
+import { AlertTriangle, Plus, Search } from 'lucide-react';
 import { BotaoPilula, CampoPilula, CartaoMarca, TituloMarca } from '../../../componentes/marca';
 import { SkeletonList } from '../../../components/ui/Skeleton';
 import { useConfirm } from '../../../context/ConfirmContextValue';
@@ -153,8 +153,9 @@ const ListaReceitas: React.FC = () => {
                     </p>
                   </div>
                   {r.custo_mudou && (
-                    <p role="status" className="rounded-pilula bg-danger px-3 py-1.5 text-xs font-extrabold text-danger-contrast">
-                      ⚠️ {MSG_CUSTO_MUDOU}
+                    <p role="status" className="inline-flex items-center gap-2 rounded-pilula bg-danger px-3 py-1.5 text-xs font-extrabold text-danger-contrast">
+                      <AlertTriangle size={14} aria-hidden="true" className="shrink-0" />
+                      {MSG_CUSTO_MUDOU}
                     </p>
                   )}
                   <div className="flex flex-wrap gap-2">

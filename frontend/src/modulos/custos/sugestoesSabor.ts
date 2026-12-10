@@ -39,6 +39,11 @@ export function normalizarTextoSabor(texto: string): string {
     .trim();
 }
 
+/** Tira do nome de uma receita o sufixo interno "(receita base)", que não deve ir para o cardápio. */
+export function nomeLimpoDeSabor(texto: string): string {
+  return texto.replace(/\s*\(\s*receita(?:\s+base)?\s*\)\s*$/i, '').trim();
+}
+
 /**
  * Filtra sugestões de sabor sem diferenciar maiúsculas ou acentos.
  * Combina sugestões extras (receitas/produtos já cadastrados) com o catálogo curado, sem duplicatas.
@@ -54,7 +59,7 @@ export function filtrarSugestoesSabor(
   const candidatos: string[] = [];
 
   for (const item of [...extras, ...SABORES_POPULARES]) {
-    const limpo = item.trim().replace(/\s+/g, ' ');
+    const limpo = nomeLimpoDeSabor(item).replace(/\s+/g, ' ');
     if (!limpo) continue;
     const chave = normalizarTextoSabor(limpo);
     if (!chave || vistos.has(chave)) continue;

@@ -2,11 +2,19 @@ import { describe, it, expect } from 'vitest';
 import {
   SABORES_POPULARES,
   filtrarSugestoesSabor,
+  nomeLimpoDeSabor,
   normalizarTextoSabor,
   sugerirNomePorIngredientes,
 } from './sugestoesSabor';
 
 describe('sugestoesSabor', () => {
+  it('tira o sufixo "(receita base)" do nome sugerido, sem mexer no resto', () => {
+    expect(nomeLimpoDeSabor('Dindin de maracujá (receita base)')).toBe('Dindin de maracujá');
+    expect(nomeLimpoDeSabor('Trufa (Receita Base) ')).toBe('Trufa');
+    expect(nomeLimpoDeSabor('Torta (limão)')).toBe('Torta (limão)');
+    expect(filtrarSugestoesSabor('', ['Dindin de Ninho (receita base)'], 3)[0]).toBe('Dindin de Ninho');
+  });
+
   it('normaliza removendo acentos, espaços extras e maiúsculas', () => {
     expect(normalizarTextoSabor('  Maracujá   Cremoso  ')).toBe('maracuja cremoso');
     expect(normalizarTextoSabor('PAÇOCA')).toBe('pacoca');

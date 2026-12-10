@@ -8,8 +8,8 @@ export const rotas: RotaModulo[] = [
   {
     caminho: '/sabores',
     elemento: lazy(() => import('./paginas/Sabores')),
-    titulo: 'Sabores',
-    menu: { rotulo: 'Sabores', icone: IceCreamCone, grupo: 'producao', ordem: 3 },
+    titulo: 'Cardápio e preços',
+    menu: { rotulo: 'Cardápio e preços', icone: IceCreamCone, grupo: 'producao', ordem: 3 },
   },
   {
     caminho: '/sabores/novo',

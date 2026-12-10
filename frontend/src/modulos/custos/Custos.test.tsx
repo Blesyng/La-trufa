@@ -75,7 +75,7 @@ describe('Sabores (lista de produtos)', () => {
     expect(within(bom).getByText('lucro R$ 4,51')).toBeInTheDocument();
     expect(within(bom).getByText('lucro R$ 4,79')).toBeInTheDocument();
     const mau = screen.getByRole('link', { name: 'Abrir ficha de Dindin de Oreo' });
-    expect(within(mau).getByText('⚠️ lucro -R$ 0,22')).toBeInTheDocument();
+    expect(within(mau).getByText('lucro -R$ 0,22')).toBeInTheDocument();
   });
 
   it('a busca filtra pelo nome e há atalho para Novo sabor', async () => {

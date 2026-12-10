@@ -101,7 +101,7 @@ const ListaInsumos: React.FC<PropsLista> = ({ itens, podeEscrever, pendentes, on
                 className="inline-flex items-center gap-2 rounded-pilula bg-danger px-3 py-1.5 text-sm font-extrabold text-danger-contrast"
               >
                 <AlertTriangle size={16} aria-hidden="true" />
-                <span>⚠️ Estoque Baixo</span>
+                <span>Estoque baixo</span>
               </p>
             )}
 

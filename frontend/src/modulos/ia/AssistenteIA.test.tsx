@@ -49,7 +49,7 @@ describe('AssistenteIA', () => {
         { modo: 'local', aviso: 'Assistente local ativo.' },
       );
     });
-    expect(screen.getByRole('status')).toHaveTextContent(/assistente local/i);
+    expect(screen.getByRole('status')).toHaveTextContent(/sugestão automática: confira antes de salvar/i);
   });
 
   it('mostra erro amigável quando a API falha', async () => {

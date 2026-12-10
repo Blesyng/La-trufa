@@ -54,8 +54,8 @@ const MAX_CENTAVOS = 100_000_000_000; // R$ 1 bilhão em centavos
 const MAX_MILESIMOS_12_3 = 10n ** 12n - 1n;
 const MAX_MILESIMOS_14_3 = 10n ** 14n - 1n;
 
-const AVISO_LOCAL = 'Assistente local ativo. Configure GEMINI_API_KEY no .env para ativar a IA Gemini.';
-const AVISO_FALLBACK_GEMINI = 'Não foi possível consultar a IA Gemini agora; preenchimento feito pelo assistente local.';
+const AVISO_LOCAL = 'O assistente está sem conexão agora. Você pode preencher normalmente.';
+const AVISO_FALLBACK_GEMINI = 'O assistente está sem conexão agora. Você pode preencher normalmente.';
 
 const MSG_DADOS_INVALIDOS = 'Dados inválidos.';
 const MSG_TIPO_INVALIDO = 'Tipo inválido: use insumo, receita, sabor ou gasto.';
@@ -1329,6 +1329,8 @@ async function preencher(pool, organizationId, corpo, { fetchImpl = globalThis.f
 
   const apiKey = obterChaveGemini();
   if (!apiKey) {
+    // Detalhe técnico só no log do servidor; a usuária vê a mensagem simples.
+    logger.warn('GEMINI_API_KEY não configurada; usando assistente local.', { tipo });
     return {
       modo: 'local',
       aviso: AVISO_LOCAL,

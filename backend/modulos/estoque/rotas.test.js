@@ -424,7 +424,7 @@ describe('estoque: /api/estoque', () => {
       assert.equal((await atualizarMinimo({}, prodA, { estoque_minimo: 5 })).status, 401);
     });
 
-    it('staff lê GET /produtos (200, formato exato, sem organization_id), mas recebe 403 ao movimentar ou mudar mínimo', async () => {
+    it('staff lê GET /produtos (200, formato exato, sem organization_id), mas só ajuste, perda e mínimo dão 403', async () => {
       const lista = await produtosProntos(cookieDe(ids.atendenteA));
       assert.equal(lista.status, 200, lista.texto);
       assert.equal(lista.texto.includes('organization_id'), false);
@@ -434,10 +434,19 @@ describe('estoque: /api/estoque', () => {
       assert.equal(item.saldo_unidades, 0);
       assert.equal(item.estoque_baixo, true);
 
-      const mov = await movimentarProduto(cookieDe(ids.atendenteA), { product_id: prodA, tipo: 'producao', quantidade: 5 });
-      assert.equal(mov.status, 403);
+      const ajuste = await movimentarProduto(cookieDe(ids.atendenteA), { product_id: prodA, tipo: 'ajuste', quantidade: 5, sentido: 'entrada', motivo: 'contagem' });
+      assert.equal(ajuste.status, 403);
+      const perda = await movimentarProduto(cookieDe(ids.atendenteA), { product_id: prodA, tipo: 'perda', quantidade: 1, motivo: 'caiu' });
+      assert.equal(perda.status, 403);
       const min = await atualizarMinimo(cookieDe(ids.atendenteA), prodA, { estoque_minimo: 2 });
       assert.equal(min.status, 403);
+    });
+
+    it('staff lança produção de dindin (201) e o saldo sobe', async () => {
+      const novo = await criarProdutoBanco(ids.orgA, { nome: 'Dindin Staff', precoCentavos: 600, estoqueMinimo: 0 });
+      const mov = await movimentarProduto(cookieDe(ids.atendenteA), { product_id: novo, tipo: 'producao', quantidade: 3 });
+      assert.equal(mov.status, 201, mov.texto);
+      assert.equal(mov.json.saldo_unidades, 3);
     });
 
     it('gerente produz dindin sem baixar insumos, registra perda e ajuste, e filtro item_tipo=produto funciona no extrato', async () => {

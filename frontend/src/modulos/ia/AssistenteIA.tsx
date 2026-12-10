@@ -112,9 +112,8 @@ export function AssistenteIA<T extends TipoPreenchimentoIA>({
           {ultimoRetorno && (
             <div role="status" className="rounded-card border border-coral-claro bg-background px-3 py-2 text-xs text-text-main">
               <span className="font-extrabold text-titulo">
-                {ultimoRetorno.modo === 'gemini' ? '✨ Preenchido via IA Gemini.' : '⚡ Preenchido pelo assistente local.'}
+                Sugestão automática: confira antes de salvar.
               </span>{' '}
-              Revise os campos abaixo antes de salvar.
               {ultimoRetorno.aviso && <p className="mt-1 text-text-muted">{ultimoRetorno.aviso}</p>}
             </div>
           )}

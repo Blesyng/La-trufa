@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Plus, Search, Snowflake, Wheat } from 'lucide-react';
+import { AlertTriangle, Plus, Search, Snowflake } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
 import { BotaoPilula, CampoPilula, CartaoMarca, TituloMarca } from '../../../componentes/marca';
 import Modal from '../../../components/Modal';
 import { SkeletonList } from '../../../components/ui/Skeleton';
@@ -16,22 +17,21 @@ import {
 } from '../api';
 import { useDebounce } from '../ganchos';
 import { EXPLICACAO_EM_USO, MSG_EM_USO, MSG_ERRO_LISTA, mensagemDeFalhaAoAlterar } from '../mensagens';
-import EstoqueDindin from '../componentes/EstoqueDindin';
 import FormularioInsumo from '../componentes/FormularioInsumo';
 import ListaInsumos from '../componentes/ListaInsumos';
 import ModalReposicao from '../componentes/ModalReposicao';
+import SeletorCompra from '../componentes/SeletorCompra';
 
 const LIMITE_POR_PAGINA = 100;
 const ATRASO_BUSCA_MS = 300;
 
-type AbaDespensa = 'despensa' | 'dindin';
 type Filtro = 'todos' | 'ingrediente' | 'embalagem' | 'utensilio' | 'baixo';
-const FILTROS: readonly { chave: Filtro; rotulo: string }[] = [
+const FILTROS: readonly { chave: Filtro; rotulo: string; alerta?: boolean }[] = [
   { chave: 'todos', rotulo: 'Tudo' },
   { chave: 'ingrediente', rotulo: 'Ingredientes' },
   { chave: 'embalagem', rotulo: 'Embalagens' },
   { chave: 'utensilio', rotulo: 'Utensílios' },
-  { chave: 'baixo', rotulo: '⚠️ Estoque Baixo' },
+  { chave: 'baixo', rotulo: 'Estoque baixo', alerta: true },
 ];
 
 /** O que foi pedido à API. Mudou qualquer campo (ou houve recarga), é um pedido novo. */
@@ -43,14 +43,16 @@ interface Pedido {
 /** Resposta de um pedido. Só vale para o pedido que a produziu. */
 type Resultado = { pedido: Pedido; status: 'ok'; pagina: PaginaInsumos } | { pedido: Pedido; status: 'erro' };
 
-/** Despensa: ingredientes, embalagens, utensílios e estoque de dindin pronto no freezer. Staff lê; owner e manager editam. */
+/** Despensa: ingredientes, embalagens e utensílios. O freezer tem tela própria (/freezer). Staff lê; owner e manager editam. */
 const Insumos: React.FC = () => {
   const { papel } = useCasca();
   const podeEscrever = papel === 'owner' || papel === 'manager';
   const confirmar = useConfirm();
   const { success, error } = useToast();
 
-  const [aba, setAba] = useState<AbaDespensa>('despensa');
+  const [params, setParams] = useSearchParams();
+  // /despensa?comprar=1 abre direto a compra (só quem pode repor).
+  const [comprando, setComprando] = useState(() => podeEscrever && params.get('comprar') === '1');
   const [busca, setBusca] = useState('');
   const termo = useDebounce(busca, ATRASO_BUSCA_MS);
   const [filtro, setFiltro] = useState<Filtro>('todos');
@@ -79,9 +81,8 @@ const Insumos: React.FC = () => {
     [termo, filtro, incluirInativos, recarga]
   );
 
-  // O efeito só faz a consulta quando a aba Despensa está ativa; o estado muda nas callbacks da promise.
+  // O estado só muda nas callbacks da promise.
   useEffect(() => {
-    if (aba !== 'despensa') return;
     let vivo = true;
     listarInsumos(pedido.parametros)
       .then((dados) => {
@@ -93,13 +94,32 @@ const Insumos: React.FC = () => {
     return () => {
       vivo = false;
     };
-  }, [aba, pedido]);
+  }, [pedido]);
 
   const atual = resultado !== null && resultado.pedido === pedido ? resultado : null;
   const dados = resultado?.status === 'ok' ? resultado.pagina : null;
 
   const fecharFormulario = useCallback(() => setFormulario(null), []);
   const fecharReposicao = useCallback(() => setReposicao(null), []);
+  const limparComprar = useCallback(() => {
+    if (params.has('comprar')) {
+      const novos = new URLSearchParams(params);
+      novos.delete('comprar');
+      setParams(novos, { replace: true });
+    }
+  }, [params, setParams]);
+  const fecharCompra = useCallback(() => {
+    setComprando(false);
+    limparComprar();
+  }, [limparComprar]);
+  const escolherParaComprar = useCallback(
+    (insumo: Insumo) => {
+      setComprando(false);
+      limparComprar();
+      setReposicao(insumo);
+    },
+    [limparComprar]
+  );
   const atualizarLista = useCallback(() => setRecarga((r) => r + 1), []);
 
   const aoSalvar = useCallback(
@@ -211,38 +231,13 @@ const Insumos: React.FC = () => {
     <div className="space-y-5">
       <header className="space-y-1">
         <TituloMarca>Despensa</TituloMarca>
-        <p className="text-sm text-text-muted">Ingredientes, embalagens, utensílios e estoque de dindin pronto no freezer.</p>
+        <p className="text-sm text-text-muted">Ingredientes, embalagens e utensílios.</p>
+        <BotaoPilula to="/freezer" variante="secundaria" seta={false} icone={<Snowflake size={20} aria-hidden="true" />}>
+          Ver o freezer
+        </BotaoPilula>
       </header>
 
-      <div role="group" aria-label="Escolher seção da despensa" className="grid grid-cols-2 gap-2">
-        <button
-          type="button"
-          aria-pressed={aba === 'despensa'}
-          onClick={() => setAba('despensa')}
-          className={`flex min-h-12 items-center justify-center gap-2 rounded-pilula border-2 px-3 text-sm font-extrabold ${
-            aba === 'despensa' ? 'border-vinho bg-vinho text-white shadow-marca' : 'border-coral-claro bg-surface text-text-main'
-          }`}
-        >
-          <Wheat size={18} aria-hidden="true" />
-          <span>Despensa (Insumos)</span>
-        </button>
-        <button
-          type="button"
-          aria-pressed={aba === 'dindin'}
-          onClick={() => setAba('dindin')}
-          className={`flex min-h-12 items-center justify-center gap-2 rounded-pilula border-2 px-3 text-sm font-extrabold ${
-            aba === 'dindin' ? 'border-vinho bg-vinho text-white shadow-marca' : 'border-coral-claro bg-surface text-text-main'
-          }`}
-        >
-          <Snowflake size={18} aria-hidden="true" />
-          <span>Estoque de Dindin</span>
-        </button>
-      </div>
-
-      {aba === 'dindin' ? (
-        <EstoqueDindin podeEscrever={podeEscrever} />
-      ) : (
-        <>
+      <>
           {quantosBaixos > 0 && filtro !== 'baixo' && (
             <button
               type="button"
@@ -251,7 +246,7 @@ const Insumos: React.FC = () => {
             >
               <AlertTriangle size={20} aria-hidden="true" className="shrink-0 text-danger" />
               <span>
-                ⚠️ {quantosBaixos} {quantosBaixos === 1 ? 'item com' : 'itens com'} Estoque Baixo. Toque para ver.
+                {quantosBaixos} {quantosBaixos === 1 ? 'item com' : 'itens com'} Estoque baixo. Toque para ver.
               </span>
             </button>
           )}
@@ -284,7 +279,12 @@ const Insumos: React.FC = () => {
                     filtro === opcao.chave ? 'border-vinho bg-vinho text-white' : 'border-coral-claro bg-surface text-text-main'
                   }`}
                 >
-                  {opcao.rotulo}
+                  <span className="inline-flex items-center gap-2">
+                    {opcao.alerta && (
+                      <AlertTriangle size={16} aria-hidden="true" className={filtro === opcao.chave ? '' : 'text-danger'} />
+                    )}
+                    {opcao.rotulo}
+                  </span>
                 </button>
               ))}
             </div>
@@ -308,8 +308,7 @@ const Insumos: React.FC = () => {
           )}
 
           {conteudo}
-        </>
-      )}
+      </>
 
       <Modal
         open={formulario !== null}
@@ -326,6 +325,10 @@ const Insumos: React.FC = () => {
             onAtualizarLista={atualizarLista}
           />
         )}
+      </Modal>
+
+      <Modal open={comprando} onClose={fecharCompra} label="Qual ingrediente ou embalagem você comprou?" posicao="baixo">
+        {comprando && <SeletorCompra onEscolher={escolherParaComprar} onCancelar={fecharCompra} />}
       </Modal>
 
       <Modal

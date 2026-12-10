@@ -75,10 +75,10 @@ describe('Despensa (antiga tela de Insumos)', () => {
   it('mostra cartões com preço, custo por unidade, estoque e o alerta "Estoque Baixo" (atual <= mínimo)', async () => {
     prepararTela({ ...sessaoLogada(), 'GET /insumos': paginaDe([FARINHA, LEITE, SACO, ESPATULA]) });
     const leite = await screen.findByRole('article', { name: 'Leite condensado' });
-    expect(within(leite).getByText('⚠️ Estoque Baixo')).toBeInTheDocument();
+    expect(within(leite).getByText('Estoque baixo')).toBeInTheDocument();
     expect(within(leite).getByText(/mín\. 1,5 kg/)).toBeInTheDocument();
     const farinha = screen.getByRole('article', { name: 'Farinha de trigo' });
-    expect(within(farinha).queryByText('⚠️ Estoque Baixo')).not.toBeInTheDocument();
+    expect(within(farinha).queryByText('Estoque baixo')).not.toBeInTheDocument();
     const saco = screen.getByRole('article', { name: 'Saquinho para dindin' });
     expect(within(saco).getByText('Embalagem')).toBeInTheDocument();
     expect(within(saco).getByText('R$ 0,1200 por un')).toBeInTheDocument();
@@ -88,7 +88,7 @@ describe('Despensa (antiga tela de Insumos)', () => {
 
   it('o aviso no topo conta os itens com estoque baixo e leva ao filtro', async () => {
     const registro = prepararTela({ ...sessaoLogada(), 'GET /insumos': paginaDe([FARINHA, LEITE]) });
-    fireEvent.click(await screen.findByRole('button', { name: /1 item com Estoque Baixo/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /1 item com Estoque baixo/ }));
     await waitFor(() => expect(ultimaChamadaDe(registro, 'GET')?.params?.estoque_baixo).toBe('true'));
   });
 
@@ -290,8 +290,8 @@ describe('Despensa (antiga tela de Insumos)', () => {
   });
 });
 
-describe('Estoque de Dindin (aba do freezer)', () => {
-  it('lista sabores prontos com saldo, alerta de estoque baixo e registra + Produzi com baixa de insumos', async () => {
+describe('Freezer (/freezer)', () => {
+  it('lista sabores prontos com saldo, alerta de estoque baixo e registra Produzi com baixa de insumos', async () => {
     const registro = prepararTela({
       ...sessaoLogada(),
       'GET /insumos': paginaDe([FARINHA]),
@@ -300,16 +300,14 @@ describe('Estoque de Dindin (aba do freezer)', () => {
         status: 201,
         corpo: { movimento: { id: 50, tipo: 'producao', delta_base: 15 }, saldo_unidades: 27 },
       },
-    });
-    await screen.findByRole('article', { name: 'Farinha de trigo' });
-    fireEvent.click(screen.getByRole('button', { name: 'Estoque de Dindin' }));
+    }, false, '/freezer');
 
     const cardNinho = await screen.findByRole('article', { name: 'Dindin Ninho com Nutella' });
     expect(within(cardNinho).getByTestId('saldo-produto-10')).toHaveTextContent('12 un');
-    expect(within(cardNinho).getByText('⚠️ Estoque Baixo')).toBeInTheDocument();
+    expect(within(cardNinho).getByText('Estoque baixo')).toBeInTheDocument();
     expect(screen.getByTestId('total-dindin-freezer')).toHaveTextContent('37 un');
 
-    fireEvent.click(within(cardNinho).getByRole('button', { name: /\+ Produzi/ }));
+    fireEvent.click(within(cardNinho).getByRole('button', { name: /^Produzi/ }));
     const dialogo = await screen.findByRole('dialog', { name: 'Registrar produção de Dindin Ninho com Nutella' });
     const checkboxBaixar = within(dialogo).getByRole('checkbox', { name: 'Baixar ingredientes da despensa' });
     expect(checkboxBaixar).toBeChecked();
@@ -325,7 +323,7 @@ describe('Estoque de Dindin (aba do freezer)', () => {
     });
   });
 
-  it('registra perda e exige motivo para ajuste no Estoque de Dindin', async () => {
+  it('registra perda e exige motivo para ajuste no freezer', async () => {
     const registro = prepararTela({
       ...sessaoLogada(),
       'GET /insumos': paginaDe([]),
@@ -334,10 +332,9 @@ describe('Estoque de Dindin (aba do freezer)', () => {
         status: 201,
         corpo: { movimento: { id: 51, tipo: 'ajuste', delta_base: -2 }, saldo_unidades: 10 },
       },
-    });
-    fireEvent.click(await screen.findByRole('button', { name: 'Estoque de Dindin' }));
+    }, false, '/freezer');
     const card = await screen.findByRole('article', { name: 'Dindin Ninho com Nutella' });
-    fireEvent.click(within(card).getByRole('button', { name: /- Perda \/ Ajuste/ }));
+    fireEvent.click(within(card).getByRole('button', { name: /^Perda ou ajuste/ }));
 
     const dialogo = await screen.findByRole('dialog', { name: 'Registrar perda ou ajuste de Dindin Ninho com Nutella' });
     fireEvent.click(within(dialogo).getByRole('radio', { name: 'Ajuste de contagem' }));
@@ -364,8 +361,7 @@ describe('Estoque de Dindin (aba do freezer)', () => {
       'GET /insumos': paginaDe([]),
       'GET /estoque/produtos': { status: 200, corpo: { items: [DINDIN_NINHO], total: 1 } },
       'PATCH /estoque/produtos/10/minimo': { status: 200, corpo: { id: 10, estoque_minimo: 20 } },
-    });
-    fireEvent.click(await screen.findByRole('button', { name: 'Estoque de Dindin' }));
+    }, false, '/freezer');
     const card = await screen.findByRole('article', { name: 'Dindin Ninho com Nutella' });
     fireEvent.click(within(card).getByRole('button', { name: 'Definir estoque mínimo de Dindin Ninho com Nutella' }));
     fireEvent.change(within(card).getByLabelText('Estoque mínimo (un)'), { target: { value: '20' } });
@@ -375,38 +371,74 @@ describe('Estoque de Dindin (aba do freezer)', () => {
     expect(ultimaChamadaDe(registro, 'PATCH', '/estoque/produtos/10/minimo')?.corpo).toEqual({ estoque_minimo: 20 });
   });
 
-  it('mostra estado vazio no Estoque de Dindin quando não há sabores cadastrados', async () => {
+  it('mostra estado vazio no freezer quando não há sabores cadastrados', async () => {
     prepararTela({
       ...sessaoLogada(),
       'GET /insumos': paginaDe([]),
       'GET /estoque/produtos': { status: 200, corpo: { items: [], total: 0 } },
-    });
-    fireEvent.click(await screen.findByRole('button', { name: 'Estoque de Dindin' }));
+    }, false, '/freezer');
     expect(await screen.findByText(/Nenhum sabor cadastrado ainda/)).toBeInTheDocument();
   });
 
-  it('mostra estado de erro com Tentar de novo no Estoque de Dindin', async () => {
+  it('mostra estado de erro com Tentar de novo no freezer', async () => {
     const registroErro = prepararTela({
       ...sessaoLogada(),
       'GET /insumos': paginaDe([]),
       'GET /estoque/produtos': { status: 500, corpo: { error: 'Erro interno' } },
-    });
-    fireEvent.click(await screen.findByRole('button', { name: 'Estoque de Dindin' }));
+    }, false, '/freezer');
     expect(await screen.findByRole('alert')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Tentar de novo' }));
     await waitFor(() => expect(chamadasDe(registroErro, 'GET', '/estoque/produtos')).toHaveLength(2));
   });
 
-  it('staff lê o Estoque de Dindin sem botões de escrita', async () => {
+  it('staff vê e lança Produzi, mas sem perda, ajuste nem estoque mínimo', async () => {
     prepararTela({
       ...sessaoLogada(USUARIO_ATENDENTE),
       'GET /insumos': paginaDe([]),
       'GET /estoque/produtos': { status: 200, corpo: { items: [DINDIN_NINHO], total: 1 } },
-    });
-    fireEvent.click(await screen.findByRole('button', { name: 'Estoque de Dindin' }));
+    }, false, '/freezer');
     const card = await screen.findByRole('article', { name: 'Dindin Ninho com Nutella' });
-    expect(within(card).queryByRole('button', { name: /\+ Produzi/ })).not.toBeInTheDocument();
-    expect(within(card).queryByRole('button', { name: /- Perda \/ Ajuste/ })).not.toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: /^Produzi/ })).toBeInTheDocument();
+    expect(within(card).queryByRole('button', { name: /^Perda ou ajuste/ })).not.toBeInTheDocument();
     expect(within(card).queryByRole('button', { name: /Definir estoque mínimo/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('Despensa: freezer e compra', () => {
+  it('registra /freezer no menu de produção para todos os papéis', () => {
+    const freezer = rotas.find((r) => r.caminho === '/freezer');
+    expect(freezer?.titulo).toBe('Prontos no freezer');
+    expect(freezer?.menu).toMatchObject({ rotulo: 'Freezer', grupo: 'producao', ordem: 0 });
+    expect(freezer?.papeis).toBeUndefined();
+  });
+
+  it('a Despensa não tem aba do freezer, só o link "Ver o freezer"', async () => {
+    prepararTela({ ...sessaoLogada(), 'GET /insumos': paginaDe([FARINHA]) });
+    await screen.findByRole('article', { name: 'Farinha de trigo' });
+    expect(screen.queryByRole('button', { name: /Estoque de Dindin/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Ver o freezer/ })).toHaveAttribute('href', '/freezer');
+  });
+
+  it('/despensa?comprar=1 abre a busca "Qual ingrediente ou embalagem você comprou?" e depois a reposição', async () => {
+    const registro = prepararTela(
+      { ...sessaoLogada(), 'GET /insumos': paginaDe([FARINHA, LEITE]) },
+      false,
+      '/despensa?comprar=1'
+    );
+    const busca = await screen.findByRole('dialog', { name: 'Qual ingrediente ou embalagem você comprou?' });
+    fireEvent.click(await within(busca).findByRole('button', { name: 'Leite condensado' }));
+    expect(await screen.findByRole('dialog', { name: /Comprar ou repor Leite condensado/ })).toBeInTheDocument();
+    expect(chamadasDe(registro, 'GET').length).toBeGreaterThan(0);
+  });
+
+  it('/insumos?comprar=1 também abre a compra (redirecionamento preserva a query)', async () => {
+    prepararTela({ ...sessaoLogada(), 'GET /insumos': paginaDe([FARINHA]) }, false, '/insumos?comprar=1');
+    expect(await screen.findByRole('dialog', { name: 'Qual ingrediente ou embalagem você comprou?' })).toBeInTheDocument();
+  });
+
+  it('staff não abre a compra por ?comprar=1', async () => {
+    prepararTela({ ...sessaoLogada(USUARIO_ATENDENTE), 'GET /insumos': paginaDe([FARINHA]) }, false, '/despensa?comprar=1');
+    await screen.findByRole('article', { name: 'Farinha de trigo' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });

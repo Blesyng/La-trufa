@@ -15,7 +15,10 @@ import {
 } from '../api';
 
 interface PropsEstoqueDindin {
+  /** Perda, ajuste e estoque mínimo: só owner e manager. */
   podeEscrever: boolean;
+  /** Lançar produção (entrada): qualquer papel logado, inclusive staff. */
+  podeProduzir?: boolean;
 }
 
 type EstadoLista =
@@ -39,8 +42,8 @@ function lerInteiro(texto: string): number | null {
   return Number.isSafeInteger(n) ? n : null;
 }
 
-/** Estoque de dindins prontos no freezer: saldo por sabor, produção, perda/ajuste e estoque mínimo. */
-const EstoqueDindin: React.FC<PropsEstoqueDindin> = ({ podeEscrever }) => {
+/** Prontos no freezer (dindin, bolo de pote, brownie): saldo por sabor, produção, perda/ajuste e estoque mínimo. */
+const EstoqueDindin: React.FC<PropsEstoqueDindin> = ({ podeEscrever, podeProduzir = podeEscrever }) => {
   const { success, error } = useToast();
   const [recarga, setRecarga] = useState(0);
   const [estado, setEstado] = useState<EstadoLista | null>(null);
@@ -124,7 +127,7 @@ const EstoqueDindin: React.FC<PropsEstoqueDindin> = ({ podeEscrever }) => {
           Nenhum sabor cadastrado ainda. Cadastre seus sabores de dindin para acompanhar o estoque no freezer.
         </p>
         <BotaoPilula to="/sabores" variante="secundaria">
-          Ir para Sabores
+          Ir para Cardápio e preços
         </BotaoPilula>
       </CartaoMarca>
     );
@@ -161,7 +164,7 @@ const EstoqueDindin: React.FC<PropsEstoqueDindin> = ({ podeEscrever }) => {
         >
           <AlertTriangle size={20} aria-hidden="true" className="shrink-0 text-danger" />
           <span>
-            ⚠️ {quantosBaixos} {quantosBaixos === 1 ? 'sabor com' : 'sabores com'} Estoque Baixo no freezer. Toque para ver.
+            {quantosBaixos} {quantosBaixos === 1 ? 'sabor com' : 'sabores com'} estoque baixo no freezer. Toque para ver.
           </span>
         </button>
       )}
@@ -181,11 +184,12 @@ const EstoqueDindin: React.FC<PropsEstoqueDindin> = ({ podeEscrever }) => {
           type="button"
           aria-pressed={somenteBaixo}
           onClick={() => setSomenteBaixo(true)}
-          className={`min-h-12 rounded-pilula border-2 px-4 text-sm font-bold ${
+          className={`inline-flex min-h-12 items-center gap-2 rounded-pilula border-2 px-4 text-sm font-bold ${
             somenteBaixo ? 'border-vinho bg-vinho text-white' : 'border-coral-claro bg-surface text-text-main'
           }`}
         >
-          ⚠️ Estoque Baixo ({quantosBaixos})
+          <AlertTriangle size={16} aria-hidden="true" className={somenteBaixo ? '' : 'text-danger'} />
+          <span>Estoque baixo ({quantosBaixos})</span>
         </button>
       </div>
 
@@ -228,34 +232,36 @@ const EstoqueDindin: React.FC<PropsEstoqueDindin> = ({ podeEscrever }) => {
                       className="inline-flex items-center gap-2 rounded-pilula bg-danger px-3 py-1.5 text-sm font-extrabold text-danger-contrast"
                     >
                       <AlertTriangle size={16} aria-hidden="true" />
-                      <span>⚠️ Estoque Baixo</span>
+                      <span>Estoque baixo</span>
                     </p>
                   )}
 
-                  {podeEscrever && (
+                  {(podeProduzir || podeEscrever) && (
                     <div className="space-y-2">
-                      <div className="grid grid-cols-2 gap-2">
+                      <div className={`grid gap-2 ${podeEscrever ? 'grid-cols-2' : 'grid-cols-1'}`}>
                         <button
                           type="button"
                           onClick={() => setModal({ tipo: 'producao', produto })}
-                          aria-label={`+ Produzi ${produto.nome}`}
-                          className="flex min-h-12 items-center justify-center gap-1.5 rounded-pilula bg-vinho px-3 text-sm font-extrabold text-white shadow-marca"
+                          aria-label={`Produzi ${produto.nome}`}
+                          className="flex min-h-12 items-center justify-center gap-1.5 whitespace-nowrap rounded-pilula bg-vinho px-3 text-sm font-extrabold text-white shadow-marca"
                         >
                           <Plus size={16} aria-hidden="true" />
-                          <span>+ Produzi</span>
+                          <span>Produzi</span>
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => setModal({ tipo: 'perda_ajuste', produto })}
-                          aria-label={`- Perda / Ajuste ${produto.nome}`}
-                          className="flex min-h-12 items-center justify-center gap-1.5 rounded-pilula border-2 border-coral-claro bg-surface px-3 text-sm font-bold text-text-main"
-                        >
-                          <Minus size={16} aria-hidden="true" />
-                          <span>- Perda / Ajuste</span>
-                        </button>
+                        {podeEscrever && (
+                          <button
+                            type="button"
+                            onClick={() => setModal({ tipo: 'perda_ajuste', produto })}
+                            aria-label={`Perda ou ajuste ${produto.nome}`}
+                            className="flex min-h-12 items-center justify-center gap-1.5 rounded-pilula border-2 border-coral-claro bg-surface px-3 text-sm font-bold text-text-main"
+                          >
+                            <Minus size={16} aria-hidden="true" />
+                            <span>Perda ou ajuste</span>
+                          </button>
+                        )}
                       </div>
 
-                      {editandoMinimo ? (
+                      {!podeEscrever ? null : editandoMinimo ? (
                         <div className="space-y-2 rounded-card border border-border-subtle bg-background p-3">
                           <label htmlFor={`minimo-produto-${produto.id}`} className="block text-xs font-extrabold text-text-main">
                             Estoque mínimo (un)
@@ -401,7 +407,7 @@ const FormularioProducao: React.FC<{
   return (
     <form onSubmit={enviar} noValidate className="space-y-5 p-6 md:p-8">
       <div className="space-y-1">
-        <h2 className="font-marca text-2xl text-titulo">+ Produzi</h2>
+        <h2 className="font-marca text-2xl text-titulo">Produzi</h2>
         <p className="text-sm font-bold text-text-main">{produto.nome}</p>
         <p className={CLASSE_AJUDA}>Saldo atual no freezer: {produto.saldo_unidades} un</p>
       </div>

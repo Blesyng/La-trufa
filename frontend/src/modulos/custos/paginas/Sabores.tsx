@@ -18,7 +18,14 @@ function Lucro({ rotulo, preco, lucro }: { rotulo: string; preco: number; lucro:
       <dt className="text-xs font-bold">{rotulo}</dt>
       <dd className="text-base font-extrabold">{reais(preco)}</dd>
       <dd className={`text-xs font-bold ${ruim ? 'text-danger' : ''}`}>
-        {lucro === null ? 'sem custo' : `${ruim ? '⚠️ ' : ''}lucro ${reais(lucro)}`}
+        {lucro === null ? (
+          'sem custo'
+        ) : (
+          <span className="inline-flex items-center gap-1">
+            {ruim && <AlertTriangle size={12} aria-hidden="true" />}
+            lucro {reais(lucro)}
+          </span>
+        )}
       </dd>
     </div>
   );
@@ -53,7 +60,7 @@ const Sabores: React.FC = () => {
   return (
     <div className="space-y-5">
       <header className="space-y-1">
-        <TituloMarca>Sabores</TituloMarca>
+        <TituloMarca>Cardápio e preços</TituloMarca>
         <p className="text-sm text-text-muted">O que você vende, por quanto, e quanto sobra em cada canal.</p>
       </header>
 

@@ -2,7 +2,8 @@
 /**
  * Gastos extras (/api/financeiro/gastos): owner e manager. Dinheiro em centavos inteiros.
  *
- *  GET    /gastos?mes=AAAA-MM   lista do mês (sem mês: mês atual)
+ *  GET    /gastos?mes=AAAA-MM   lista do mês (sem mês: mês atual), cada item com `grupo`
+ *                        (ingredientes | utensilios | contas) e `subtotais` por grupo
  *  POST   /gastos               { data, descricao, categoria?, valor_centavos }
  *  PATCH  /gastos/:id           corpo parcial (PUT também aceito)
  *  DELETE /gastos/:id
@@ -11,7 +12,8 @@ const express = require('express');
 const { criarExigeLogin, exigePapel } = require('../../middlewares/auth');
 const { escopo, idDoParametro } = require('../../middlewares/tenant');
 const { responderErro, regraDeNegocio } = require('../../utils/http');
-const { diaValido, mesValido, limitesDoMes, ehCompraDeInsumo } = require('../relatorios/calculo');
+const { diaValido, mesValido, limitesDoMes, gastosVazios } = require('../relatorios/calculo');
+const { gastosDoPeriodo } = require('../relatorios/servico');
 
 const COLUNAS = "id, data::text AS data, descricao, categoria, valor_centavos, criado_por, origem_tipo, origem_id, created_at, updated_at";
 const MAX_VALOR = 100000000000; // R$ 1 bilhão em centavos: limite de sanidade
@@ -66,16 +68,21 @@ function criarRotasFinanceiro({ pool } = {}) {
           ORDER BY data DESC, id DESC`,
         [organizationId, de, ate]
       );
-      const total = rows.reduce((s, l) => s + Number(l.valor_centavos), 0);
-      const totalCompras = rows.reduce(
-        (s, l) => s + (ehCompraDeInsumo(l.categoria) ? Number(l.valor_centavos) : 0),
-        0
-      );
+      // O grupo vem do MESMO cálculo do relatório (categoria + tipo do item da Despensa).
+      const grupoPorId = new Map((await gastosDoPeriodo(pool, organizationId, de, ate)).map((g) => [g.id, g.grupo]));
+      const subtotais = gastosVazios();
+      const itens = rows.map((l) => {
+        const item = { ...saida(l), grupo: grupoPorId.get(Number(l.id)) || 'contas' };
+        subtotais[item.grupo] += item.valor_centavos;
+        return item;
+      });
+      const total = itens.reduce((s, l) => s + l.valor_centavos, 0);
       return res.status(200).json({
         mes,
         total_centavos: total,
-        total_compras_insumos_centavos: totalCompras,
-        itens: rows.map(saida),
+        total_compras_insumos_centavos: subtotais.ingredientes,
+        subtotais,
+        itens,
       });
     } catch (erro) {
       return responderErro(res, erro);

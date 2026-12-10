@@ -9,8 +9,10 @@ import { dataParaExibir, periodoDe, type TipoPeriodo } from './periodo';
 import Simulador from './Simulador';
 import { fraseDoVeredito } from './veredito';
 
-// "A 99 compensa?": compara WhatsApp x 99Food no período, com veredito em linguagem simples,
+// "A 99 compensa?": compara a 99Food com as vendas diretas (WhatsApp e balcão) no período, com veredito em linguagem simples,
 // números por canal, por sabor e um simulador. Taxas são as ATUAIS da tela Custos e taxas.
+
+type CanalSabor = 'whatsapp' | 'balcao' | '99food';
 
 const PERIODOS: { valor: TipoPeriodo; rotulo: string }[] = [
   { valor: 'mes', rotulo: 'Este mês' },
@@ -24,7 +26,7 @@ const Relatorios: React.FC = () => {
   const [ate, setAte] = useState('');
   // O resultado guarda a chave do período a que pertence: período novo = ainda carregando.
   const [resultado, setResultado] = useState<{ chave: string; relatorio: RelatorioCanais | null; erro: string | null } | null>(null);
-  const [canalSabor, setCanalSabor] = useState<'whatsapp' | '99food'>('whatsapp');
+  const [canalSabor, setCanalSabor] = useState<CanalSabor>('whatsapp');
 
   const fixo = periodoDe(tipo);
   const periodo = fixo ?? (de && ate && de <= ate ? { de, ate } : null);
@@ -82,8 +84,8 @@ const Relatorios: React.FC = () => {
 
 const Conteudo: React.FC<{
   relatorio: RelatorioCanais;
-  canalSabor: 'whatsapp' | '99food';
-  onCanalSabor: (c: 'whatsapp' | '99food') => void;
+  canalSabor: CanalSabor;
+  onCanalSabor: (c: CanalSabor) => void;
 }> = ({ relatorio, canalSabor, onCanalSabor }) => {
   const frase = fraseDoVeredito(relatorio.veredito);
   const sabores = relatorio.canais[canalSabor].sabores;
@@ -100,13 +102,14 @@ const Conteudo: React.FC<{
       </section>
 
       <CartaoCanal titulo="WhatsApp" canal={relatorio.canais.whatsapp} tipo="whatsapp" />
+      <CartaoCanal titulo="Balcão" canal={relatorio.canais.balcao} tipo="balcao" />
       <CartaoCanal titulo="99Food" canal={relatorio['canais']['99food']} tipo="99food" />
 
       <section aria-labelledby="titulo-sabores" className="space-y-3">
         <TituloMarca como="h2" tamanho="md" id="titulo-sabores">Por sabor</TituloMarca>
         <Pilulas
           rotulo="Canal dos sabores"
-          opcoes={[{ valor: 'whatsapp', rotulo: 'WhatsApp' }, { valor: '99food', rotulo: '99Food' }]}
+          opcoes={[{ valor: 'whatsapp', rotulo: 'WhatsApp' }, { valor: 'balcao', rotulo: 'Balcão' }, { valor: '99food', rotulo: '99Food' }]}
           valor={canalSabor}
           onChange={onCanalSabor}
         />
@@ -149,7 +152,7 @@ const Linha: React.FC<{ rotulo: string; valor: string; negativo?: boolean }> = (
   </div>
 );
 
-const CartaoCanal: React.FC<{ titulo: string; canal: CanalRelatorio; tipo: 'whatsapp' | '99food' }> = ({ titulo, canal, tipo }) => {
+const CartaoCanal: React.FC<{ titulo: string; canal: CanalRelatorio; tipo: CanalSabor }> = ({ titulo, canal, tipo }) => {
   const id = `canal-${tipo}`;
   const lucroNegativo = canal.lucro_liquido_centavos < 0;
   return (
@@ -180,7 +183,7 @@ const CartaoCanal: React.FC<{ titulo: string; canal: CanalRelatorio; tipo: 'what
             ) : (
               <>
                 <Linha rotulo="Taxa de cartão" valor={`-${reais(canal.taxa_cartao_centavos)}`} />
-                <Linha rotulo="Entrega própria" valor={`-${reais(canal.entrega_propria_centavos)}`} />
+                {tipo === 'whatsapp' && <Linha rotulo="Entrega própria" valor={`-${reais(canal.entrega_propria_centavos)}`} />}
               </>
             )}
           </dl>

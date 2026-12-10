@@ -7,7 +7,7 @@ const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { criarApp } = require('../../index');
 const { emitirAccess } = require('../../utils/tokens');
-const { ehCompraDeInsumo } = require('../relatorios/calculo');
+const { ehCompraDeInsumo, grupoDoGasto } = require('../relatorios/calculo');
 const {
   LIMITE_ALTO,
   criarBanco,
@@ -32,6 +32,21 @@ describe('financeiro: classificação de categorias (puro)', () => {
     for (const cat of ['Utensílios', 'UTENSÍLIOS', 'utensilios', 'Aluguel', 'fixo', 'outros', 'Gás', 'Energia', '', null, undefined]) {
       assert.equal(ehCompraDeInsumo(cat), false, String(cat));
     }
+  });
+});
+
+describe('financeiro: grupos fixos de gasto (puro)', () => {
+  it('dados antigos caem nos três grupos; utensílio ganha da categoria e da origem na Despensa', () => {
+    for (const cat of ['Insumo', 'Insumos', 'Ingrediente', 'Ingredientes', 'EMBALAGEM', 'embalagens']) {
+      assert.equal(grupoDoGasto(cat), 'ingredientes', cat);
+    }
+    for (const cat of ['Utensílio', 'Utensílios', 'utensilios']) assert.equal(grupoDoGasto(cat), 'utensilios', cat);
+    for (const cat of ['Gás', 'Energia', 'Anúncios', 'Aluguel', 'outros', '', null]) assert.equal(grupoDoGasto(cat), 'contas', String(cat));
+    // Origem na Despensa: item do tipo utensílio vence a categoria; ingrediente/embalagem sem categoria conhecida também.
+    assert.equal(grupoDoGasto('Insumos', 'utensilio'), 'utensilios');
+    assert.equal(grupoDoGasto('Outros', 'utensilio'), 'utensilios');
+    assert.equal(grupoDoGasto('Outros', 'ingrediente'), 'ingredientes');
+    assert.equal(grupoDoGasto('Outros', 'embalagem'), 'ingredientes');
   });
 });
 
@@ -123,6 +138,15 @@ describe('financeiro: /api/financeiro/gastos', () => {
     assert.equal('total_insumos_centavos' in lista.json, false);
     assert.equal('total_outros_centavos' in lista.json, false);
     assert.equal(lista.json.itens.length, 9);
+    // Três grupos fixos (conta à mão): ingredientes 1850+2400+1100 = 5350; utensílios 1950+700+1500+5500 = 9650;
+    // contas da casa 9500+3000 = 12500; soma 27500. O filtro, os subtotais e o lucro usam este mesmo grupo.
+    assert.deepEqual(lista.json.subtotais, { ingredientes: 5350, utensilios: 9650, contas: 12500 });
+    const grupoDe = (descricao) => lista.json.itens.find((i) => i.descricao === descricao).grupo;
+    assert.equal(grupoDe('Compra avulsa de leite condensado'), 'ingredientes');
+    assert.equal(grupoDe('Saquinhos gourmet'), 'ingredientes');
+    assert.equal(grupoDe('Tigela inox'), 'utensilios');
+    assert.equal(grupoDe('Conta de energia'), 'contas');
+    assert.equal(grupoDe('Anúncio Instagram'), 'contas');
 
     const vindoDaDespensa = lista.json.itens.find((i) => i.origem_id === insumo.json.id);
     assert.ok(vindoDaDespensa);
@@ -137,6 +161,7 @@ describe('financeiro: /api/financeiro/gastos', () => {
       mes: '2026-01',
       total_centavos: 0,
       total_compras_insumos_centavos: 0,
+      subtotais: { ingredientes: 0, utensilios: 0, contas: 0 },
       itens: [],
     });
   });

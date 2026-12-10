@@ -1,9 +1,13 @@
 import { api } from '../../services/apiClient';
 
-// Compras de insumos/utensílios e gastos extras do mês. Dinheiro sempre em centavos inteiros.
+// Lançamentos do mês (utensílios, contas da casa e compras vindas da Despensa). Dinheiro sempre em centavos inteiros.
+
+/** Três grupos fixos (o servidor decide; o filtro e os subtotais usam o mesmo). */
+export type GrupoGasto = 'ingredientes' | 'utensilios' | 'contas';
 
 export interface Gasto {
   id: number;
+  grupo: GrupoGasto;
   data: string;
   descricao: string;
   categoria: string;
@@ -15,8 +19,10 @@ export interface Gasto {
 export interface ListaGastos {
   mes: string;
   total_centavos: number;
-  /** Só ingredientes/embalagens (utensílios não entram aqui). */
+  /** Só ingredientes/embalagens (informativo: não desconta do lucro). */
   total_compras_insumos_centavos?: number;
+  /** Soma por grupo. Utensílios e contas da casa descontam do lucro; ingredientes não. */
+  subtotais: Record<GrupoGasto, number>;
   itens: Gasto[];
 }
 
@@ -25,13 +31,6 @@ export interface CorpoGasto {
   descricao: string;
   categoria: string;
   valor_centavos: number;
-}
-
-const CATEGORIAS_INSUMOS = new Set(['insumos', 'ingredientes', 'embalagem', 'utensílios', 'utensilios']);
-
-/** Mesmo critério do servidor (financeiro/rotas.js): separa compras de insumos/utensílios dos gastos extras. */
-export function ehCategoriaInsumo(categoria: string): boolean {
-  return CATEGORIAS_INSUMOS.has(categoria.trim().toLowerCase());
 }
 
 export async function listarGastos(mes: string): Promise<ListaGastos> {

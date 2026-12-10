@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { centavosParaTexto, formatarReais, proximaAcao, rotuloEncomenda, situacaoPagamento, textoParaCentavos } from './dominio';
+import { centavosParaTexto, diaSaoPaulo, filtroDaUrl, formatarReais, paramsDoFiltro, precoNoCanal, proximaAcao, ROTULO_CANAL, rotuloEncomenda, situacaoPagamento, textoParaCentavos } from './dominio';
 import { linkConversa, linkWhatsApp, mensagemDoCodigo, reciboComSinal50, resumoDoPedido } from './mensagens';
 
 const PEDIDO = {
@@ -54,6 +54,27 @@ Agradecemos a preferência!`);
     expect(linkWhatsApp('oi', '5511912345678')).toBe('https://api.whatsapp.com/send?phone=5511912345678&text=oi');
     expect(linkWhatsApp('a b')).toBe('https://api.whatsapp.com/send?text=a%20b');
     expect(linkConversa('5511912345678')).toBe('https://wa.me/5511912345678');
+  });
+});
+
+describe('canais e abas das encomendas', () => {
+  it('Balcão usa o preço de tabela e tem rótulo', () => {
+    const p = { id: 1, nome: 'Ninho', preco_centavos: 600, preco_99food_centavos: 750 };
+    expect(precoNoCanal(p, 'balcao')).toBe(600);
+    expect(precoNoCanal(p, '99food')).toBe(750);
+    expect(Object.values(ROTULO_CANAL)).toEqual(['Balcão', 'WhatsApp', '99Food']);
+  });
+
+  it('dia em São Paulo e parâmetros de cada aba', () => {
+    // 02:00Z de 11/12 ainda é 23:00 de 10/12 em São Paulo.
+    const agora = new Date('2026-12-11T02:00:00Z');
+    expect(diaSaoPaulo(agora)).toBe('2026-12-10');
+    expect(paramsDoFiltro('hoje', agora)).toMatchObject({ entrega_ate: '2026-12-10T23:59:59.999-03:00', direcao: 'asc' });
+    expect(paramsDoFiltro('proximas', agora)).toMatchObject({ entrega_de: '2026-12-11T00:00:00.000-03:00', direcao: 'asc' });
+    expect(paramsDoFiltro('concluidas', agora)).toMatchObject({ status: 'entregue,cancelado', direcao: 'desc' });
+    expect(filtroDaUrl('proximas')).toBe('proximas');
+    expect(filtroDaUrl('lixo')).toBe('hoje');
+    expect(filtroDaUrl(null)).toBe('hoje');
   });
 });
 

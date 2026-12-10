@@ -7,6 +7,7 @@ import { api } from '../../services/apiClient';
 import { mensagemDeErro } from '../../utils/apiError';
 import { useCasca } from '../casca/contextos';
 import { encerrarSessao } from '../casca/sessao';
+import Impressora from './Impressora';
 import { UNIDADES, converter, lerNumero, numeroParaExibir } from './conversor';
 
 // Ferramentas: instalar o app (PWA), conversor de unidades, backup em JSON, tema e sair.
@@ -47,6 +48,7 @@ const Ferramentas: React.FC = () => {
         <p className="text-sm text-text-muted">Pequenos ajudantes para o dia a dia.</p>
       </header>
       <InstalarApp />
+      <Impressora />
       <Conversor />
       <Backup />
       <Tema />

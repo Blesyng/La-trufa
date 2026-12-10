@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { CalendarDays, ChevronDown, ChevronUp, MessageCircle, Pencil, Plus, Receipt, XCircle } from 'lucide-react';
 import { BotaoPilula, CampoPilula, CartaoMarca, TituloMarca } from '../../componentes/marca';
 import { useCasca } from '../casca/contextos';
@@ -14,13 +15,17 @@ import {
   type PedidoResumo,
 } from './api';
 import {
+  FILTROS_ENCOMENDAS,
+  filtroDaUrl,
   FORMAS,
   formatarData,
+  paramsDoFiltro,
   formatarReais,
   proximaAcao,
   ROTULO_FORMA,
   rotuloEncomenda,
   situacaoPagamento,
+  type FiltroEncomendas,
   type FormaPagamento,
   type RotuloEncomenda,
 } from './dominio';
@@ -34,6 +39,10 @@ const COR_STATUS: Record<RotuloEncomenda, string> = {
   Entregue: 'bg-vinho text-white',
   Cancelada: 'bg-danger text-danger-contrast',
 };
+
+const ROTULO_FILTRO: Record<FiltroEncomendas, string> = { hoje: 'Hoje', proximas: 'Próximas', concluidas: 'Concluídas' };
+const OPCOES_FILTRO = FILTROS_ENCOMENDAS.map((valor) => ({ valor, rotulo: ROTULO_FILTRO[valor] }));
+const POR_PAGINA = 20;
 
 const OPCOES_FORMA = FORMAS.map((valor) => ({ valor, rotulo: ROTULO_FORMA[valor] }));
 
@@ -251,16 +260,28 @@ const Encomendas: React.FC = () => {
   const { papel } = useCasca();
   const [visao, setVisao] = useState<Visao>({ tipo: 'lista' });
   const [pedidos, setPedidos] = useState<PedidoResumo[] | null>(null);
+  const [total, setTotal] = useState(0);
+  const [pagina, setPagina] = useState(1);
+  const [carregandoMais, setCarregandoMais] = useState(false);
   const [erro, setErro] = useState('');
   const [recarga, setRecarga] = useState(0);
+  const [busca, setBusca] = useSearchParams();
+  const filtro = filtroDaUrl(busca.get('filtro'));
+
+  const mudarFiltro = (novo: FiltroEncomendas) => {
+    setPedidos(null);
+    setBusca({ filtro: novo }, { replace: true });
+  };
 
   useEffect(() => {
     let vivo = true;
     // entrega_de exclui os pedidos sem data (vendas rápidas): só aparece o que tem entrega marcada.
-    listarPedidos({ entrega_de: '2000-01-01T00:00:00.000Z', ordem: 'entrega', direcao: 'asc', limit: 50 })
-      .then((pagina) => {
+    listarPedidos({ ...paramsDoFiltro(filtro), limit: POR_PAGINA, page: 1 })
+      .then((resposta) => {
         if (vivo) {
-          setPedidos(pagina.items);
+          setPedidos(resposta.items);
+          setTotal(resposta.total);
+          setPagina(1);
           setErro('');
         }
       })
@@ -270,7 +291,21 @@ const Encomendas: React.FC = () => {
     return () => {
       vivo = false;
     };
-  }, [recarga]);
+  }, [recarga, filtro]);
+
+  const carregarMais = async () => {
+    setCarregandoMais(true);
+    try {
+      const resposta = await listarPedidos({ ...paramsDoFiltro(filtro), limit: POR_PAGINA, page: pagina + 1 });
+      setPedidos((atuais) => [...(atuais ?? []), ...resposta.items]);
+      setTotal(resposta.total);
+      setPagina((p) => p + 1);
+    } catch (e) {
+      setErro(erroDaApi(e, 'Não foi possível carregar mais encomendas.'));
+    } finally {
+      setCarregandoMais(false);
+    }
+  };
 
   const mudou = useCallback(() => setRecarga((r) => r + 1), []);
   const voltar = useCallback(() => {
@@ -298,12 +333,24 @@ const Encomendas: React.FC = () => {
         <TituloMarca>Encomendas</TituloMarca>
         <p className="text-sm text-text-muted">Pedidos com data de entrega: sinal, saldo e mensagens.</p>
       </header>
-      <BotaoPilula variante="dourada" icone={<Plus size={20} />} onClick={() => setVisao({ tipo: 'nova' })}>
+      <BotaoPilula icone={<Plus size={20} />} onClick={() => setVisao({ tipo: 'nova' })}>
         Nova encomenda
       </BotaoPilula>
       {erro && <p role="alert" className="text-sm font-semibold text-danger">{erro}</p>}
       {pedidos === null && !erro && <p role="status" className="text-sm text-text-muted">Carregando…</p>}
-      {pedidos?.length === 0 && <p className="text-sm text-text-muted">Nenhuma encomenda ainda. Toque em “Nova encomenda”.</p>}
+      <Pilulas rotulo="Filtro das encomendas" opcoes={OPCOES_FILTRO} valor={filtro} onChange={mudarFiltro} />
+      {pedidos?.length === 0 && filtro === 'hoje' && (
+        <CartaoMarca compacto className="space-y-2">
+          <p className="text-sm text-text-muted">Nenhuma entrega para hoje. Aqui aparecem as encomendas com entrega marcada para hoje (e as atrasadas).</p>
+          <BotaoPilula variante="secundaria" onClick={() => mudarFiltro('proximas')}>Ver as próximas</BotaoPilula>
+        </CartaoMarca>
+      )}
+      {pedidos?.length === 0 && filtro === 'proximas' && (
+        <p className="text-sm text-text-muted">Nenhuma encomenda para os próximos dias. Toque em “Nova encomenda”.</p>
+      )}
+      {pedidos?.length === 0 && filtro === 'concluidas' && (
+        <p className="text-sm text-text-muted">Ainda não há encomendas entregues ou canceladas.</p>
+      )}
       <ul className="space-y-3" aria-label="Encomendas">
         {pedidos?.map((p) => (
           <CartaoEncomenda
@@ -315,6 +362,11 @@ const Encomendas: React.FC = () => {
           />
         ))}
       </ul>
+      {pedidos && pedidos.length < total && (
+        <BotaoPilula variante="secundaria" seta={false} carregando={carregandoMais} textoCarregando="Carregando…" onClick={() => void carregarMais()}>
+          Carregar mais
+        </BotaoPilula>
+      )}
     </div>
   );
 };

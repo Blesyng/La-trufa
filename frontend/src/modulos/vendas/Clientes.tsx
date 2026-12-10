@@ -248,7 +248,7 @@ const Clientes: React.FC = () => {
         <p className="text-sm text-text-muted">Quem compra de você. Toque no WhatsApp para conversar.</p>
       </header>
       <CampoPilula id="busca-cliente" rotulo="Buscar cliente" icone={<Search size={20} />} placeholder="Buscar por nome ou WhatsApp" value={busca} onChange={(e) => setBusca(e.target.value)} />
-      <BotaoPilula variante="dourada" icone={<Plus size={20} />} onClick={() => setFormulario({ cliente: null })}>
+      <BotaoPilula icone={<Plus size={20} />} onClick={() => setFormulario({ cliente: null })}>
         Novo cliente
       </BotaoPilula>
       {erro && <p role="alert" className="text-sm font-semibold text-danger">{erro}</p>}

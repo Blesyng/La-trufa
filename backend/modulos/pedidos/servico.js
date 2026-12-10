@@ -756,6 +756,14 @@ function validarConsulta(query = {}) {
     if (typeof valor !== 'string' || !lista.includes(valor)) throw regraDeNegocio(mensagem);
     return valor;
   };
+  // status aceita um valor ou vários separados por vírgula (ex.: entregue,cancelado).
+  const statusLista = (valor) => {
+    if (valor === undefined) return null;
+    if (typeof valor !== 'string') throw regraDeNegocio('Filtro de status inválido.');
+    const partes = [...new Set(valor.split(','))];
+    if (!partes.every((s) => STATUS.includes(s))) throw regraDeNegocio('Filtro de status inválido.');
+    return partes;
+  };
   const data = (valor, mensagem) => {
     if (valor === undefined) return null;
     const ms = typeof valor === 'string' ? Date.parse(valor) : NaN;
@@ -779,7 +787,7 @@ function validarConsulta(query = {}) {
   if (direcao !== 'asc' && direcao !== 'desc') throw regraDeNegocio('Direção inválida.');
 
   return {
-    status: filtroLista(query.status, STATUS, 'Filtro de status inválido.'),
+    status: statusLista(query.status),
     canal: filtroLista(query.canal, CANAIS, 'Filtro de canal inválido.'),
     clienteId,
     entregaDe: data(query.entrega_de, 'Data inicial inválida.'),
@@ -794,7 +802,7 @@ function validarConsulta(query = {}) {
 
 async function listarPedidos(pool, organizationId, consulta) {
   const filtro = `o.organization_id = $1
-    AND ($2::text IS NULL OR o.status = $2)
+    AND ($2::text[] IS NULL OR o.status = ANY($2::text[]))
     AND ($3::text IS NULL OR o.canal = $3)
     AND ($4::bigint IS NULL OR o.customer_id = $4)
     AND ($5::timestamptz IS NULL OR o.entrega_em >= $5)

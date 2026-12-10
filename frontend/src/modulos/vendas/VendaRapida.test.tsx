@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import VendaRapida from './VendaRapida';
 import { api as clienteHttp } from '../../services/apiClient';
 import {
+  conectarImpressoraBluetooth,
   desconectarImpressora,
   SERVICOS_BLE_IMPRESSORA,
 } from '../fidelidade/impressao/impressoraTermica';
@@ -54,10 +56,16 @@ afterEach(async () => {
 });
 
 async function abrir() {
-  render(<VendaRapida />);
+  render(
+    <MemoryRouter>
+      <VendaRapida />
+    </MemoryRouter>
+  );
   await screen.findByText('Ninho');
 }
 
+const mudarPreco = () => fireEvent.click(screen.getByRole('button', { name: 'Mudar preço' }));
+const registrarVenda = () => fireEvent.click(screen.getByRole('button', { name: 'Registrar' }));
 const mais = (nome: string) => fireEvent.click(screen.getByRole('button', { name: `Colocar um ${nome}` }));
 
 describe('venda rápida: grade, estoque e preço editável', () => {
@@ -69,13 +77,12 @@ describe('venda rápida: grade, estoque e preço editável', () => {
 
   it('soma sabores e quantidades e mantém o botão desligado sem itens', async () => {
     await abrir();
-    const botao = screen.getByRole('button', { name: /Registrar venda e gerar código/ });
-    expect(botao).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Registrar' })).not.toBeInTheDocument();
     mais('Ninho');
     mais('Ninho');
     mais('Oreo');
     expect(screen.getByTestId('total-venda')).toHaveTextContent('R$ 18,00');
-    expect(botao).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Registrar' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Tirar um Ninho' }));
     expect(screen.getByTestId('total-venda')).toHaveTextContent('R$ 12,00');
   });
@@ -96,12 +103,14 @@ describe('venda rápida: grade, estoque e preço editável', () => {
   it('permite editar o preço de um sabor, indica alteração, recalcula total, restaura e envia preco_praticado', async () => {
     rotasPost['/pedidos'] = () => ({ data: { id: 77, numero: 12, total_centavos: 1600 } });
     await abrir();
-    expect(screen.queryByText('Preço desta venda (opcional ajustar)')).not.toBeInTheDocument();
+    expect(screen.queryByText('Preço desta venda')).not.toBeInTheDocument();
 
     mais('Ninho');
     mais('Ninho');
     mais('Oreo');
-    expect(screen.getByText('Preço desta venda (opcional ajustar)')).toBeInTheDocument();
+    expect(screen.getByText('Preço desta venda')).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Preço de Ninho/)).not.toBeInTheDocument();
+    mudarPreco();
 
     const campoNinho = screen.getByLabelText(/Preço de Ninho/);
     expect(campoNinho).toHaveValue('6,00');
@@ -109,6 +118,7 @@ describe('venda rápida: grade, estoque e preço editável', () => {
     // Altera o preço do Ninho para R$ 5,00 (2 × 5,00 + 1 × 6,00 = R$ 16,00)
     fireEvent.change(campoNinho, { target: { value: '5,00' } });
     expect(screen.getByText('Preço alterado')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Fechar preço' })).not.toBeInTheDocument();
     expect(screen.getByTestId('total-venda')).toHaveTextContent('R$ 16,00');
 
     // Restaurar volta para o padrão do canal (R$ 18,00)
@@ -119,7 +129,7 @@ describe('venda rápida: grade, estoque e preço editável', () => {
 
     // Altera novamente e registra a venda para conferir o payload
     fireEvent.change(campoNinho, { target: { value: '5,00' } });
-    fireEvent.click(screen.getByRole('button', { name: /Registrar venda e gerar código/ }));
+    registrarVenda();
     expect(await screen.findByText('Venda registrada!')).toBeInTheDocument();
 
     expect(corpos('/pedidos')).toEqual([
@@ -138,6 +148,7 @@ describe('venda rápida: grade, estoque e preço editável', () => {
     await abrir();
     mais('Ninho');
     mais('Oreo');
+    mudarPreco();
 
     const campoNinho = screen.getByLabelText(/Preço de Ninho/);
     const campoOreo = screen.getByLabelText(/Preço de Oreo/);
@@ -154,8 +165,9 @@ describe('venda rápida: grade, estoque e preço editável', () => {
   it('impede registrar com preço digitado inválido', async () => {
     await abrir();
     mais('Ninho');
+    mudarPreco();
     fireEvent.change(screen.getByLabelText(/Preço de Ninho/), { target: { value: 'abc' } });
-    fireEvent.click(screen.getByRole('button', { name: /Registrar venda e gerar código/ }));
+    registrarVenda();
 
     expect(screen.getByText(/Preço inválido em Ninho/)).toBeInTheDocument();
     expect(corpos('/pedidos')).toEqual([]);
@@ -168,8 +180,9 @@ describe('venda rápida: registrar', () => {
     await abrir();
     mais('Ninho');
     fireEvent.click(screen.getByRole('radio', { name: '99Food' }));
+    mudarPreco();
     fireEvent.change(screen.getByLabelText(/Preço de Ninho/), { target: { value: '8,00' } });
-    fireEvent.click(screen.getByRole('button', { name: /Registrar venda e gerar código/ }));
+    registrarVenda();
     expect(await screen.findByText('Venda registrada!')).toBeInTheDocument();
     expect(corpos('/pedidos')[0]).toMatchObject({ itens: [{ product_id: 1, quantidade: 1, preco_praticado: '8,00' }] });
   });
@@ -177,11 +190,12 @@ describe('venda rápida: registrar', () => {
   it('recusa preço zero ou acima de R$ 10.000,00 com mensagem clara', async () => {
     await abrir();
     mais('Ninho');
+    mudarPreco();
     fireEvent.change(screen.getByLabelText(/Preço de Ninho/), { target: { value: '0' } });
-    fireEvent.click(screen.getByRole('button', { name: /Registrar venda e gerar código/ }));
+    registrarVenda();
     expect(screen.getByText(/precisa ser maior que zero/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/Preço de Ninho/), { target: { value: '10000,01' } });
-    fireEvent.click(screen.getByRole('button', { name: /Registrar venda e gerar código/ }));
+    registrarVenda();
     expect(screen.getByText(/passa do máximo de R\$ 10\.000,00/)).toBeInTheDocument();
     expect(corpos('/pedidos')).toEqual([]);
   });
@@ -194,7 +208,7 @@ describe('venda rápida: registrar', () => {
     fireEvent.click(screen.getByRole('radio', { name: '99Food' }));
     fireEvent.click(screen.getByRole('radio', { name: 'Dinheiro' }));
     fireEvent.change(screen.getByPlaceholderText(/Nº do pedido na 99/), { target: { value: ' 99-555 ' } });
-    fireEvent.click(screen.getByRole('button', { name: /Registrar venda e gerar código/ }));
+    registrarVenda();
 
     expect(await screen.findByText('Venda registrada!')).toBeInTheDocument();
     expect(corpos('/pedidos')).toEqual([
@@ -214,17 +228,18 @@ describe('venda rápida: registrar', () => {
     expect(corpos('/pedidos/77/status')).toEqual([{ para: 'em_producao' }, { para: 'pronto' }, { para: 'entregue' }]);
     expect(corpos('/fidelidade/codigos')).toEqual([{ pedido_id: 77 }]);
     expect(screen.getByRole('img', { name: /K 7 M 2/ })).toBeInTheDocument();
-    expect(screen.getByText('Escreva no dindin ✍️')).toBeInTheDocument();
+    expect(screen.getByText('Escreva no dindin')).toBeInTheDocument();
     expect(screen.getByText('Válido até 15/12')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Imprimir código' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Copiar' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Enviar pelo WhatsApp' })).toBeInTheDocument();
+    // Só três ações; conectar impressora mora em Ferramentas.
+    const acoes = ['Enviar no WhatsApp', 'Imprimir', 'Nova venda'];
+    for (const nome of acoes) expect(screen.getByRole('button', { name: nome })).toBeInTheDocument();
+    expect(screen.getAllByRole('button')).toHaveLength(acoes.length);
   });
 
   it('WhatsApp sem preço da 99: não manda preço praticado', async () => {
     await abrir();
     mais('Ninho');
-    fireEvent.click(screen.getByRole('button', { name: /Registrar venda e gerar código/ }));
+    registrarVenda();
     await screen.findByText('Venda registrada!');
     expect(corpos('/pedidos')).toEqual([
       { canal: 'whatsapp', tipo_entrega: 'retirada', itens: [{ product_id: 1, quantidade: 1 }] },
@@ -234,11 +249,15 @@ describe('venda rápida: registrar', () => {
   it('Nova venda volta para a grade zerada e limpa preços editados', async () => {
     await abrir();
     mais('Oreo');
+    mudarPreco();
     fireEvent.change(screen.getByLabelText(/Preço de Oreo/), { target: { value: '4,50' } });
-    fireEvent.click(screen.getByRole('button', { name: /Registrar venda e gerar código/ }));
+    registrarVenda();
     fireEvent.click(await screen.findByRole('button', { name: 'Nova venda' }));
-    expect(await screen.findByTestId('total-venda')).toHaveTextContent('R$ 0,00');
+    expect(await screen.findByRole('radio', { name: 'WhatsApp' })).toBeInTheDocument();
+    expect(screen.queryByTestId('total-venda')).not.toBeInTheDocument();
     mais('Oreo');
+    expect(screen.queryByLabelText(/Preço de Oreo/)).not.toBeInTheDocument();
+    mudarPreco();
     expect(screen.getByLabelText(/Preço de Oreo/)).toHaveValue('6,00');
   });
 
@@ -246,11 +265,10 @@ describe('venda rápida: registrar', () => {
     delete rotasPost['/fidelidade/codigos'];
     await abrir();
     mais('Oreo');
-    fireEvent.click(screen.getByRole('button', { name: /Registrar venda e gerar código/ }));
+    registrarVenda();
     expect(await screen.findByText('Venda registrada!')).toBeInTheDocument();
     expect(screen.getByText('Código indisponível')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Copiar' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Imprimir código' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Imprimir' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Nova venda' })).toBeInTheDocument();
   });
 
@@ -258,7 +276,7 @@ describe('venda rápida: registrar', () => {
     rotasPost['/pedidos/77/status'] = () => erroHttp(409, 'Estoque insuficiente para produzir: Leite.') as never;
     await abrir();
     mais('Oreo');
-    fireEvent.click(screen.getByRole('button', { name: /Registrar venda e gerar código/ }));
+    registrarVenda();
     expect(await screen.findByText('Venda registrada!')).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent('Estoque insuficiente para produzir: Leite.');
     expect(screen.getByRole('img', { name: /K 7 M 2/ })).toBeInTheDocument();
@@ -268,18 +286,18 @@ describe('venda rápida: registrar', () => {
     rotasPost['/pedidos'] = () => erroHttp(400, 'Produto inválido para o pedido.') as never;
     await abrir();
     mais('Oreo');
-    fireEvent.click(screen.getByRole('button', { name: /Registrar venda e gerar código/ }));
+    registrarVenda();
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Produto inválido para o pedido.'));
     expect(screen.queryByText('Venda registrada!')).not.toBeInTheDocument();
     expect(corpos('/fidelidade/codigos')).toEqual([]);
   });
 
-  it('Enviar pelo WhatsApp abre o texto curto com o código e o link do cartão', async () => {
+  it('Enviar no WhatsApp abre o texto curto com o código e o link do cartão', async () => {
     const abrirJanela = vi.spyOn(window, 'open').mockReturnValue(null);
     await abrir();
     mais('Oreo');
-    fireEvent.click(screen.getByRole('button', { name: /Registrar venda e gerar código/ }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Enviar pelo WhatsApp' }));
+    registrarVenda();
+    fireEvent.click(await screen.findByRole('button', { name: 'Enviar no WhatsApp' }));
     const url = String(abrirJanela.mock.calls[0][0]);
     const texto = decodeURIComponent(url.split('text=')[1]);
     expect(texto).toContain('*K7M2*');
@@ -290,40 +308,31 @@ describe('venda rápida: registrar', () => {
 });
 
 describe('venda rápida: impressão térmica do código', () => {
-  it('renderiza etiqueta 58 mm no portal e aciona window.print() quando nenhuma impressora está conectada', async () => {
+  it('renderiza a etiqueta 58 mm; sem impressora conectada, Imprimir avisa e leva a Ferramentas', async () => {
     const printSpy = vi.spyOn(window, 'print').mockImplementation(() => undefined);
     await abrir();
     mais('Oreo');
-    fireEvent.click(screen.getByRole('button', { name: /Registrar venda e gerar código/ }));
+    registrarVenda();
     await screen.findByText('Venda registrada!');
 
     const etiqueta = document.body.querySelector('.etiqueta-codigo-termica');
     expect(etiqueta).not.toBeNull();
     expect(etiqueta?.textContent).toContain('K 7 M 2');
-    expect(etiqueta?.querySelector('svg')).not.toBeNull();
+    expect(screen.queryByRole('button', { name: /Conectar/ })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Imprimir código' }));
-    await waitFor(() => expect(printSpy).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole('button', { name: 'Imprimir' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Nenhuma impressora conectada/);
+    expect(screen.getByRole('link', { name: /Ferramentas/ })).toHaveAttribute('href', '/ferramentas');
+    expect(printSpy).not.toHaveBeenCalled();
   });
 
-  it('mostra erro explícito se navegador não suporta Bluetooth e sugere imprimir pelo navegador', async () => {
-    await abrir();
-    mais('Oreo');
-    fireEvent.click(screen.getByRole('button', { name: /Registrar venda e gerar código/ }));
-    await screen.findByText('Venda registrada!');
-
-    fireEvent.click(screen.getByRole('button', { name: 'Conectar Bluetooth' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(/não suporta Bluetooth/i);
-  });
-
-  it('conecta impressora Bluetooth, imprime direto sem window.print() e permite desconectar', async () => {
+  it('com impressora Bluetooth conectada (em Ferramentas), Imprimir manda direto sem window.print()', async () => {
     const printSpy = vi.spyOn(window, 'print').mockImplementation(() => undefined);
     const writeValueWithoutResponse = vi.fn(async () => undefined);
-    const disconnect = vi.fn();
     const gatt = {
       connected: true,
       connect: vi.fn(),
-      disconnect,
+      disconnect: vi.fn(),
       getPrimaryService: vi.fn(async (uuid: string) => {
         if (uuid !== SERVICOS_BLE_IMPRESSORA[0]) throw new Error('Serviço ausente');
         return {
@@ -342,22 +351,65 @@ describe('venda rápida: impressão térmica do código', () => {
         removeEventListener: vi.fn(),
       })),
     });
+    await conectarImpressoraBluetooth();
 
     await abrir();
     mais('Oreo');
-    fireEvent.click(screen.getByRole('button', { name: /Registrar venda e gerar código/ }));
+    registrarVenda();
     await screen.findByText('Venda registrada!');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Conectar Bluetooth' }));
-    expect(await screen.findByText(/Impressora conectada: Termica 58mm/)).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Imprimir código' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Imprimir' }));
     expect(await screen.findByRole('status')).toHaveTextContent(/enviado para a impressora Bluetooth/i);
     expect(writeValueWithoutResponse).toHaveBeenCalled();
     expect(printSpy).not.toHaveBeenCalled();
+  });
+});
 
-    fireEvent.click(screen.getByRole('button', { name: 'Desconectar' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Conectar Bluetooth' })).toBeInTheDocument());
-    expect(disconnect).toHaveBeenCalledTimes(1);
+describe('venda rápida: barra fixa, canal Balcão e atalhos', () => {
+  it('a barra fixa com unidades, total e Registrar só aparece com itens', async () => {
+    await abrir();
+    expect(screen.queryByRole('region', { name: 'Resumo da venda' })).not.toBeInTheDocument();
+    mais('Ninho');
+    mais('Ninho');
+    mais('Oreo');
+    const barra = screen.getByRole('region', { name: 'Resumo da venda' });
+    expect(barra).toHaveTextContent('3 un');
+    expect(barra).toHaveTextContent('R$ 18,00');
+    expect(barra).toHaveClass('fixed');
+    expect(barra).toContainElement(screen.getByRole('button', { name: 'Registrar' }));
+  });
+
+  it('Mudar preço recolhe o bloco; com preço alterado ele fica aberto com o selo', async () => {
+    await abrir();
+    mais('Ninho');
+    expect(screen.queryByLabelText(/Preço de Ninho/)).not.toBeInTheDocument();
+    mudarPreco();
+    expect(screen.getByLabelText(/Preço de Ninho/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Fechar preço' }));
+    expect(screen.queryByLabelText(/Preço de Ninho/)).not.toBeInTheDocument();
+    mudarPreco();
+    fireEvent.change(screen.getByLabelText(/Preço de Ninho/), { target: { value: '5,00' } });
+    expect(screen.getByText('Preço alterado')).toBeInTheDocument();
+    expect(screen.getByLabelText(/Preço de Ninho/)).toBeInTheDocument();
+  });
+
+  it('Balcão vem primeiro, usa o preço de tabela, não pede nº da 99 e manda canal balcao', async () => {
+    await abrir();
+    const canais = screen.getAllByRole('radio').slice(0, 3).map((r) => r.textContent);
+    expect(canais).toEqual(['Balcão', 'WhatsApp', '99Food']);
+    mais('Ninho');
+    fireEvent.click(screen.getByRole('radio', { name: 'Balcão' }));
+    expect(screen.getByTestId('total-venda')).toHaveTextContent('R$ 6,00');
+    expect(screen.queryByPlaceholderText(/Nº do pedido na 99/)).not.toBeInTheDocument();
+    registrarVenda();
+    await screen.findByText('Venda registrada!');
+    expect(corpos('/pedidos')).toEqual([
+      { canal: 'balcao', tipo_entrega: 'retirada', itens: [{ product_id: 1, quantidade: 1 }] },
+    ]);
+  });
+
+  it('tem o link discreto para entregar prêmio de fidelidade', async () => {
+    await abrir();
+    expect(screen.getByRole('link', { name: /Entregar prêmio de fidelidade/ })).toHaveAttribute('href', '/fidelidade-painel?aba=premio');
   });
 });

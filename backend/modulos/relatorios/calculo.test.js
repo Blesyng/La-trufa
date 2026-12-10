@@ -55,6 +55,42 @@ describe('calculo dos relatórios (puro)', () => {
   });
 });
 
+describe('balcão e lucro do mês (puro)', () => {
+  const cfg = c.configDe({ taxa_pagamento_bp: 300, entrega_propria_centavos: 500, comissao_99_bp: 2000 });
+  const itens = [{ nome: 'A', quantidade: 1, total_centavos: 1000, custo_total_centavos: 100 }];
+  const ped = (canal, cartao) => ({ canal, total_centavos: 1000, custo_total_centavos: 100, cartao_centavos: cartao, itens });
+
+  it('balcão e loja formam o canal Balcão: sem entrega própria nem taxa da 99; cartão 3% como as vendas diretas', () => {
+    const g = c.calcularCanais([ped('balcao', 1000), ped('loja', 0), ped('whatsapp', 0), ped('ifood', 0)], cfg, { mensalidade99Centavos: 0 });
+    assert.equal(g.balcao.pedidos, 2);
+    assert.equal(g.balcao.taxa_cartao_centavos, 30);
+    assert.equal(g.balcao.entrega_propria_centavos, 0);
+    assert.equal(g.balcao.taxas_99_centavos, 0);
+    assert.equal(g.balcao.lucro_liquido_centavos, 2000 - 200 - 30);
+    assert.equal(g.whatsapp.entrega_propria_centavos, 500);
+    assert.equal(g.outros.pedidos, 1);
+  });
+
+  it('vendasDiretas soma WhatsApp + Balcão (950 + 900 = 1850 em 2 un. => 925 por un.)', () => {
+    const g = c.calcularCanais([ped('balcao', 0), ped('whatsapp', 0)], cfg, { mensalidade99Centavos: 0 });
+    // balcão: 1000 - 100 = 900; whatsapp: 1000 - 100 - 500 = 400 => 1300 em 2 un. = 650
+    assert.deepEqual(c.vendasDiretas(g), { unidades: 2, lucro_liquido_centavos: 1300, lucro_por_unidade_centavos: 650 });
+  });
+
+  it('resumoDoMes: utensílios e contas descontam; ingredientes só informam', () => {
+    const total = {
+      pedidos: 2, faturamento_centavos: 10000, custo_producao_centavos: 3000, taxas_99_centavos: 0,
+      taxa_cartao_centavos: 100, entrega_propria_centavos: 500, mensalidade_99_centavos: 0, horas_minutos: 60,
+    };
+    const r = c.resumoDoMes(total, { ingredientes: 2000, utensilios: 500, contas: 300 });
+    assert.equal(r.taxas_centavos, 600);
+    assert.equal(r.gastos_extras_centavos, 800);
+    assert.equal(r.custos_centavos, 3000 + 600 + 800);
+    assert.equal(r.lucro_centavos, 10000 - 4400); // 5600
+    assert.equal(r.compras_insumos_centavos, 2000);
+  });
+});
+
 describe('ehCompraDeInsumo', () => {
   it('ingrediente/embalagem sim; utensílio e outros não', () => {
     const { ehCompraDeInsumo } = require('./calculo');

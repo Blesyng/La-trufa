@@ -8,29 +8,29 @@ import { fraseDoVeredito } from './veredito';
 const base = (parcial: Partial<Veredito>): Veredito => ({ ...VEREDITO_WHATSAPP_GANHA, ...parcial });
 
 describe('frase do veredito', () => {
-  it('WhatsApp ganha: mostra o lucro nos dois canais e o preço para empatar', () => {
+  it('Vendas diretas ganham: mostra o lucro nos dois canais e o preço para empatar', () => {
     const f = fraseDoVeredito(VEREDITO_WHATSAPP_GANHA);
-    expect(f.texto).toBe('Na 99 você ganhou R$ 1,10 por dindin; no WhatsApp, R$ 2,40.');
+    expect(f.texto).toBe('Na 99 você ganhou R$ 1,10 por dindin; no WhatsApp e balcão, R$ 2,40.');
     expect(f.detalhe).toBe('Para empatar, o dindin na 99 precisaria custar R$ 8,27.');
     expect(f.tom).toBe('ruim');
   });
 
   it('lucro negativo na 99 vira "perdeu", nunca um número sem sentido', () => {
-    const f = fraseDoVeredito(base({ lucro_unidade_99_centavos: -668, lucro_unidade_whatsapp_centavos: 222 }));
-    expect(f.texto).toBe('Na 99 você perdeu R$ 6,68 por dindin; no WhatsApp, R$ 2,22.');
+    const f = fraseDoVeredito(base({ lucro_unidade_99_centavos: -668, lucro_unidade_diretas_centavos: 222 }));
+    expect(f.texto).toBe('Na 99 você perdeu R$ 6,68 por dindin; no WhatsApp e balcão, R$ 2,22.');
   });
 
   it('99 ganha: avisa que está compensando mais', () => {
-    const f = fraseDoVeredito(base({ tipo: '99_ganha', lucro_unidade_99_centavos: 300, lucro_unidade_whatsapp_centavos: 240, preco_empate_99_centavos: null }));
-    expect(f.texto).toBe('Na 99 você ganhou R$ 3,00 por dindin; no WhatsApp, R$ 2,40.');
+    const f = fraseDoVeredito(base({ tipo: '99_ganha', lucro_unidade_99_centavos: 300, lucro_unidade_diretas_centavos: 240, preco_empate_99_centavos: null }));
+    expect(f.texto).toBe('Na 99 você ganhou R$ 3,00 por dindin; no WhatsApp e balcão, R$ 2,40.');
     expect(f.detalhe).toMatch(/a 99 está compensando mais/);
     expect(f.tom).toBe('bom');
   });
 
   it('sem vendas em um dos canais ou nos dois', () => {
-    expect(fraseDoVeredito(base({ tipo: 'so_whatsapp', lucro_unidade_99_centavos: null })).texto).toBe('Neste período você só vendeu no WhatsApp: ganhou R$ 2,40 por dindin.');
-    expect(fraseDoVeredito(base({ tipo: 'so_99', lucro_unidade_whatsapp_centavos: null })).texto).toBe('Neste período você só vendeu pela 99: ganhou R$ 1,10 por dindin.');
-    expect(fraseDoVeredito(base({ tipo: 'sem_vendas', lucro_unidade_whatsapp_centavos: null, lucro_unidade_99_centavos: null })).texto).toBe(
+    expect(fraseDoVeredito(base({ tipo: 'so_diretas', lucro_unidade_99_centavos: null })).texto).toBe('Neste período você só vendeu no WhatsApp e no balcão: ganhou R$ 2,40 por dindin.');
+    expect(fraseDoVeredito(base({ tipo: 'so_99', lucro_unidade_diretas_centavos: null })).texto).toBe('Neste período você só vendeu pela 99: ganhou R$ 1,10 por dindin.');
+    expect(fraseDoVeredito(base({ tipo: 'sem_vendas', lucro_unidade_diretas_centavos: null, lucro_unidade_99_centavos: null })).texto).toBe(
       'Ainda não há vendas neste período para comparar.'
     );
   });
@@ -43,11 +43,16 @@ describe('frase do veredito', () => {
 describe('Relatórios', () => {
   it('mostra o veredito no topo, os cartões dos dois canais e a nota das taxas atuais', async () => {
     abrir('/relatorios', { 'GET /relatorios/canais': { status: 200, corpo: relatorio() } });
-    expect(await screen.findByTestId('veredito')).toHaveTextContent('Na 99 você ganhou R$ 1,10 por dindin; no WhatsApp, R$ 2,40.');
+    expect(await screen.findByTestId('veredito')).toHaveTextContent('Na 99 você ganhou R$ 1,10 por dindin; no WhatsApp e balcão, R$ 2,40.');
     expect(screen.getByTestId('veredito-detalhe')).toHaveTextContent('Para empatar, o dindin na 99 precisaria custar R$ 8,27.');
     const whatsapp = screen.getByRole('region', { name: 'WhatsApp' });
     expect(whatsapp).toHaveTextContent('R$ 144,00');
     expect(whatsapp).toHaveTextContent('Entrega própria');
+    // Balcão é canal próprio: sem entrega própria (e sem taxa da 99).
+    const balcao = screen.getByRole('region', { name: 'Balcão' });
+    expect(balcao).toHaveTextContent('R$ 90,00');
+    expect(balcao).toHaveTextContent('Taxa de cartão');
+    expect(balcao).not.toHaveTextContent('Entrega própria');
     const noventa = screen.getByRole('region', { name: '99Food' });
     expect(noventa).toHaveTextContent('Comissão e taxas da 99');
     expect(noventa).toHaveTextContent('R$ 44,00');
@@ -83,8 +88,8 @@ describe('Relatórios', () => {
   });
 
   it('sem vendas: mostra a frase de "sem vendas" e o simulador avisa que não há o que simular', async () => {
-    const vazio = { ...relatorio(base({ tipo: 'sem_vendas', lucro_unidade_whatsapp_centavos: null, lucro_unidade_99_centavos: null })),
-      canais: { whatsapp: canal(), '99food': canal() } };
+    const vazio = { ...relatorio(base({ tipo: 'sem_vendas', lucro_unidade_diretas_centavos: null, lucro_unidade_99_centavos: null })),
+      canais: { whatsapp: canal(), balcao: canal(), '99food': canal() } };
     abrir('/relatorios', { 'GET /relatorios/canais': { status: 200, corpo: vazio } });
     expect(await screen.findByTestId('veredito')).toHaveTextContent('Ainda não há vendas neste período para comparar.');
     expect(screen.getAllByText('Nenhuma venda neste canal no período.').length).toBeGreaterThan(0);

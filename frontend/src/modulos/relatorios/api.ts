@@ -17,6 +17,19 @@ export interface AlertaEstoque {
   minimo_base: number;
 }
 
+export interface EncomendaProxima {
+  id: number;
+  numero: number;
+  cliente: string;
+  quando: 'hoje' | 'amanha';
+  /** AAAA-MM-DD no calendário de São Paulo. */
+  dia: string;
+  /** HH:MM no horário de São Paulo. */
+  hora: string;
+  /** Ex.: "3x Ninho, 2x Oreo". */
+  resumo: string;
+}
+
 export interface InicioDados {
   hoje: string;
   mes: string;
@@ -25,6 +38,8 @@ export interface InicioDados {
   sabor_campeao: { nome: string; unidades: number } | null;
   fidelidade: { gerados: number; validados: number };
   alertas_estoque: AlertaEstoque[];
+  /** Encomendas não canceladas e não entregues para hoje e amanhã: total e até 5 mais próximas (sem valores). */
+  encomendas: { total: number; itens: EncomendaProxima[] };
   /** true para atendente: o servidor não manda lucro, custo nem horas. */
   restrito: boolean;
   lucro_liquido_mes_centavos?: number;
@@ -64,11 +79,11 @@ export interface CanalRelatorio {
   sabores: SaborCanal[];
 }
 
-export type TipoVeredito = 'sem_vendas' | 'so_whatsapp' | 'so_99' | 'whatsapp_ganha' | '99_ganha' | 'empate';
+export type TipoVeredito = 'sem_vendas' | 'so_diretas' | 'so_99' | 'diretas_ganha' | '99_ganha' | 'empate';
 
 export interface Veredito {
   tipo: TipoVeredito;
-  lucro_unidade_whatsapp_centavos: number | null;
+  lucro_unidade_diretas_centavos: number | null;
   lucro_unidade_99_centavos: number | null;
   diferenca_centavos: number | null;
   preco_medio_99_centavos: number | null;
@@ -88,7 +103,7 @@ export interface TaxasAtuais {
 export interface RelatorioCanais {
   de: string;
   ate: string;
-  canais: { whatsapp: CanalRelatorio; '99food': CanalRelatorio; outros?: CanalRelatorio };
+  canais: { whatsapp: CanalRelatorio; balcao: CanalRelatorio; '99food': CanalRelatorio; outros?: CanalRelatorio };
   total: { pedidos: number; unidades: number; faturamento_centavos: number; lucro_liquido_centavos: number };
   veredito: Veredito;
   taxas_atuais: TaxasAtuais;
@@ -117,8 +132,10 @@ export interface MesFinanceiro {
   faturamento_centavos: number;
   custo_producao_centavos: number;
   taxas_centavos: number;
-  /** Só o que entra no lucro (gastos extras + utensílios). */
+  /** Só o que entra no lucro (utensílios + contas da casa). */
   gastos_extras_centavos: number;
+  utensilios_centavos?: number;
+  contas_centavos?: number;
   /** Compras de ingredientes/embalagens: informativo, NÃO entra de novo no lucro. */
   compras_insumos_centavos?: number;
   custos_centavos: number;

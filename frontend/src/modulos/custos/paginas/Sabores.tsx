@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, Plus, Search } from 'lucide-react';
+import { AlertTriangle, Plus, Search, Snowflake } from 'lucide-react';
 import { BotaoPilula, CampoPilula, CartaoMarca, TituloMarca } from '../../../componentes/marca';
 import { SkeletonList } from '../../../components/ui/Skeleton';
 import { useCasca } from '../../casca/contextos';
@@ -118,7 +118,10 @@ const Sabores: React.FC = () => {
                               : 'border-border-subtle bg-background text-text-main'
                           }`}
                         >
-                          <span>{`🧊 ${p.saldo_unidades} no freezer`}</span>
+                          <span className="inline-flex items-center gap-1">
+                            <Snowflake size={14} aria-hidden="true" />
+                            {`${p.saldo_unidades} no freezer`}
+                          </span>
                           {estoqueBaixo && <span>· repor</span>}
                         </span>
                       </div>

@@ -171,7 +171,7 @@ const EstoqueDindin: React.FC<PropsEstoqueDindin> = ({ podeEscrever }) => {
           type="button"
           aria-pressed={!somenteBaixo}
           onClick={() => setSomenteBaixo(false)}
-          className={`min-h-11 rounded-pilula border-2 px-4 text-sm font-bold ${
+          className={`min-h-12 rounded-pilula border-2 px-4 text-sm font-bold ${
             !somenteBaixo ? 'border-vinho bg-vinho text-white' : 'border-coral-claro bg-surface text-text-main'
           }`}
         >
@@ -181,7 +181,7 @@ const EstoqueDindin: React.FC<PropsEstoqueDindin> = ({ podeEscrever }) => {
           type="button"
           aria-pressed={somenteBaixo}
           onClick={() => setSomenteBaixo(true)}
-          className={`min-h-11 rounded-pilula border-2 px-4 text-sm font-bold ${
+          className={`min-h-12 rounded-pilula border-2 px-4 text-sm font-bold ${
             somenteBaixo ? 'border-vinho bg-vinho text-white' : 'border-coral-claro bg-surface text-text-main'
           }`}
         >
@@ -239,7 +239,7 @@ const EstoqueDindin: React.FC<PropsEstoqueDindin> = ({ podeEscrever }) => {
                           type="button"
                           onClick={() => setModal({ tipo: 'producao', produto })}
                           aria-label={`+ Produzi ${produto.nome}`}
-                          className="flex min-h-11 items-center justify-center gap-1.5 rounded-pilula bg-vinho px-3 text-sm font-extrabold text-white shadow-marca"
+                          className="flex min-h-12 items-center justify-center gap-1.5 rounded-pilula bg-vinho px-3 text-sm font-extrabold text-white shadow-marca"
                         >
                           <Plus size={16} aria-hidden="true" />
                           <span>+ Produzi</span>
@@ -248,7 +248,7 @@ const EstoqueDindin: React.FC<PropsEstoqueDindin> = ({ podeEscrever }) => {
                           type="button"
                           onClick={() => setModal({ tipo: 'perda_ajuste', produto })}
                           aria-label={`- Perda / Ajuste ${produto.nome}`}
-                          className="flex min-h-11 items-center justify-center gap-1.5 rounded-pilula border-2 border-coral-claro bg-surface px-3 text-sm font-bold text-text-main"
+                          className="flex min-h-12 items-center justify-center gap-1.5 rounded-pilula border-2 border-coral-claro bg-surface px-3 text-sm font-bold text-text-main"
                         >
                           <Minus size={16} aria-hidden="true" />
                           <span>- Perda / Ajuste</span>
@@ -272,13 +272,13 @@ const EstoqueDindin: React.FC<PropsEstoqueDindin> = ({ podeEscrever }) => {
                                 setErroMinimo(null);
                               }}
                               aria-invalid={erroMinimo ? true : undefined}
-                              className="min-h-11 min-w-0 flex-1 rounded-pilula border-2 border-coral-claro bg-surface px-3 text-sm font-bold text-text-main focus:border-vinho outline-none"
+                              className="min-h-12 min-w-0 flex-1 rounded-pilula border-2 border-coral-claro bg-surface px-3 text-sm font-bold text-text-main focus:border-vinho outline-none"
                             />
                             <button
                               type="button"
                               disabled={salvandoMinimo}
                               onClick={() => void salvarMinimo(produto)}
-                              className="min-h-11 rounded-pilula bg-dourado px-4 text-xs font-extrabold text-tinta disabled:opacity-60"
+                              className="min-h-12 rounded-pilula bg-dourado px-4 text-xs font-extrabold text-tinta disabled:opacity-60"
                             >
                               {salvandoMinimo ? 'Salvando...' : 'Salvar mínimo'}
                             </button>
@@ -286,7 +286,7 @@ const EstoqueDindin: React.FC<PropsEstoqueDindin> = ({ podeEscrever }) => {
                               type="button"
                               disabled={salvandoMinimo}
                               onClick={() => setEditandoMinimoId(null)}
-                              className="min-h-11 rounded-pilula border-2 border-coral-claro bg-surface px-3 text-xs font-bold text-text-main"
+                              className="min-h-12 rounded-pilula border-2 border-coral-claro bg-surface px-3 text-xs font-bold text-text-main"
                             >
                               Cancelar
                             </button>
@@ -299,7 +299,7 @@ const EstoqueDindin: React.FC<PropsEstoqueDindin> = ({ podeEscrever }) => {
                           type="button"
                           onClick={() => abrirEditorMinimo(produto)}
                           aria-label={`Definir estoque mínimo de ${produto.nome}`}
-                          className="flex min-h-11 w-full items-center justify-center gap-2 rounded-pilula border border-border-subtle bg-background px-3 text-xs font-bold text-text-muted"
+                          className="flex min-h-12 w-full items-center justify-center gap-2 rounded-pilula border border-border-subtle bg-background px-3 text-xs font-bold text-text-muted"
                         >
                           <SlidersHorizontal size={14} aria-hidden="true" />
                           <span>
@@ -419,7 +419,7 @@ const FormularioProducao: React.FC<{
                 setQuantidade(n);
                 setErro(null);
               }}
-              className={`min-h-11 rounded-pilula border-2 px-3.5 text-xs font-bold ${
+              className={`min-h-12 rounded-pilula border-2 px-3.5 text-xs font-bold ${
                 quantidade === n ? 'border-vinho bg-vinho text-white' : 'border-coral-claro bg-surface text-text-main'
               }`}
             >
@@ -448,7 +448,7 @@ const FormularioProducao: React.FC<{
       </div>
 
       <div className="space-y-2 rounded-card border-2 border-coral-claro bg-background p-4">
-        <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm font-extrabold text-text-main">
+        <label className="flex min-h-12 cursor-pointer items-center gap-3 text-sm font-extrabold text-text-main">
           <input
             type="checkbox"
             checked={temReceita ? baixarInsumos : false}
@@ -585,7 +585,7 @@ const FormularioPerdaAjuste: React.FC<{
             {([['reducao', 'Reduzir (-)'], ['acrescimo', 'Acrescentar (+)']] as const).map(([valor, rotulo]) => (
               <label
                 key={valor}
-                className={`flex min-h-11 cursor-pointer items-center justify-center rounded-pilula border-2 px-3 text-center text-sm font-bold ${
+                className={`flex min-h-12 cursor-pointer items-center justify-center rounded-pilula border-2 px-3 text-center text-sm font-bold ${
                   sentido === valor ? 'border-vinho bg-vinho text-white' : 'border-coral-claro bg-surface text-text-main'
                 }`}
               >

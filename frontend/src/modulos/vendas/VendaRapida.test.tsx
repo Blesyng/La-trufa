@@ -63,8 +63,8 @@ const mais = (nome: string) => fireEvent.click(screen.getByRole('button', { name
 describe('venda rápida: grade, estoque e preço editável', () => {
   it('exibe badge discreta de saldo do freezer apenas quando saldo_unidades > 0', async () => {
     await abrir();
-    expect(screen.getByText('🧊 12 un')).toBeInTheDocument();
-    expect(screen.queryByText('🧊 0 un')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('12 unidades no freezer')).toBeInTheDocument();
+    expect(screen.queryByLabelText('0 unidades no freezer')).not.toBeInTheDocument();
   });
 
   it('soma sabores e quantidades e mantém o botão desligado sem itens', async () => {
@@ -163,6 +163,29 @@ describe('venda rápida: grade, estoque e preço editável', () => {
 });
 
 describe('venda rápida: registrar', () => {
+  it('na 99Food só manda preco_praticado quando o preço editado difere do preço do canal', async () => {
+    rotasPost['/pedidos'] = () => ({ data: { id: 78, numero: 13, total_centavos: 800 } });
+    await abrir();
+    mais('Ninho');
+    fireEvent.click(screen.getByRole('radio', { name: '99Food' }));
+    fireEvent.change(screen.getByLabelText(/Preço de Ninho/), { target: { value: '8,00' } });
+    fireEvent.click(screen.getByRole('button', { name: /Registrar venda e gerar código/ }));
+    expect(await screen.findByText('Venda registrada!')).toBeInTheDocument();
+    expect(corpos('/pedidos')[0]).toMatchObject({ itens: [{ product_id: 1, quantidade: 1, preco_praticado: '8,00' }] });
+  });
+
+  it('recusa preço zero ou acima de R$ 10.000,00 com mensagem clara', async () => {
+    await abrir();
+    mais('Ninho');
+    fireEvent.change(screen.getByLabelText(/Preço de Ninho/), { target: { value: '0' } });
+    fireEvent.click(screen.getByRole('button', { name: /Registrar venda e gerar código/ }));
+    expect(screen.getByText(/precisa ser maior que zero/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/Preço de Ninho/), { target: { value: '10000,01' } });
+    fireEvent.click(screen.getByRole('button', { name: /Registrar venda e gerar código/ }));
+    expect(screen.getByText(/passa do máximo de R\$ 10\.000,00/)).toBeInTheDocument();
+    expect(corpos('/pedidos')).toEqual([]);
+  });
+
   it('99Food: manda canal, preço praticado e nº do pedido; paga e entrega; mostra o código grande', async () => {
     rotasPost['/pedidos'] = () => ({ data: { id: 77, numero: 12, total_centavos: 1350 } });
     await abrir();
@@ -180,7 +203,7 @@ describe('venda rápida: registrar', () => {
         tipo_entrega: 'retirada',
         codigo_externo: '99-555',
         itens: [
-          { product_id: 1, quantidade: 1, preco_praticado: '7,50' },
+          { product_id: 1, quantidade: 1 },
           { product_id: 2, quantidade: 1 },
         ],
       },

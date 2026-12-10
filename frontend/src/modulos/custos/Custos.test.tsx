@@ -97,15 +97,15 @@ describe('Sabores (lista de produtos)', () => {
     });
 
     const normal = await screen.findByRole('link', { name: 'Abrir ficha de Dindin de Ninho' });
-    expect(within(normal).getByText('🧊 12 no freezer')).toBeInTheDocument();
+    expect(within(normal).getByText('12 no freezer')).toBeInTheDocument();
     expect(within(normal).queryByText(/repor/i)).not.toBeInTheDocument();
 
     const alertaCard = screen.getByRole('link', { name: 'Abrir ficha de Dindin de Paçoca' });
-    expect(within(alertaCard).getByText('🧊 3 no freezer')).toBeInTheDocument();
+    expect(within(alertaCard).getByText('3 no freezer')).toBeInTheDocument();
     expect(within(alertaCard).getByText(/repor/i)).toBeInTheDocument();
 
     const zeroSemMinimo = screen.getByRole('link', { name: 'Abrir ficha de Dindin de Uva' });
-    expect(within(zeroSemMinimo).getByText('🧊 0 no freezer')).toBeInTheDocument();
+    expect(within(zeroSemMinimo).getByText('0 no freezer')).toBeInTheDocument();
     expect(within(zeroSemMinimo).queryByText(/repor/i)).not.toBeInTheDocument();
   });
 });
@@ -317,7 +317,7 @@ describe('Ficha do produto', () => {
       ...roteiro,
       'PATCH /produtos/7': { status: 200, corpo: { ...PRODUTO, estoque_minimo: 15 } },
     });
-    expect(await screen.findByText('🧊 12 unidades no freezer')).toBeInTheDocument();
+    expect(await screen.findByText('12 unidades no freezer')).toBeInTheDocument();
     const campoMinimo = screen.getByLabelText('Estoque mínimo no freezer');
     expect(campoMinimo).toHaveValue('5');
 

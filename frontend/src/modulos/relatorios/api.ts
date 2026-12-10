@@ -117,9 +117,10 @@ export interface MesFinanceiro {
   faturamento_centavos: number;
   custo_producao_centavos: number;
   taxas_centavos: number;
+  /** Só o que entra no lucro (gastos extras + utensílios). */
   gastos_extras_centavos: number;
-  gastos_insumos_centavos?: number;
-  gastos_outros_centavos?: number;
+  /** Compras de ingredientes/embalagens: informativo, NÃO entra de novo no lucro. */
+  compras_insumos_centavos?: number;
   custos_centavos: number;
   lucro_centavos: number;
 }

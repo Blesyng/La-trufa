@@ -26,6 +26,7 @@ describe('formatação da fidelidade', () => {
     expect(exibirWhatsapp('5511987654321')).toBe('(11) 98765-4321');
     expect(linkWhatsapp('5511987654321', 'Oi, Ana!')).toBe('https://wa.me/5511987654321?text=Oi%2C%20Ana!');
     expect(linkWhatsapp('11987654321')).toBe('https://wa.me/5511987654321');
+    expect(linkWhatsapp('')).toBeNull();
     expect(linkWhatsapp('55999998888')).toBe('https://wa.me/5555999998888');
   });
 

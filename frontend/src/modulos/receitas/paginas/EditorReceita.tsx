@@ -9,6 +9,7 @@ import { milesimosDeNumero, milesimosParaTexto } from '../../../utils/entradaNum
 import { useCasca } from '../../casca/contextos';
 import { AssistenteIA } from '../../ia/AssistenteIA';
 import type { SugestaoReceitaIA } from '../../ia/api';
+import { dentroDaLista, soSeVazio } from '../../ia/preenchimento';
 import { buscarConfig, CONFIG_PADRAO, type ConfigCustos } from '../../custos/api';
 import CampoSaborAutocomplete from '../../custos/componentes/CampoSaborAutocomplete';
 import { sugerirNomePorIngredientes } from '../../custos/sugestoesSabor';
@@ -98,6 +99,7 @@ const Formulario: React.FC<Carregado & { podeEscrever: boolean }> = ({ receita, 
   const [campos, setCampos] = useState<CamposReceita>(() => (receita ? camposDaReceita(receita) : camposVazios()));
   const [erros, setErros] = useState<ErrosReceita>({ linhas: {} });
   const [erroServidor, setErroServidor] = useState<string | null>(null);
+  const [categoriaTocada, setCategoriaTocada] = useState(false);
   const [avisoIA, setAvisoIA] = useState<string | null>(null);
   const [avisoSugestaoNome, setAvisoSugestaoNome] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
@@ -211,14 +213,15 @@ const Formulario: React.FC<Carregado & { podeEscrever: boolean }> = ({ receita, 
 
       return {
         ...atual,
-        nome: sugestao.nome.trim() !== '' ? sugestao.nome.trim() : atual.nome,
-        categoria: sugestao.categoria.trim() !== '' ? sugestao.categoria.trim() : atual.categoria,
+        // Só preenche o que a cliente ainda não digitou.
+        nome: soSeVazio(atual.nome, sugestao.nome),
+        categoria: categoriaTocada ? atual.categoria : (dentroDaLista(sugestao.categoria.trim(), CATEGORIAS) ?? atual.categoria),
         rendimento:
-          sugestao.rendimento_unidades !== null && sugestao.rendimento_unidades > 0
+          atual.rendimento.trim() === '' && sugestao.rendimento_unidades !== null && sugestao.rendimento_unidades > 0
             ? milesimosParaTexto(milesimosDeNumero(sugestao.rendimento_unidades))
             : atual.rendimento,
         tempoMinutos:
-          sugestao.tempo_minutos !== null && sugestao.tempo_minutos >= 0
+          atual.tempoMinutos.trim() === '' && sugestao.tempo_minutos !== null && sugestao.tempo_minutos >= 0
             ? String(Math.round(sugestao.tempo_minutos))
             : atual.tempoMinutos,
         ingredientes: ingredientesFinais,
@@ -304,7 +307,7 @@ const Formulario: React.FC<Carregado & { podeEscrever: boolean }> = ({ receita, 
               <button
                 type="button"
                 onClick={sugerirNomeDosIngredientes}
-                className="inline-flex min-h-11 items-center gap-1.5 rounded-pilula border border-dourado bg-background px-3.5 py-2 text-xs font-extrabold text-titulo hover:border-vinho"
+                className="inline-flex min-h-12 items-center gap-1.5 rounded-pilula border border-dourado bg-background px-3.5 py-2 text-xs font-extrabold text-titulo hover:border-vinho"
               >
                 <Sparkles size={15} aria-hidden="true" className="text-dourado" />
                 Sugerir nome pelos ingredientes
@@ -323,7 +326,10 @@ const Formulario: React.FC<Carregado & { podeEscrever: boolean }> = ({ receita, 
             id="receita-categoria"
             value={campos.categoria}
             disabled={!podeEscrever}
-            onChange={(e) => atualizar({ categoria: e.target.value })}
+            onChange={(e) => {
+              setCategoriaTocada(true);
+              atualizar({ categoria: e.target.value });
+            }}
             className="min-h-12 w-full rounded-pilula border-2 border-coral-claro bg-surface px-4 text-base text-text-main outline-none focus:border-vinho"
           >
             {CATEGORIAS.map((c) => (

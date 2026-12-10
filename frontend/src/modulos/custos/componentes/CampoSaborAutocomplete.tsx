@@ -105,7 +105,7 @@ const CampoSaborAutocomplete: React.FC<PropsCampoSaborAutocomplete> = ({
               role="option"
               aria-selected={false}
               onClick={() => selecionar(sabor)}
-              className="flex min-h-11 w-full items-center justify-between border-b border-border-subtle px-4 py-2 text-left text-sm font-bold text-text-main last:border-b-0 hover:bg-background"
+              className="flex min-h-12 w-full items-center justify-between border-b border-border-subtle px-4 py-2 text-left text-sm font-bold text-text-main last:border-b-0 hover:bg-background"
             >
               <span>{sabor}</span>
               <span className="text-xs font-semibold text-text-muted">Usar</span>
@@ -123,7 +123,7 @@ const CampoSaborAutocomplete: React.FC<PropsCampoSaborAutocomplete> = ({
                 key={sabor}
                 type="button"
                 onClick={() => selecionar(sabor)}
-                className="min-h-11 rounded-pilula border border-coral-claro bg-background px-3.5 py-2 text-xs font-extrabold text-titulo hover:border-vinho"
+                className="min-h-12 rounded-pilula border border-coral-claro bg-background px-3.5 py-2 text-xs font-extrabold text-titulo hover:border-vinho"
               >
                 {sabor}
               </button>

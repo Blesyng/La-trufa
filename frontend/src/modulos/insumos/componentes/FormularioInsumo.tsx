@@ -28,6 +28,7 @@ import { atualizarInsumo, criarInsumo, lancarEstoque, statusDoErro, type Insumo 
 import { BotaoPilula } from '../../../componentes/marca';
 import { CampoDinheiro } from '../../custos/componentes/Campos';
 import AssistenteIA from '../../ia/AssistenteIA';
+import { centavosDaSugestao, dentroDaLista, soSeVazio } from '../../ia/preenchimento';
 import { dataTexto } from '../../relatorios/periodo';
 import { MSG_NOME_EM_USO, mensagemDeFalhaAoSalvar } from '../mensagens';
 import { validarInsumo, type CampoErro, type CamposInsumo, type ErrosInsumo } from '../validacao';
@@ -110,6 +111,8 @@ const FormularioInsumo: React.FC<PropsFormulario> = ({ insumo, onSalvo, onCancel
   const [campos, setCampos] = useState<CamposInsumo>(() => camposIniciais(insumo));
   const [registrarFinanceiro, setRegistrarFinanceiro] = useState(false);
   const [financeiroTocado, setFinanceiroTocado] = useState(false);
+  const [tipoTocado, setTipoTocado] = useState(false);
+  const [unidadeTocada, setUnidadeTocada] = useState(false);
   const [dataCompra, setDataCompra] = useState(() => dataTexto(new Date()));
   const [valorCompraEditado, setValorCompraEditado] = useState<number | null>(null);
   const [erros, setErros] = useState<ErrosInsumo>({});
@@ -176,6 +179,7 @@ const FormularioInsumo: React.FC<PropsFormulario> = ({ insumo, onSalvo, onCancel
   };
 
   const trocarUnidadeEmbalagem = (nova: UnidadeEmbalagem) => {
+    setUnidadeTocada(true);
     if (familiaDaUnidade(nova) !== familia) {
       // Trocou a família (massa, volume ou unidades): o estoque mínimo não faz mais sentido. Limpa e avisa.
       setCampos((atuais) => ({
@@ -265,36 +269,42 @@ const FormularioInsumo: React.FC<PropsFormulario> = ({ insumo, onSalvo, onCancel
         <AssistenteIA
           tipo="insumo"
           aoAplicar={(sugestao) => {
+            // Só preenche o que a cliente ainda não digitou.
+            const tipoSugerido = dentroDaLista(sugestao.tipo, OPCOES_TIPO.map(([v]) => v));
+            const unidadeSugerida = dentroDaLista(sugestao.unidade, TODAS_UNIDADES);
+            const tipoFinal = tipoTocado || !tipoSugerido ? campos.tipo : tipoSugerido;
             const alergenosValidos = Array.isArray(sugestao.alergenos)
               ? ALERGENOS.map((a) => a.chave).filter((chave) => sugestao.alergenos.includes(chave))
               : [];
-            setCampos((atuais) => ({
-              ...atuais,
-              nome: sugestao.nome || atuais.nome,
-              tipo: sugestao.tipo,
-              quantidadeEmbalagem:
-                sugestao.quantidade_embalagem !== null && sugestao.quantidade_embalagem > 0
-                  ? milesimosParaTexto(milesimosDeNumero(sugestao.quantidade_embalagem))
-                  : atuais.quantidadeEmbalagem,
-              unidadeEmbalagem: sugestao.unidade,
-              unidadeEstoque: sugestao.unidade,
-              precoDigitos:
-                sugestao.preco_centavos !== null && sugestao.preco_centavos >= 0
-                  ? String(sugestao.preco_centavos)
-                  : atuais.precoDigitos,
-              quantidadeAtual:
-                sugestao.estoque_inicial !== null && sugestao.estoque_inicial > 0
-                  ? milesimosParaTexto(milesimosDeNumero(sugestao.estoque_inicial))
-                  : atuais.quantidadeAtual,
-              alergenos:
-                sugestao.tipo === 'utensilio'
-                  ? []
-                  : alergenosValidos.length > 0
-                    ? alergenosValidos
-                    : atuais.alergenos,
-            }));
-            if (!financeiroTocado) {
-              setRegistrarFinanceiro(sugestao.tipo === 'utensilio');
+            const preco = centavosDaSugestao(sugestao.preco_centavos);
+            setCampos((atuais) => {
+              const embalagemVazia = atuais.quantidadeEmbalagem.trim() === '';
+              const usarUnidade = unidadeSugerida !== null && embalagemVazia && !unidadeTocada;
+              return {
+                ...atuais,
+                nome: soSeVazio(atuais.nome, sugestao.nome),
+                tipo: tipoFinal,
+                quantidadeEmbalagem:
+                  embalagemVazia && sugestao.quantidade_embalagem !== null && sugestao.quantidade_embalagem > 0
+                    ? milesimosParaTexto(milesimosDeNumero(sugestao.quantidade_embalagem))
+                    : atuais.quantidadeEmbalagem,
+                unidadeEmbalagem: usarUnidade ? unidadeSugerida : atuais.unidadeEmbalagem,
+                unidadeEstoque: usarUnidade ? unidadeSugerida : atuais.unidadeEstoque,
+                precoDigitos: atuais.precoDigitos === '' && preco !== null ? String(preco) : atuais.precoDigitos,
+                quantidadeAtual:
+                  atuais.quantidadeAtual.trim() === '' && sugestao.estoque_inicial !== null && sugestao.estoque_inicial > 0
+                    ? milesimosParaTexto(milesimosDeNumero(sugestao.estoque_inicial))
+                    : atuais.quantidadeAtual,
+                alergenos:
+                  tipoFinal === 'utensilio'
+                    ? []
+                    : atuais.alergenos.length === 0 && alergenosValidos.length > 0
+                      ? alergenosValidos
+                      : atuais.alergenos,
+              };
+            });
+            if (!financeiroTocado && tipoFinal !== campos.tipo) {
+              setRegistrarFinanceiro(tipoFinal === 'utensilio');
             }
             setValorCompraEditado(null);
             setErros({});
@@ -318,7 +328,10 @@ const FormularioInsumo: React.FC<PropsFormulario> = ({ insumo, onSalvo, onCancel
                 name="insumo-tipo"
                 value={valor}
                 checked={campos.tipo === valor}
-                onChange={() => trocarTipo(valor)}
+                onChange={() => {
+                  setTipoTocado(true);
+                  trocarTipo(valor);
+                }}
                 className="sr-only"
               />
               {rotulo}
@@ -436,7 +449,7 @@ const FormularioInsumo: React.FC<PropsFormulario> = ({ insumo, onSalvo, onCancel
             {ALERGENOS.map((alergeno) => (
               <label
                 key={alergeno.chave}
-                className="flex items-center gap-3 min-h-11 px-3 rounded-button border border-border-subtle text-sm font-bold text-text-main"
+                className="flex items-center gap-3 min-h-12 px-3 rounded-button border border-border-subtle text-sm font-bold text-text-main"
               >
                 <input
                   type="checkbox"
@@ -513,7 +526,7 @@ const FormularioInsumo: React.FC<PropsFormulario> = ({ insumo, onSalvo, onCancel
 
       {!edicao && (
         <fieldset className="space-y-3 rounded-card border-2 border-coral-claro bg-background p-4">
-          <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm font-extrabold text-text-main">
+          <label className="flex min-h-12 cursor-pointer items-center gap-3 text-sm font-extrabold text-text-main">
             <input
               type="checkbox"
               checked={registrarFinanceiro}

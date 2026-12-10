@@ -31,7 +31,7 @@ export interface ProdutoCardapio {
   categoria: string;
   preco_centavos: number;
   foto: string | null;
-  saldo_unidades: number;
+  disponivel_agora: boolean;
 }
 
 export interface CardapioPublico {

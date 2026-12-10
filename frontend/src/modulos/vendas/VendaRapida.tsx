@@ -19,6 +19,7 @@ import {
   formatarDiaMes,
   formatarReais,
   precoDaVenda,
+  erroDoPrecoDigitado,
   precoNoCanal,
   ROTULO_CANAL,
   ROTULO_FORMA,
@@ -101,13 +102,12 @@ const VendaRapida: React.FC = () => {
 
   const registrar = async () => {
     setErro('');
-    const precoInvalido = escolhidos.find((p) => {
-      const texto = precos[p.id];
-      return texto !== undefined && texto.trim() !== '' && textoParaCentavos(texto) === null;
-    });
-    if (precoInvalido) {
-      setErro(`Preço inválido em ${precoInvalido.nome}: use um valor como 5,00.`);
-      return;
+    for (const p of escolhidos) {
+      const mensagem = erroDoPrecoDigitado(precos[p.id], p.nome);
+      if (mensagem) {
+        setErro(mensagem);
+        return;
+      }
     }
 
     setSalvando(true);
@@ -115,8 +115,8 @@ const VendaRapida: React.FC = () => {
       const itens = escolhidos.map((p) => {
         const item = { product_id: p.id, quantidade: quantidades[p.id] };
         const preco = precoDaVenda(p, canal, precos[p.id]);
-        // Manda preco_praticado sempre que o preço final diferir do preço cadastrado do sabor.
-        return preco === p.preco_centavos
+        // Manda preco_praticado só quando o preço final difere do preço do canal escolhido.
+        return preco === precoNoCanal(p, canal)
           ? item
           : { ...item, preco_praticado: centavosParaTexto(preco) };
       });
@@ -196,7 +196,7 @@ const VendaRapida: React.FC = () => {
                           type="button"
                           onClick={() => restaurarPreco(p.id)}
                           aria-label={`Restaurar preço de ${p.nome}`}
-                          className="inline-flex min-h-11 items-center gap-1 rounded-pilula border border-border-subtle bg-surface px-3 text-xs font-bold text-titulo"
+                          className="inline-flex min-h-12 items-center gap-1 rounded-pilula border border-border-subtle bg-surface px-3 text-xs font-bold text-titulo"
                         >
                           <RotateCcw size={14} aria-hidden="true" />
                           Restaurar
@@ -217,7 +217,7 @@ const VendaRapida: React.FC = () => {
                       value={textoAtual ?? centavosParaTexto(padraoCanal)}
                       onChange={(e) => alterarPreco(p.id, e.target.value)}
                       aria-invalid={invalido || undefined}
-                      className="min-h-11 min-w-0 flex-1 bg-transparent text-base font-semibold text-text-main outline-none placeholder:text-text-muted"
+                      className="min-h-12 min-w-0 flex-1 bg-transparent text-base font-semibold text-text-main outline-none placeholder:text-text-muted"
                     />
                     <span className="shrink-0 text-sm font-bold text-titulo">
                       {formatarReais(precoFinal * quantidades[p.id])}
@@ -390,7 +390,7 @@ const SucessoVenda: React.FC<SucessoProps> = ({ resultado, onNova }) => {
                 <button
                   type="button"
                   onClick={impressora.desconectar}
-                  className="inline-flex min-h-11 items-center gap-1.5 rounded-pilula border border-coral-claro bg-surface px-3 text-xs font-bold text-titulo"
+                  className="inline-flex min-h-12 items-center gap-1.5 rounded-pilula border border-coral-claro bg-surface px-3 text-xs font-bold text-titulo"
                 >
                   <Unplug size={15} aria-hidden="true" />
                   Desconectar
@@ -406,7 +406,7 @@ const SucessoVenda: React.FC<SucessoProps> = ({ resultado, onNova }) => {
                     setAvisoImpressao('');
                     void impressora.conectarBluetooth();
                   }}
-                  className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-pilula border border-coral-claro bg-surface px-3 text-xs font-bold text-titulo disabled:opacity-60"
+                  className="inline-flex min-h-12 items-center justify-center gap-1.5 rounded-pilula border border-coral-claro bg-surface px-3 text-xs font-bold text-titulo disabled:opacity-60"
                 >
                   <Bluetooth size={16} aria-hidden="true" />
                   {impressora.conectando && impressora.estado.tipo === 'bluetooth' ? 'Conectando…' : 'Conectar Bluetooth'}
@@ -419,7 +419,7 @@ const SucessoVenda: React.FC<SucessoProps> = ({ resultado, onNova }) => {
                     setAvisoImpressao('');
                     void impressora.conectarSerial();
                   }}
-                  className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-pilula border border-coral-claro bg-surface px-3 text-xs font-bold text-titulo disabled:opacity-60"
+                  className="inline-flex min-h-12 items-center justify-center gap-1.5 rounded-pilula border border-coral-claro bg-surface px-3 text-xs font-bold text-titulo disabled:opacity-60"
                 >
                   <Usb size={16} aria-hidden="true" />
                   {impressora.conectando && impressora.estado.tipo === 'serial' ? 'Conectando…' : 'Conectar USB'}

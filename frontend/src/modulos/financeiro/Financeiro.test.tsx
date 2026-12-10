@@ -17,8 +17,7 @@ const GASTO_ESTOQUE = {
 const LISTA = {
   mes: '2026-11',
   total_centavos: 12000,
-  total_insumos_centavos: 0,
-  total_outros_centavos: 12000,
+  total_compras_insumos_centavos: 0,
   itens: [GASTO],
 };
 
@@ -51,27 +50,29 @@ describe('Financeiro', () => {
       resumo: {
         ...FINANCEIRO.resumo,
         custo_producao_centavos: 25200,
-        gastos_extras_centavos: 20000,
-        gastos_insumos_centavos: 8000,
-        gastos_outros_centavos: 12000,
+        gastos_extras_centavos: 12000,
+        compras_insumos_centavos: 8000,
       },
     };
     const listaMista = {
       mes: '2026-11',
       total_centavos: 20000,
-      total_insumos_centavos: 8000,
-      total_outros_centavos: 12000,
+      total_compras_insumos_centavos: 8000,
       itens: [GASTO_ESTOQUE, GASTO],
     };
     abrir('/financeiro', {
       'GET /relatorios/financeiro': { status: 200, corpo: finComInsumos },
       'GET /financeiro/gastos': { status: 200, corpo: listaMista },
     });
-    expect(await screen.findByTestId('detalhamento-custos')).toHaveTextContent(
-      /compras de insumos\/utensílios R\$ 80,00 \+ gastos extras R\$ 120,00/
+    expect(await screen.findByTestId('detalhamento-custos')).toHaveTextContent(/gastos do mês \(utensílios, aluguel, etc\.\) R\$ 120,00/);
+    expect(screen.getByTestId('aviso-producao-compras')).toHaveTextContent(
+      'Não entram de novo no lucro: o custo delas já está no custo de produção das vendas.'
     );
-    expect(screen.getByTestId('aviso-producao-compras')).toBeInTheDocument();
-    expect(screen.getByText('Vindo do estoque')).toBeInTheDocument();
+    expect(screen.getByText('Vindo da Despensa')).toBeInTheDocument();
+    // Gasto vindo da Despensa não pode ser editado nem excluído (o servidor responde 409).
+    expect(screen.queryByRole('button', { name: 'Editar Reposição: Leite condensado' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Excluir Reposição: Leite condensado' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Editar Aluguel do espaço' })).toBeInTheDocument();
     expect(screen.getByTestId('subtotal-insumos')).toHaveTextContent('R$ 80,00');
     expect(screen.getByTestId('subtotal-extras')).toHaveTextContent('R$ 120,00');
     expect(screen.getByTestId('total-lancamentos')).toHaveTextContent('R$ 200,00');

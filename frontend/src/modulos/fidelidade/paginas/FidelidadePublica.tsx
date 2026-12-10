@@ -799,7 +799,7 @@ function AbaCardapio({
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <h3 className="text-base font-extrabold leading-snug text-titulo">{produto.nome}</h3>
-                          {produto.saldo_unidades > 0 && (
+                          {produto.disponivel_agora && (
                             <span className="inline-flex items-center gap-1 rounded-pilula bg-dourado px-2.5 py-0.5 text-[11px] font-extrabold text-tinta">
                               <CircleCheck aria-hidden="true" size={12} />
                               Disponível agora
@@ -820,7 +820,7 @@ function AbaCardapio({
                           onClick={() => aoAlterarQuantidade(produto.id, -1)}
                           disabled={qtd === 0}
                           aria-label={`Diminuir quantidade de ${produto.nome}`}
-                          className="flex min-h-11 min-w-11 items-center justify-center rounded-pilula border-2 border-coral-claro bg-background text-titulo disabled:opacity-40"
+                          className="flex min-h-12 min-w-12 items-center justify-center rounded-pilula border-2 border-coral-claro bg-background text-titulo disabled:opacity-40"
                         >
                           <Minus aria-hidden="true" size={18} />
                         </button>
@@ -835,7 +835,7 @@ function AbaCardapio({
                           type="button"
                           onClick={() => aoAlterarQuantidade(produto.id, 1)}
                           aria-label={`Adicionar ${produto.nome}`}
-                          className="flex min-h-11 min-w-11 items-center justify-center rounded-pilula bg-vinho text-white shadow-marca hover:bg-vinho-escuro"
+                          className="flex min-h-12 min-w-12 items-center justify-center rounded-pilula bg-vinho text-white shadow-marca hover:bg-vinho-escuro"
                         >
                           <Plus aria-hidden="true" size={18} />
                         </button>
@@ -861,7 +861,7 @@ function AbaCardapio({
             <button
               type="button"
               onClick={aoLimpar}
-              className="min-h-11 rounded-pilula border border-border-subtle px-3 text-xs font-bold text-text-muted hover:text-titulo"
+              className="min-h-12 rounded-pilula border border-border-subtle px-3 text-xs font-bold text-text-muted hover:text-titulo"
             >
               Limpar
             </button>
@@ -869,7 +869,7 @@ function AbaCardapio({
 
           {whatsappSeguro ? (
             <a
-              href={linkWhatsapp(whatsappSeguro, textoPedido)}
+              href={linkWhatsapp(whatsappSeguro, textoPedido) ?? undefined}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-pilula bg-vinho px-5 text-base font-bold text-white shadow-marca hover:bg-vinho-escuro"
@@ -1011,7 +1011,7 @@ function AbaComprasELoja({
 
           {whatsappSeguro && (
             <a
-              href={linkWhatsapp(whatsappSeguro, `Oi, ${nomeLoja}! Vim pelo Cartão Fidelidade 🍫`)}
+              href={linkWhatsapp(whatsappSeguro, `Oi, ${nomeLoja}! Vim pelo Cartão Fidelidade 🍫`) ?? undefined}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-pilula bg-vinho px-5 text-sm font-bold text-white shadow-marca hover:bg-vinho-escuro"

@@ -22,7 +22,7 @@ const respostaLoja: RespostaLojaPublica = {
       tipo_venda: 'pronta_entrega',
       antecedencia_horas: 0,
       foto: '/uploads/ninho.jpg',
-      saldo_unidades: 10,
+      disponivel_agora: true,
     },
     {
       id: 2,
@@ -33,7 +33,7 @@ const respostaLoja: RespostaLojaPublica = {
       tipo_venda: 'encomenda',
       antecedencia_horas: 24,
       foto: null,
-      saldo_unidades: 0,
+      disponivel_agora: false,
     },
   ],
   contato: {

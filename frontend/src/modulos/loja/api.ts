@@ -10,7 +10,7 @@ export interface ProdutoLoja {
   tipo_venda: string | null;
   antecedencia_horas: number;
   foto: string | null;
-  saldo_unidades: number;
+  disponivel_agora: boolean;
 }
 
 export interface RespostaLojaPublica {

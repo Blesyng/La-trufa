@@ -176,7 +176,7 @@ const ModalReposicao: React.FC<PropsModalReposicao> = ({ insumo, onSalvo, onCanc
               key={String(n)}
               type="button"
               onClick={() => aplicarMultiploEmbalagem(n)}
-              className="min-h-11 rounded-pilula border-2 border-coral-claro bg-surface px-3.5 text-xs font-bold text-text-main"
+              className="min-h-12 rounded-pilula border-2 border-coral-claro bg-surface px-3.5 text-xs font-bold text-text-main"
             >
               {String(n)} {n === 1n ? 'emb.' : 'embs.'}
             </button>
@@ -225,7 +225,7 @@ const ModalReposicao: React.FC<PropsModalReposicao> = ({ insumo, onSalvo, onCanc
       </fieldset>
 
       <fieldset className="space-y-3 rounded-card border-2 border-coral-claro bg-background p-4">
-        <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm font-extrabold text-text-main">
+        <label className="flex min-h-12 cursor-pointer items-center gap-3 text-sm font-extrabold text-text-main">
           <input
             type="checkbox"
             checked={registrarFinanceiro}

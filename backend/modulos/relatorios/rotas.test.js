@@ -355,12 +355,81 @@ describe('relatórios, financeiro (gastos) e backup', () => {
       assert.equal(mar.custo_producao_centavos, 1259);
       assert.equal(mar.taxas_centavos, 780 + 200 + 36 + 1500 + 3100);
       assert.equal(mar.gastos_extras_centavos, 5000);
+      assert.equal(mar.gastos_insumos_centavos, 0);
+      assert.equal(mar.gastos_outros_centavos, 5000);
       assert.equal(mar.custos_centavos, 1259 + 5616 + 5000);
       assert.equal(mar.lucro_centavos, 6200 - 11875);
       const fev = r.json.serie[1];
       assert.equal(fev.gastos_extras_centavos, 1000);
+      assert.equal(fev.gastos_insumos_centavos, 0);
+      assert.equal(fev.gastos_outros_centavos, 1000);
       assert.equal(fev.faturamento_centavos, 0);
       assert.equal(fev.taxas_centavos, 3100);
+    });
+
+    it('financeiro separa gastos_insumos_centavos e gastos_outros_centavos na série e no resumo, isolando lojas', async () => {
+      // Compra registrada pela despensa (utensílio -> categoria Utensílios, 4500 centavos) em 2026-04.
+      const compra = await chamar(base, 'POST', '/api/insumos', {
+        cookies: dona(),
+        corpo: {
+          nome: 'Balança digital',
+          tipo: 'utensilio',
+          embalagem: { quantidade: '1', unidade: 'un' },
+          preco: '45,00',
+          registrar_financeiro: true,
+          data_compra: '2026-04-05',
+        },
+      });
+      assert.equal(compra.status, 201, compra.texto);
+
+      // Gastos variados em 2026-04 na loja A:
+      // Insumos: 4500 (Utensílios) + 1200 (Insumos) + 800 (Ingredientes) + 550 (Embalagem) + 350 (utensilios) + 100 (UTENSÍLIOS) = 7500
+      // Outros:  2500 (Aluguel)
+      // Total:   10000
+      for (const item of [
+        { data: '2026-04-06', descricao: 'Açúcar', categoria: 'Insumos', valor_centavos: 1200 },
+        { data: '2026-04-07', descricao: 'Cacau', categoria: 'Ingredientes', valor_centavos: 800 },
+        { data: '2026-04-08', descricao: 'Fitas', categoria: 'Embalagem', valor_centavos: 550 },
+        { data: '2026-04-09', descricao: 'Colher', categoria: 'utensilios', valor_centavos: 350 },
+        { data: '2026-04-10', descricao: 'Espátula', categoria: 'UTENSÍLIOS', valor_centavos: 100 },
+        { data: '2026-04-11', descricao: 'Aluguel abril', categoria: 'Aluguel', valor_centavos: 2500 },
+      ]) {
+        const res = await g('POST', '', item);
+        assert.equal(res.status, 201, res.texto);
+      }
+
+      // Gasto na loja B no mesmo mês não pode interferir na loja A.
+      const gastoB = await g(
+        'POST',
+        '',
+        { data: '2026-04-10', descricao: 'Compra loja B', categoria: 'Insumos', valor_centavos: 99900 },
+        cookieDe(ids.donoB)
+      );
+      assert.equal(gastoB.status, 201);
+
+      const relA = await chamar(base, 'GET', '/api/relatorios/financeiro?mes=2026-04&meses=3', { cookies: dona() });
+      assert.equal(relA.status, 200, relA.texto);
+      assert.deepEqual(relA.json.serie.map((s) => s.mes), ['2026-02', '2026-03', '2026-04']);
+
+      const abr = relA.json.resumo;
+      assert.equal(abr.mes, '2026-04');
+      assert.equal(abr.gastos_extras_centavos, 10000);
+      assert.equal(abr.gastos_insumos_centavos, 7500);
+      assert.equal(abr.gastos_outros_centavos, 2500);
+      assert.equal(abr.gastos_insumos_centavos + abr.gastos_outros_centavos, abr.gastos_extras_centavos);
+
+      // Conferir que meses anteriores da série também expõem o breakdown exato.
+      const mar = relA.json.serie[1];
+      assert.equal(mar.gastos_extras_centavos, 5000);
+      assert.equal(mar.gastos_insumos_centavos, 0);
+      assert.equal(mar.gastos_outros_centavos, 5000);
+
+      // Loja B enxerga apenas os próprios gastos.
+      const relB = await chamar(base, 'GET', '/api/relatorios/financeiro?mes=2026-04&meses=1', { cookies: cookieDe(ids.donoB) });
+      assert.equal(relB.status, 200);
+      assert.equal(relB.json.resumo.gastos_extras_centavos, 99900);
+      assert.equal(relB.json.resumo.gastos_insumos_centavos, 99900);
+      assert.equal(relB.json.resumo.gastos_outros_centavos, 0);
     });
 
     it('financeiro valida mês e quantidade, e exige gestão', async () => {

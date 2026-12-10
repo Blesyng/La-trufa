@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Camera, MessageCircle } from 'lucide-react';
 import { BotaoPilula, CampoPilula, CartaoMarca, TituloMarca } from '../../../componentes/marca';
@@ -7,6 +7,8 @@ import { useConfirm } from '../../../context/ConfirmContextValue';
 import { useToast } from '../../../context/ToastContextValue';
 import { mensagemDeErro } from '../../../utils/apiError';
 import { useCasca } from '../../casca/contextos';
+import { AssistenteIA } from '../../ia/AssistenteIA';
+import type { SugestaoSaborIA } from '../../ia/api';
 import {
   buscarReceita,
   listarDespensa,
@@ -28,6 +30,7 @@ import {
 import { linkWhatsApp, textoOrcamento } from '../calculos';
 import { reduzirFoto } from '../foto';
 import { reais, reaisParaEnvio } from '../moeda';
+import CampoSaborAutocomplete from '../componentes/CampoSaborAutocomplete';
 import ComparacaoCanais from '../componentes/ComparacaoCanais';
 import Escalonar from '../componentes/Escalonar';
 import FotoSabor from '../componentes/FotoSabor';
@@ -63,7 +66,15 @@ const Ficha: React.FC<PropsFicha> = ({ produto, receita: receitaInicial, receita
   const confirmar = useConfirm();
   const { success, error } = useToast();
 
-  const [nome, setNome] = useState(produto?.nome ?? '');
+  const [nome, setNome] = useState(() => produto?.nome ?? receitaInicial?.nome ?? '');
+  const [nomeReceitaAnterior, setNomeReceitaAnterior] = useState<string | null>(
+    () => receitaInicial?.nome ?? produto?.receita_nome ?? null,
+  );
+  const [nomeEditadoManualmente, setNomeEditadoManualmente] = useState<boolean>(() => {
+    if (!produto) return false;
+    const nomeReceita = (produto.receita_nome ?? receitaInicial?.nome ?? '').trim();
+    return nomeReceita === '' || produto.nome.trim() !== nomeReceita;
+  });
   const [receitaId, setReceitaId] = useState<number | null>(produto?.receita_id ?? receitaInicial?.id ?? null);
   const [receita, setReceita] = useState<ReceitaDetalhe | null>(receitaInicial);
   const [foto, setFoto] = useState<string | null>(produto?.foto ?? null);
@@ -71,11 +82,19 @@ const Ficha: React.FC<PropsFicha> = ({ produto, receita: receitaInicial, receita
   const [precoWhatsapp, setPrecoWhatsapp] = useState(produto?.preco_centavos ?? 0);
   const [igual99, setIgual99] = useState(produto ? produto.preco_99food_centavos === null : true);
   const [preco99, setPreco99] = useState(produto?.preco_99food_efetivo_centavos ?? 0);
+  const [saldoUnidades, setSaldoUnidades] = useState(produto?.saldo_unidades ?? 0);
+  const [estoqueMinimoTexto, setEstoqueMinimoTexto] = useState(
+    () => (produto && produto.estoque_minimo > 0 ? String(produto.estoque_minimo) : ''),
+  );
+  const [estoqueMinimoMudou, setEstoqueMinimoMudou] = useState(false);
   const [ficha, setFicha] = useState<Ficha | null>(produto?.ficha ?? null);
   const [erroNome, setErroNome] = useState<string | undefined>();
   const [erroPreco, setErroPreco] = useState<string | undefined>();
+  const [erroEstoqueMinimo, setErroEstoqueMinimo] = useState<string | undefined>();
   const [erroGeral, setErroGeral] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
+
+  const sugestoesReceitas = useMemo(() => receitas.map((r) => r.nome), [receitas]);
 
   // Ficha ao vivo: simula no servidor (sem gravar) enquanto a Camila digita os preços.
   const preco99Enviado = igual99 ? null : preco99;
@@ -110,12 +129,69 @@ const Ficha: React.FC<PropsFicha> = ({ produto, receita: receitaInicial, receita
       setFicha(null);
       return;
     }
+    const podeAtualizarNome =
+      !nomeEditadoManualmente ||
+      nome.trim() === '' ||
+      (nomeReceitaAnterior !== null && nome.trim() === nomeReceitaAnterior.trim());
     const resumo = receitas.find((r) => r.id === id);
-    if (resumo && nome.trim() === '') setNome(resumo.nome);
+    if (resumo) {
+      if (podeAtualizarNome) {
+        setNome(resumo.nome);
+        setErroNome(undefined);
+        setNomeEditadoManualmente(false);
+      }
+      setNomeReceitaAnterior(resumo.nome);
+    }
     try {
-      setReceita(await buscarReceita(id));
+      const carregada = await buscarReceita(id);
+      setReceita(carregada);
+      if (!resumo) {
+        if (podeAtualizarNome) {
+          setNome(carregada.nome);
+          setErroNome(undefined);
+          setNomeEditadoManualmente(false);
+        }
+        setNomeReceitaAnterior(carregada.nome);
+      }
     } catch {
       error('Não foi possível carregar a receita.');
+    }
+  };
+
+  const aplicarSugestaoIA = (sugestao: SugestaoSaborIA) => {
+    const nomeSugerido = sugestao.nome.trim();
+    if (nomeSugerido !== '') {
+      setNome(nomeSugerido);
+      setErroNome(undefined);
+      setNomeEditadoManualmente(true);
+    }
+    if (sugestao.preco_whatsapp_centavos !== null && sugestao.preco_whatsapp_centavos > 0) {
+      setPrecoWhatsapp(sugestao.preco_whatsapp_centavos);
+      setErroPreco(undefined);
+    }
+    if (sugestao.preco_99_centavos !== null && sugestao.preco_99_centavos > 0) {
+      const mesmoQueWhats =
+        sugestao.preco_whatsapp_centavos !== null &&
+        sugestao.preco_99_centavos === sugestao.preco_whatsapp_centavos;
+      setIgual99(mesmoQueWhats);
+      setPreco99(sugestao.preco_99_centavos);
+    }
+    if (!produto && sugestao.receita_id !== null) {
+      const receitaCasada = receitas.find((r) => r.id === sugestao.receita_id);
+      if (receitaCasada) {
+        setReceitaId(receitaCasada.id);
+        setNomeReceitaAnterior(receitaCasada.nome);
+        if (nomeSugerido === '' && (!nomeEditadoManualmente || nome.trim() === '')) {
+          setNome(receitaCasada.nome);
+          setErroNome(undefined);
+          setNomeEditadoManualmente(false);
+        }
+        void buscarReceita(receitaCasada.id)
+          .then(setReceita)
+          .catch(() => {
+            error('Não foi possível carregar a receita.');
+          });
+      }
     }
   };
 
@@ -140,6 +216,17 @@ const Ficha: React.FC<PropsFicha> = ({ produto, receita: receitaInicial, receita
       setErroGeral('Escolha a receita deste sabor.');
       return;
     }
+    let estoqueMinimoValido: number | undefined;
+    if (estoqueMinimoMudou) {
+      const textoLimpo = estoqueMinimoTexto.trim();
+      const numeroEstoque = textoLimpo === '' ? 0 : Number(textoLimpo);
+      if (!Number.isSafeInteger(numeroEstoque) || numeroEstoque < 0 || numeroEstoque > 100000) {
+        setErroEstoqueMinimo('Use um número inteiro de 0 a 100000.');
+        return;
+      }
+      setErroEstoqueMinimo(undefined);
+      estoqueMinimoValido = numeroEstoque;
+    }
     setSalvando(true);
     try {
       const corpo = {
@@ -148,11 +235,14 @@ const Ficha: React.FC<PropsFicha> = ({ produto, receita: receitaInicial, receita
         preco: reaisParaEnvio(precoWhatsapp),
         preco_99food: preco99Enviado === null ? null : reaisParaEnvio(preco99Enviado),
         ...(fotoMudou ? { foto } : {}),
+        ...(estoqueMinimoValido !== undefined ? { estoque_minimo: estoqueMinimoValido } : {}),
       };
       if (produto) {
         const salvo = await atualizarProduto(produto.id, corpo);
         setFicha(salvo.ficha);
+        setSaldoUnidades(salvo.saldo_unidades);
         setFotoMudou(false);
+        setEstoqueMinimoMudou(false);
         success(`${salvo.nome} atualizado.`);
       } else {
         const criado = await criarProduto(corpo);
@@ -188,6 +278,8 @@ const Ficha: React.FC<PropsFicha> = ({ produto, receita: receitaInicial, receita
   };
 
   const partes = ficha?.partes ?? null;
+  const estoqueMinimoAtual = estoqueMinimoTexto.trim() === '' ? 0 : Number(estoqueMinimoTexto.trim());
+  const estoqueBaixoAtual = produto !== null && estoqueMinimoAtual > 0 && saldoUnidades <= estoqueMinimoAtual;
   const orcamento =
     receita && partes
       ? linkWhatsApp(
@@ -203,6 +295,8 @@ const Ficha: React.FC<PropsFicha> = ({ produto, receita: receitaInicial, receita
   return (
     <form onSubmit={salvar} noValidate className="space-y-5">
       {erroGeral && <p role="alert" className="rounded-card border-2 border-danger bg-surface p-3 text-sm font-bold text-text-main">{erroGeral}</p>}
+
+      {podeEscrever && <AssistenteIA tipo="sabor" aoAplicar={aplicarSugestaoIA} />}
 
       <CartaoMarca className="space-y-4">
         <div className="flex items-center gap-4">
@@ -221,18 +315,22 @@ const Ficha: React.FC<PropsFicha> = ({ produto, receita: receitaInicial, receita
             </label>
           )}
         </div>
-        <CampoPilula
+        <CampoSaborAutocomplete
           id="sabor-nome"
           rotulo="Nome do sabor"
-          rotuloVisivel
           placeholder="Ex.: Dindin de Ninho"
-          autoComplete="off"
-          value={nome}
+          valor={nome}
           disabled={!podeEscrever}
           erro={erroNome}
-          onChange={(e) => {
-            setNome(e.target.value);
+          sugestoesExtras={sugestoesReceitas}
+          onChange={(novoValor) => {
+            setNome(novoValor);
             setErroNome(undefined);
+            setNomeEditadoManualmente(novoValor.trim() !== '');
+          }}
+          onSelecionarSugestao={() => {
+            setErroNome(undefined);
+            setNomeEditadoManualmente(true);
           }}
         />
         <div className="space-y-1.5">
@@ -253,6 +351,36 @@ const Ficha: React.FC<PropsFicha> = ({ produto, receita: receitaInicial, receita
             )}
           </select>
         </div>
+        {produto && (
+          <div
+            role="status"
+            className={`flex flex-wrap items-center justify-between gap-2 rounded-card border-2 px-4 py-3 text-sm font-bold ${
+              estoqueBaixoAtual
+                ? 'border-danger bg-danger text-danger-contrast'
+                : 'border-border-subtle bg-background text-text-main'
+            }`}
+          >
+            <span>{`🧊 ${saldoUnidades} ${saldoUnidades === 1 ? 'unidade' : 'unidades'} no freezer`}</span>
+            {estoqueBaixoAtual && <span>Abaixo do mínimo ({estoqueMinimoAtual})</span>}
+          </div>
+        )}
+        <CampoPilula
+          id="sabor-estoque-minimo"
+          rotulo="Estoque mínimo no freezer"
+          rotuloVisivel
+          inputMode="numeric"
+          placeholder="Ex.: 10"
+          autoComplete="off"
+          value={estoqueMinimoTexto}
+          disabled={!podeEscrever}
+          erro={erroEstoqueMinimo}
+          ajuda="Opcional. Destacamos o sabor quando o freezer chegar nesse número ou abaixo."
+          onChange={(e) => {
+            setEstoqueMinimoTexto(e.target.value.replace(/\D/g, '').slice(0, 6));
+            setEstoqueMinimoMudou(true);
+            setErroEstoqueMinimo(undefined);
+          }}
+        />
       </CartaoMarca>
 
       <CartaoMarca aria-labelledby="ficha-custo" className="space-y-1">

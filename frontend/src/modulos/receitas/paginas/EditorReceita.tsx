@@ -1,12 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Sparkles } from 'lucide-react';
 import { BotaoPilula, CampoPilula, CartaoMarca, TituloMarca } from '../../../componentes/marca';
 import { SkeletonList } from '../../../components/ui/Skeleton';
 import { useToast } from '../../../context/ToastContextValue';
 import { mensagemDeErro } from '../../../utils/apiError';
 import { milesimosDeNumero, milesimosParaTexto } from '../../../utils/entradaNumerica';
 import { useCasca } from '../../casca/contextos';
+import { AssistenteIA } from '../../ia/AssistenteIA';
+import type { SugestaoReceitaIA } from '../../ia/api';
 import { buscarConfig, CONFIG_PADRAO, type ConfigCustos } from '../../custos/api';
+import CampoSaborAutocomplete from '../../custos/componentes/CampoSaborAutocomplete';
+import { sugerirNomePorIngredientes } from '../../custos/sugestoesSabor';
 import {
   atualizarReceita,
   buscarReceita,
@@ -26,8 +31,9 @@ import {
   type CamposReceita,
   type ContextoCorpo,
   type ErrosReceita,
+  type LinhaItem,
 } from '../corpo';
-import { ATRASO_PREVIA_MS, CATEGORIAS, type UnidadeEmbalagem } from '../dominio';
+import { ATRASO_PREVIA_MS, CATEGORIAS, UNIDADES_POR_BASE, type UnidadeEmbalagem } from '../dominio';
 import {
   EXPLICACAO_PLANO,
   MSG_FALHA_CARREGAR,
@@ -88,10 +94,12 @@ function contextoDaReceita(r: ReceitaDetalhe | null, config: ConfigCustos): Cont
 
 const Formulario: React.FC<Carregado & { podeEscrever: boolean }> = ({ receita, despensa, config, podeEscrever }) => {
   const navegar = useNavigate();
-  const { success } = useToast();
+  const { success, info } = useToast();
   const [campos, setCampos] = useState<CamposReceita>(() => (receita ? camposDaReceita(receita) : camposVazios()));
   const [erros, setErros] = useState<ErrosReceita>({ linhas: {} });
   const [erroServidor, setErroServidor] = useState<string | null>(null);
+  const [avisoIA, setAvisoIA] = useState<string | null>(null);
+  const [avisoSugestaoNome, setAvisoSugestaoNome] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
   const [previa, setPrevia] = useState<{ chave: string; ficha: FichaReceita; alergenos: string[] } | null>(
     receita?.ficha ? { chave: '', ficha: receita.ficha, alergenos: receita.alergenos } : null
@@ -101,6 +109,24 @@ const Formulario: React.FC<Carregado & { podeEscrever: boolean }> = ({ receita, 
   const mapaDespensa = useMemo(() => new Map(despensa.map((d) => [d.id, d])), [despensa]);
   const ingredientesDisponiveis = useMemo(() => despensa.filter((d) => d.tipo === 'ingrediente'), [despensa]);
   const embalagensDisponiveis = useMemo(() => despensa.filter((d) => d.tipo === 'embalagem'), [despensa]);
+
+  const nomesIngredientesSelecionados = useMemo(
+    () =>
+      campos.ingredientes
+        .map((linha) => (linha.itemId === '' ? null : (mapaDespensa.get(Number(linha.itemId))?.nome ?? null)))
+        .filter((nome): nome is string => nome !== null),
+    [campos.ingredientes, mapaDespensa],
+  );
+
+  const nomeSugeridoPelosIngredientes = useMemo(
+    () => sugerirNomePorIngredientes(nomesIngredientesSelecionados, campos.categoria),
+    [nomesIngredientesSelecionados, campos.categoria],
+  );
+
+  const sugestoesExtrasNome = useMemo(
+    () => (nomeSugeridoPelosIngredientes ? [nomeSugeridoPelosIngredientes] : []),
+    [nomeSugeridoPelosIngredientes],
+  );
 
   // Ficha ao vivo: chave = o corpo da prévia. Só pede ao servidor quando o corpo muda.
   const corpoPrevia = useMemo(() => montarCorpo(campos, mapaDespensa, contexto, { modoPrevia: true }).corpo, [campos, mapaDespensa, contexto]);
@@ -129,6 +155,88 @@ const Formulario: React.FC<Carregado & { podeEscrever: boolean }> = ({ receita, 
   }, [chavePrevia]);
 
   const atualizar = (parcial: Partial<CamposReceita>) => setCampos((atual) => ({ ...atual, ...parcial }));
+
+  const sugerirNomeDosIngredientes = () => {
+    if (nomeSugeridoPelosIngredientes !== '') {
+      atualizar({ nome: nomeSugeridoPelosIngredientes });
+      setErros((e) => ({ ...e, nome: undefined }));
+      setAvisoSugestaoNome(null);
+    } else {
+      setAvisoSugestaoNome('Adicione um ingrediente de sabor (ex.: Ninho, Nutella, Morango) para sugerir o nome.');
+    }
+  };
+
+  const aplicarSugestaoIA = (sugestao: SugestaoReceitaIA) => {
+    const novosIngredientes: LinhaItem[] = [];
+    const novasEmbalagens: LinhaItem[] = [];
+    const naoEncontrados: string[] = [];
+
+    for (const item of sugestao.itens) {
+      const despensaItem = item.ingredient_id !== null ? mapaDespensa.get(item.ingredient_id) : undefined;
+      if (!despensaItem) {
+        const rotulo = item.nome.trim();
+        if (rotulo !== '') naoEncontrados.push(rotulo);
+        continue;
+      }
+      const permitidas = UNIDADES_POR_BASE[despensaItem.unidade_base];
+      const unidade: UnidadeEmbalagem = permitidas.includes(item.unidade) ? item.unidade : permitidas[0];
+      const quantidade = item.quantidade > 0 ? milesimosParaTexto(milesimosDeNumero(item.quantidade)) : '';
+      const linha = novaLinha({
+        itemId: String(despensaItem.id),
+        quantidade,
+        unidade,
+      });
+      if (despensaItem.tipo === 'embalagem') {
+        novasEmbalagens.push(linha);
+      } else {
+        novosIngredientes.push(linha);
+      }
+    }
+
+    setCampos((atual) => {
+      const ingredientesExistentes = atual.ingredientes.filter(
+        (l) => l.itemId !== '' || l.quantidade.trim() !== '',
+      );
+      const embalagensExistentes = atual.embalagens.filter(
+        (l) => l.itemId !== '' || l.quantidade.trim() !== '',
+      );
+      const ingredientesFinais =
+        novosIngredientes.length > 0
+          ? [...ingredientesExistentes, ...novosIngredientes]
+          : atual.ingredientes;
+      const embalagensFinais =
+        novasEmbalagens.length > 0
+          ? [...embalagensExistentes, ...novasEmbalagens]
+          : atual.embalagens;
+
+      return {
+        ...atual,
+        nome: sugestao.nome.trim() !== '' ? sugestao.nome.trim() : atual.nome,
+        categoria: sugestao.categoria.trim() !== '' ? sugestao.categoria.trim() : atual.categoria,
+        rendimento:
+          sugestao.rendimento_unidades !== null && sugestao.rendimento_unidades > 0
+            ? milesimosParaTexto(milesimosDeNumero(sugestao.rendimento_unidades))
+            : atual.rendimento,
+        tempoMinutos:
+          sugestao.tempo_minutos !== null && sugestao.tempo_minutos >= 0
+            ? String(Math.round(sugestao.tempo_minutos))
+            : atual.tempoMinutos,
+        ingredientes: ingredientesFinais,
+        embalagens: embalagensFinais,
+      };
+    });
+
+    setErros({ linhas: {} });
+    setAvisoSugestaoNome(null);
+
+    if (naoEncontrados.length > 0) {
+      const mensagem = `Não encontrados na despensa: ${naoEncontrados.join(', ')}. Cadastre-os na Despensa para incluir na receita.`;
+      setAvisoIA(mensagem);
+      info(mensagem);
+    } else {
+      setAvisoIA(null);
+    }
+  };
 
   const salvar = async (evento: React.FormEvent) => {
     evento.preventDefault();
@@ -168,18 +276,47 @@ const Formulario: React.FC<Carregado & { podeEscrever: boolean }> = ({ receita, 
         </p>
       )}
 
+      {podeEscrever && <AssistenteIA tipo="receita" aoAplicar={aplicarSugestaoIA} />}
+      {avisoIA && (
+        <p role="status" className="rounded-card border-2 border-dourado bg-surface p-3 text-sm font-bold text-text-main">
+          {avisoIA}
+        </p>
+      )}
+
       <CartaoMarca className="space-y-4">
-        <CampoPilula
-          id="receita-nome"
-          rotulo="Nome da receita"
-          rotuloVisivel
-          placeholder="Ex.: Dindin de Ninho"
-          autoComplete="off"
-          value={campos.nome}
-          disabled={!podeEscrever}
-          erro={erros.nome}
-          onChange={(e) => atualizar({ nome: e.target.value })}
-        />
+        <div className="space-y-2">
+          <CampoSaborAutocomplete
+            id="receita-nome"
+            rotulo="Nome da receita"
+            placeholder="Ex.: Dindin de Ninho"
+            valor={campos.nome}
+            disabled={!podeEscrever}
+            erro={erros.nome}
+            sugestoesExtras={sugestoesExtrasNome}
+            onChange={(novoNome) => {
+              atualizar({ nome: novoNome });
+              setErros((e) => ({ ...e, nome: undefined }));
+              setAvisoSugestaoNome(null);
+            }}
+          />
+          {podeEscrever && nomesIngredientesSelecionados.length > 0 && (
+            <div className="space-y-1.5 px-1">
+              <button
+                type="button"
+                onClick={sugerirNomeDosIngredientes}
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-pilula border border-dourado bg-background px-3.5 py-2 text-xs font-extrabold text-titulo hover:border-vinho"
+              >
+                <Sparkles size={15} aria-hidden="true" className="text-dourado" />
+                Sugerir nome pelos ingredientes
+              </button>
+              {avisoSugestaoNome && (
+                <p role="status" className="px-3 text-xs font-semibold text-text-muted">
+                  {avisoSugestaoNome}
+                </p>
+              )}
+            </div>
+          )}
+        </div>
         <div className="space-y-1.5">
           <label htmlFor="receita-categoria" className="block px-4 text-sm font-bold text-text-main">Categoria</label>
           <select

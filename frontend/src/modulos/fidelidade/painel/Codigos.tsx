@@ -1,8 +1,21 @@
-import { useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { Printer } from 'lucide-react';
 import { BotaoPilula, CartaoMarca, CaixasCodigo } from '../../../componentes/marca';
+import { AuthContext } from '../../../context/AuthContextValue';
 import { mensagemDeErro } from '../../../utils/apiError';
-import { cancelarCodigo, gerarCodigosAvulsos, listarCodigos, type CodigoFidelidade, type StatusCodigo } from '../api';
+import { nomeDaLoja } from '../../casca/perfil';
+import {
+  cancelarCodigo,
+  gerarCodigosAvulsos,
+  lerConfigPainel,
+  listarCodigos,
+  type CodigoFidelidade,
+  type StatusCodigo,
+} from '../api';
 import { dataHora, dinheiro, exibirWhatsapp, nomeCanal } from '../formatacao';
+import EtiquetaCodigoTermica from '../impressao/EtiquetaCodigoTermica';
+import { acionarImpressaoNavegadorCodigo, imprimirCodigoEscPos } from '../impressao/impressoraTermica';
 import { Chip, Estado, classeCampo } from './ui';
 import { useCarga } from './useCarga';
 
@@ -14,11 +27,26 @@ const COR_STATUS: Record<StatusCodigo, string> = {
   cancelado: 'bg-creme text-text-muted line-through',
 };
 
-function Linha({ c, aoCancelar }: { c: CodigoFidelidade; aoCancelar: (id: number) => void }) {
+function Linha({
+  c,
+  aoCancelar,
+  aoImprimir,
+  imprimindo,
+}: {
+  c: CodigoFidelidade;
+  aoCancelar: (id: number) => void;
+  aoImprimir: (codigo: CodigoFidelidade) => void;
+  imprimindo: boolean;
+}) {
   return (
     <CartaoMarca como="div" compacto>
       <div className="flex items-center justify-between gap-3">
-        <span className="text-2xl font-extrabold leading-none tracking-[0.2em] text-titulo" aria-label={`Código ${c.codigo.split('').join(' ')}`}>{c.codigo}</span>
+        <span
+          className="font-codigo text-2xl font-extrabold leading-none tracking-[0.2em] tabular-nums text-titulo"
+          aria-label={`Código ${c.codigo.split('').join(' ')}`}
+        >
+          {c.codigo}
+        </span>
         <span className={`rounded-pilula px-3 py-1 text-xs font-bold ${COR_STATUS[c.status]}`}>{ROTULO_STATUS[c.status]}</span>
       </div>
       <p className="mt-1 text-xs text-text-muted">
@@ -29,25 +57,63 @@ function Linha({ c, aoCancelar }: { c: CodigoFidelidade; aoCancelar: (id: number
       {c.observacao && !c.sabores && <p className="text-xs text-text-muted">{c.observacao}</p>}
       {c.usado_por_nome && <p className="mt-1 text-sm">Cliente: <strong>{c.usado_por_nome}</strong> ({exibirWhatsapp(c.usado_por_whatsapp ?? '')})</p>}
       {c.status === 'aberto' && (
-        <button type="button" onClick={() => aoCancelar(c.id)} className="mt-2 min-h-12 rounded-pilula border-2 border-coral-claro px-5 text-sm font-bold text-titulo">
-          Cancelar código
-        </button>
+        <div className="mt-2 flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={imprimindo}
+            onClick={() => aoImprimir(c)}
+            aria-label={`Imprimir código ${c.codigo}`}
+            className="inline-flex min-h-12 items-center gap-2 rounded-pilula bg-vinho px-5 text-sm font-bold text-white disabled:opacity-60"
+          >
+            <Printer size={16} aria-hidden="true" />
+            {imprimindo ? 'Imprimindo…' : 'Imprimir'}
+          </button>
+          <button
+            type="button"
+            onClick={() => aoCancelar(c.id)}
+            className="min-h-12 rounded-pilula border-2 border-coral-claro px-5 text-sm font-bold text-titulo"
+          >
+            Cancelar código
+          </button>
+        </div>
       )}
     </CartaoMarca>
   );
 }
 
 export default function Codigos({ aoMudar }: { aoMudar: () => void }) {
+  const auth = useContext(AuthContext);
+  const loja = nomeDaLoja(auth?.user ?? null) ?? 'La Truffa Doces';
+
   const [status, setStatus] = useState<'' | StatusCodigo>('');
   const [dia, setDia] = useState('');
   const { dados, erro, carregando, recarregar } = useCarga(() => listarCodigos({ status: status || undefined, dia: dia || undefined }), `${status}|${dia}`);
   const [qtd, setQtd] = useState(5);
   const [novos, setNovos] = useState<{ codigo: string; expira_em: string }[]>([]);
   const [erroAcao, setErroAcao] = useState('');
+  const [avisoAcao, setAvisoAcao] = useState('');
   const [gerando, setGerando] = useState(false);
+  const [imprimindoId, setImprimindoId] = useState<number | null>(null);
+  const [codigoImpressao, setCodigoImpressao] = useState<CodigoFidelidade | null>(null);
+  const [urlCartao, setUrlCartao] = useState(() =>
+    typeof window !== 'undefined' ? `${window.location.origin}/fidelidade` : 'https://la-truffas.andersonfsantos.com/fidelidade'
+  );
+
+  useEffect(() => {
+    let vivo = true;
+    lerConfigPainel()
+      .then((c) => {
+        if (vivo && c.url_publica) setUrlCartao(c.url_publica);
+      })
+      .catch(() => undefined);
+    return () => {
+      vivo = false;
+    };
+  }, []);
 
   const gerar = async () => {
     setErroAcao('');
+    setAvisoAcao('');
     setGerando(true);
     try {
       setNovos(await gerarCodigosAvulsos(qtd, 'Lote avulso'));
@@ -62,11 +128,40 @@ export default function Codigos({ aoMudar }: { aoMudar: () => void }) {
 
   const cancelar = async (id: number) => {
     setErroAcao('');
+    setAvisoAcao('');
     try {
       await cancelarCodigo(id);
       recarregar();
     } catch (e) {
       setErroAcao(mensagemDeErro(e, 'Não foi possível cancelar.'));
+    }
+  };
+
+  const imprimir = async (codigo: CodigoFidelidade) => {
+    setErroAcao('');
+    setAvisoAcao('');
+    setImprimindoId(codigo.id);
+    try {
+      const { modo } = await imprimirCodigoEscPos({
+        loja,
+        codigo: codigo.codigo,
+        expiraEm: codigo.expira_em,
+        urlCartao,
+      });
+      if (modo === 'navegador') {
+        flushSync(() => setCodigoImpressao(codigo));
+        acionarImpressaoNavegadorCodigo();
+      } else {
+        setAvisoAcao(
+          modo === 'bluetooth'
+            ? `Código ${codigo.codigo} enviado para a impressora Bluetooth!`
+            : `Código ${codigo.codigo} enviado para a impressora USB!`
+        );
+      }
+    } catch (e) {
+      setErroAcao(e instanceof Error && e.message ? e.message : 'Não foi possível imprimir este código.');
+    } finally {
+      setImprimindoId(null);
     }
   };
 
@@ -96,10 +191,25 @@ export default function Codigos({ aoMudar }: { aoMudar: () => void }) {
         <label className="flex-1"><span className="sr-only">Filtrar por dia</span><input type="date" value={dia} onChange={(e) => setDia(e.target.value)} className={classeCampo} /></label>
         {dia && <button type="button" onClick={() => setDia('')} className="min-h-12 rounded-pilula px-4 text-sm font-bold text-titulo">Limpar dia</button>}
       </div>
+      {avisoAcao && <p role="status" className="text-sm font-semibold text-titulo">{avisoAcao}</p>}
       {erroAcao && <p role="alert" className="text-sm font-semibold text-danger">{erroAcao}</p>}
       <Estado carregando={carregando} erro={erro} vazio={dados?.length === 0 && 'Nenhum código neste filtro.'}>
-        <ul className="space-y-3">{dados?.map((c) => <li key={c.id}><Linha c={c} aoCancelar={cancelar} /></li>)}</ul>
+        <ul className="space-y-3">
+          {dados?.map((c) => (
+            <li key={c.id}>
+              <Linha c={c} aoCancelar={cancelar} aoImprimir={imprimir} imprimindo={imprimindoId === c.id} />
+            </li>
+          ))}
+        </ul>
       </Estado>
+      {codigoImpressao && (
+        <EtiquetaCodigoTermica
+          loja={loja}
+          codigo={codigoImpressao.codigo}
+          expiraEm={codigoImpressao.expira_em}
+          urlCartao={urlCartao}
+        />
+      )}
     </div>
   );
 }

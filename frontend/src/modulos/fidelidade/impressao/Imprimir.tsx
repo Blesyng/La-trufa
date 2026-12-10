@@ -1,11 +1,16 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useContext, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Download, Printer } from 'lucide-react';
+import { Bluetooth, Download, Printer, Unplug, Usb } from 'lucide-react';
 import { BotaoPilula, CartaoMarca, TituloMarca } from '../../../componentes/marca';
+import { AuthContext } from '../../../context/AuthContextValue';
+import { nomeDaLoja } from '../../casca/perfil';
 import { lerConfigPainel } from '../api';
 import { baixarPngQr } from '../qr/exportarPng';
+import EtiquetaCodigoTermica from './EtiquetaCodigoTermica';
 import { FORMATOS, type ChaveFormato } from './formatos';
+import { acionarImpressaoNavegadorCodigo, imprimirCodigoEscPos } from './impressoraTermica';
 import { EtiquetaFidelidade, FolhaEtiquetas, PosterFidelidade } from './Pecas';
+import { useImpressoraTermica } from './useImpressoraTermica';
 import './impressao.css';
 
 const URL_PADRAO = 'https://la-truffas.andersonfsantos.com/fidelidade';
@@ -38,10 +43,17 @@ function Peca({ url, formato, quantidade }: { url: string; formato: ChaveFormato
 }
 
 export default function Imprimir() {
+  const auth = useContext(AuthContext);
+  const loja = nomeDaLoja(auth?.user ?? null) ?? 'La Truffa Doces';
+  const impressora = useImpressoraTermica();
+
   const [url, setUrl] = useState(URL_PADRAO);
   const [formato, setFormato] = useState<ChaveFormato>('poster-a5');
   const [quantidade, setQuantidade] = useState(4);
   const [baixando, setBaixando] = useState(false);
+  const [imprimindoTeste, setImprimindoTeste] = useState(false);
+  const [statusTeste, setStatusTeste] = useState('');
+  const [erroTeste, setErroTeste] = useState('');
   const [erro, setErro] = useState('');
   const [largura, setLargura] = useState(() => (typeof window === 'undefined' ? 390 : window.innerWidth));
 
@@ -68,9 +80,133 @@ export default function Imprimir() {
     }
   };
 
+  const imprimirTeste = async () => {
+    setErroTeste('');
+    setStatusTeste('');
+    impressora.limparErro();
+    setImprimindoTeste(true);
+    try {
+      const { modo } = await imprimirCodigoEscPos({
+        loja,
+        codigo: 'TEST',
+        expiraEm: null,
+        urlCartao: url,
+      });
+      if (modo === 'navegador') {
+        acionarImpressaoNavegadorCodigo();
+      } else {
+        setStatusTeste(
+          modo === 'bluetooth'
+            ? 'Código de teste enviado para a impressora Bluetooth!'
+            : 'Código de teste enviado para a impressora USB!'
+        );
+      }
+    } catch (e) {
+      setErroTeste(
+        e instanceof Error && e.message
+          ? e.message
+          : 'Não foi possível imprimir o código de teste agora.'
+      );
+    } finally {
+      setImprimindoTeste(false);
+    }
+  };
+
+  const erroImpressora = erroTeste || impressora.erro;
+
   return (
     <div className="space-y-4">
       <style>{`@media print { @page { size: ${f.pagina}; margin: 0; } }`}</style>
+
+      <CartaoMarca como="div" className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <TituloMarca como="h2" tamanho="sm">Impressora térmica (Bluetooth / USB)</TituloMarca>
+          <span
+            className={`rounded-pilula px-3 py-1 text-xs font-bold ${
+              impressora.estado.status === 'conectada'
+                ? 'bg-vinho text-white'
+                : impressora.estado.status === 'conectando'
+                  ? 'bg-dourado text-tinta'
+                  : 'border border-border-subtle bg-background text-text-muted'
+            }`}
+          >
+            {impressora.estado.status === 'conectada'
+              ? 'Conectada'
+              : impressora.estado.status === 'conectando'
+                ? 'Conectando…'
+                : 'Desconectada'}
+          </span>
+        </div>
+
+        <p className="text-xs text-text-muted">
+          {impressora.estado.status === 'conectada'
+            ? `Conectada em ${impressora.estado.nome} (${impressora.estado.tipo === 'bluetooth' ? 'Bluetooth' : 'USB'}). Os códigos serão impressos direto no rolo de 58 mm.`
+            : 'Conecte uma impressora térmica 58 mm (ESC/POS) por Bluetooth ou USB. Sem conexão direta, o sistema usa a impressão padrão do navegador.'}
+        </p>
+
+        {impressora.estado.status === 'conectada' ? (
+          <button
+            type="button"
+            onClick={() => void impressora.desconectar()}
+            className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-pilula border-2 border-coral-claro bg-surface px-4 text-sm font-bold text-titulo"
+          >
+            <Unplug size={18} aria-hidden="true" />
+            Desconectar impressora
+          </button>
+        ) : (
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={impressora.conectando}
+              onClick={() => {
+                setErroTeste('');
+                setStatusTeste('');
+                void impressora.conectarBluetooth();
+              }}
+              className="inline-flex min-h-12 items-center justify-center gap-2 rounded-pilula border-2 border-coral-claro bg-surface px-3 text-sm font-bold text-titulo disabled:opacity-60"
+            >
+              <Bluetooth size={18} aria-hidden="true" />
+              {impressora.conectando && impressora.estado.tipo === 'bluetooth' ? 'Conectando…' : 'Conectar Bluetooth'}
+            </button>
+            <button
+              type="button"
+              disabled={impressora.conectando}
+              onClick={() => {
+                setErroTeste('');
+                setStatusTeste('');
+                void impressora.conectarSerial();
+              }}
+              className="inline-flex min-h-12 items-center justify-center gap-2 rounded-pilula border-2 border-coral-claro bg-surface px-3 text-sm font-bold text-titulo disabled:opacity-60"
+            >
+              <Usb size={18} aria-hidden="true" />
+              {impressora.conectando && impressora.estado.tipo === 'serial' ? 'Conectando…' : 'Conectar USB'}
+            </button>
+          </div>
+        )}
+
+        <BotaoPilula
+          variante="secundaria"
+          icone={<Printer size={20} />}
+          seta={false}
+          carregando={imprimindoTeste}
+          textoCarregando="Imprimindo teste…"
+          onClick={imprimirTeste}
+        >
+          Imprimir código de teste
+        </BotaoPilula>
+
+        {statusTeste && (
+          <p role="status" className="text-sm font-semibold text-titulo">
+            {statusTeste}
+          </p>
+        )}
+        {erroImpressora && (
+          <p role="alert" className="text-sm font-semibold text-danger">
+            {erroImpressora}
+          </p>
+        )}
+      </CartaoMarca>
+
       <CartaoMarca como="div">
         <TituloMarca como="h2" tamanho="sm">O que imprimir</TituloMarca>
         <div role="radiogroup" aria-label="Modelo de impressão" className="mt-3 grid gap-2">
@@ -121,6 +257,8 @@ export default function Imprimir() {
         </div>,
         document.body
       )}
+
+      <EtiquetaCodigoTermica loja={loja} codigo="TEST" urlCartao={url} />
     </div>
   );
 }

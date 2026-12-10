@@ -1,14 +1,18 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import VendaRapida from './VendaRapida';
 import { api as clienteHttp } from '../../services/apiClient';
+import {
+  desconectarImpressora,
+  SERVICOS_BLE_IMPRESSORA,
+} from '../fidelidade/impressao/impressoraTermica';
 import type { ProdutoVenda } from './dominio';
 
 vi.mock('../../services/apiClient', () => ({ api: { get: vi.fn(), post: vi.fn(), patch: vi.fn() } }));
 
 const PRODUTOS: ProdutoVenda[] = [
-  { id: 1, nome: 'Ninho', preco_centavos: 600, preco_99food_centavos: 750 },
-  { id: 2, nome: 'Oreo', preco_centavos: 600 },
+  { id: 1, nome: 'Ninho', preco_centavos: 600, preco_99food_centavos: 750, saldo_unidades: 12 },
+  { id: 2, nome: 'Oreo', preco_centavos: 600, saldo_unidades: 0 },
 ];
 
 const http = vi.mocked(clienteHttp);
@@ -19,6 +23,14 @@ const erroHttp = (status: number, error: string) => Promise.reject({ response: {
 
 /** Chamadas POST feitas a uma URL, só os corpos. */
 const corpos = (url: string) => http.post.mock.calls.filter((c) => c[0] === url).map((c) => c[1]);
+
+function definirBluetooth(valor: unknown) {
+  Object.defineProperty(navigator, 'bluetooth', {
+    value: valor,
+    configurable: true,
+    writable: true,
+  });
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -35,6 +47,12 @@ beforeEach(() => {
   }) as never);
 });
 
+afterEach(async () => {
+  await desconectarImpressora();
+  definirBluetooth(undefined);
+  vi.restoreAllMocks();
+});
+
 async function abrir() {
   render(<VendaRapida />);
   await screen.findByText('Ninho');
@@ -42,7 +60,13 @@ async function abrir() {
 
 const mais = (nome: string) => fireEvent.click(screen.getByRole('button', { name: `Colocar um ${nome}` }));
 
-describe('venda rápida: grade e total', () => {
+describe('venda rápida: grade, estoque e preço editável', () => {
+  it('exibe badge discreta de saldo do freezer apenas quando saldo_unidades > 0', async () => {
+    await abrir();
+    expect(screen.getByText('🧊 12 un')).toBeInTheDocument();
+    expect(screen.queryByText('🧊 0 un')).not.toBeInTheDocument();
+  });
+
   it('soma sabores e quantidades e mantém o botão desligado sem itens', async () => {
     await abrir();
     const botao = screen.getByRole('button', { name: /Registrar venda e gerar código/ });
@@ -67,6 +91,74 @@ describe('venda rápida: grade e total', () => {
     expect(screen.getByPlaceholderText(/Nº do pedido na 99/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('radio', { name: 'WhatsApp' }));
     expect(screen.getByTestId('total-venda')).toHaveTextContent('R$ 12,00');
+  });
+
+  it('permite editar o preço de um sabor, indica alteração, recalcula total, restaura e envia preco_praticado', async () => {
+    rotasPost['/pedidos'] = () => ({ data: { id: 77, numero: 12, total_centavos: 1600 } });
+    await abrir();
+    expect(screen.queryByText('Preço desta venda (opcional ajustar)')).not.toBeInTheDocument();
+
+    mais('Ninho');
+    mais('Ninho');
+    mais('Oreo');
+    expect(screen.getByText('Preço desta venda (opcional ajustar)')).toBeInTheDocument();
+
+    const campoNinho = screen.getByLabelText(/Preço de Ninho/);
+    expect(campoNinho).toHaveValue('6,00');
+
+    // Altera o preço do Ninho para R$ 5,00 (2 × 5,00 + 1 × 6,00 = R$ 16,00)
+    fireEvent.change(campoNinho, { target: { value: '5,00' } });
+    expect(screen.getByText('Preço alterado')).toBeInTheDocument();
+    expect(screen.getByTestId('total-venda')).toHaveTextContent('R$ 16,00');
+
+    // Restaurar volta para o padrão do canal (R$ 18,00)
+    fireEvent.click(screen.getByRole('button', { name: 'Restaurar preço de Ninho' }));
+    expect(screen.queryByText('Preço alterado')).not.toBeInTheDocument();
+    expect(campoNinho).toHaveValue('6,00');
+    expect(screen.getByTestId('total-venda')).toHaveTextContent('R$ 18,00');
+
+    // Altera novamente e registra a venda para conferir o payload
+    fireEvent.change(campoNinho, { target: { value: '5,00' } });
+    fireEvent.click(screen.getByRole('button', { name: /Registrar venda e gerar código/ }));
+    expect(await screen.findByText('Venda registrada!')).toBeInTheDocument();
+
+    expect(corpos('/pedidos')).toEqual([
+      {
+        canal: 'whatsapp',
+        tipo_entrega: 'retirada',
+        itens: [
+          { product_id: 1, quantidade: 2, preco_praticado: '5,00' },
+          { product_id: 2, quantidade: 1 },
+        ],
+      },
+    ]);
+  });
+
+  it('trocar de canal sincroniza itens não editados e mantém preço editado manualmente', async () => {
+    await abrir();
+    mais('Ninho');
+    mais('Oreo');
+
+    const campoNinho = screen.getByLabelText(/Preço de Ninho/);
+    const campoOreo = screen.getByLabelText(/Preço de Oreo/);
+    fireEvent.change(campoOreo, { target: { value: '5,50' } });
+    expect(screen.getByTestId('total-venda')).toHaveTextContent('R$ 11,50');
+
+    fireEvent.click(screen.getByRole('radio', { name: '99Food' }));
+    // Ninho (não editado) sincroniza para 7,50; Oreo (editado) permanece 5,50 -> R$ 13,00.
+    expect(campoNinho).toHaveValue('7,50');
+    expect(campoOreo).toHaveValue('5,50');
+    expect(screen.getByTestId('total-venda')).toHaveTextContent('R$ 13,00');
+  });
+
+  it('impede registrar com preço digitado inválido', async () => {
+    await abrir();
+    mais('Ninho');
+    fireEvent.change(screen.getByLabelText(/Preço de Ninho/), { target: { value: 'abc' } });
+    fireEvent.click(screen.getByRole('button', { name: /Registrar venda e gerar código/ }));
+
+    expect(screen.getByText(/Preço inválido em Ninho/)).toBeInTheDocument();
+    expect(corpos('/pedidos')).toEqual([]);
   });
 });
 
@@ -101,6 +193,7 @@ describe('venda rápida: registrar', () => {
     expect(screen.getByRole('img', { name: /K 7 M 2/ })).toBeInTheDocument();
     expect(screen.getByText('Escreva no dindin ✍️')).toBeInTheDocument();
     expect(screen.getByText('Válido até 15/12')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Imprimir código' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Copiar' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Enviar pelo WhatsApp' })).toBeInTheDocument();
   });
@@ -115,12 +208,15 @@ describe('venda rápida: registrar', () => {
     ]);
   });
 
-  it('Nova venda volta para a grade zerada', async () => {
+  it('Nova venda volta para a grade zerada e limpa preços editados', async () => {
     await abrir();
     mais('Oreo');
+    fireEvent.change(screen.getByLabelText(/Preço de Oreo/), { target: { value: '4,50' } });
     fireEvent.click(screen.getByRole('button', { name: /Registrar venda e gerar código/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Nova venda' }));
     expect(await screen.findByTestId('total-venda')).toHaveTextContent('R$ 0,00');
+    mais('Oreo');
+    expect(screen.getByLabelText(/Preço de Oreo/)).toHaveValue('6,00');
   });
 
   it('código indisponível (rota da Fidelidade responde 404): a venda aparece registrada com o aviso, sem quebrar', async () => {
@@ -131,6 +227,7 @@ describe('venda rápida: registrar', () => {
     expect(await screen.findByText('Venda registrada!')).toBeInTheDocument();
     expect(screen.getByText('Código indisponível')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Copiar' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Imprimir código' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Nova venda' })).toBeInTheDocument();
   });
 
@@ -166,5 +263,78 @@ describe('venda rápida: registrar', () => {
     expect(texto).toContain('válido até 15/12');
     expect(texto).toContain(`${window.location.origin}/fidelidade`);
     abrirJanela.mockRestore();
+  });
+});
+
+describe('venda rápida: impressão térmica do código', () => {
+  it('renderiza etiqueta 58 mm no portal e aciona window.print() quando nenhuma impressora está conectada', async () => {
+    const printSpy = vi.spyOn(window, 'print').mockImplementation(() => undefined);
+    await abrir();
+    mais('Oreo');
+    fireEvent.click(screen.getByRole('button', { name: /Registrar venda e gerar código/ }));
+    await screen.findByText('Venda registrada!');
+
+    const etiqueta = document.body.querySelector('.etiqueta-codigo-termica');
+    expect(etiqueta).not.toBeNull();
+    expect(etiqueta?.textContent).toContain('K 7 M 2');
+    expect(etiqueta?.querySelector('svg')).not.toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Imprimir código' }));
+    await waitFor(() => expect(printSpy).toHaveBeenCalledTimes(1));
+  });
+
+  it('mostra erro explícito se navegador não suporta Bluetooth e sugere imprimir pelo navegador', async () => {
+    await abrir();
+    mais('Oreo');
+    fireEvent.click(screen.getByRole('button', { name: /Registrar venda e gerar código/ }));
+    await screen.findByText('Venda registrada!');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Conectar Bluetooth' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/não suporta Bluetooth/i);
+  });
+
+  it('conecta impressora Bluetooth, imprime direto sem window.print() e permite desconectar', async () => {
+    const printSpy = vi.spyOn(window, 'print').mockImplementation(() => undefined);
+    const writeValueWithoutResponse = vi.fn(async () => undefined);
+    const disconnect = vi.fn();
+    const gatt = {
+      connected: true,
+      connect: vi.fn(),
+      disconnect,
+      getPrimaryService: vi.fn(async (uuid: string) => {
+        if (uuid !== SERVICOS_BLE_IMPRESSORA[0]) throw new Error('Serviço ausente');
+        return {
+          getCharacteristics: vi.fn(async () => [
+            { properties: { writeWithoutResponse: true }, writeValueWithoutResponse },
+          ]),
+        };
+      }),
+    };
+    gatt.connect.mockResolvedValue(gatt);
+    definirBluetooth({
+      requestDevice: vi.fn(async () => ({
+        name: 'Termica 58mm',
+        gatt,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })),
+    });
+
+    await abrir();
+    mais('Oreo');
+    fireEvent.click(screen.getByRole('button', { name: /Registrar venda e gerar código/ }));
+    await screen.findByText('Venda registrada!');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Conectar Bluetooth' }));
+    expect(await screen.findByText(/Impressora conectada: Termica 58mm/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Imprimir código' }));
+    expect(await screen.findByRole('status')).toHaveTextContent(/enviado para a impressora Bluetooth/i);
+    expect(writeValueWithoutResponse).toHaveBeenCalled();
+    expect(printSpy).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Desconectar' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Conectar Bluetooth' })).toBeInTheDocument());
+    expect(disconnect).toHaveBeenCalledTimes(1);
   });
 });

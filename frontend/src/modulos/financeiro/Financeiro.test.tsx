@@ -4,7 +4,24 @@ import { contarChamadas } from '../casca/auxiliaresTeste';
 import { ultimaChamadaDe } from '../insumos/auxiliaresTeste';
 import { abrir, FINANCEIRO, GASTO } from '../relatorios/auxiliaresTeste';
 
-const LISTA = { mes: '2026-11', total_centavos: 12000, itens: [GASTO] };
+const GASTO_ESTOQUE = {
+  id: 8,
+  data: '2026-11-08',
+  descricao: 'Reposição: Leite condensado',
+  categoria: 'Insumos',
+  valor_centavos: 8000,
+  origem_tipo: 'estoque_movimento',
+  origem_id: 42,
+};
+
+const LISTA = {
+  mes: '2026-11',
+  total_centavos: 12000,
+  total_insumos_centavos: 0,
+  total_outros_centavos: 12000,
+  itens: [GASTO],
+};
+
 const ROTEIRO_BASE = {
   'GET /relatorios/financeiro': { status: 200, corpo: FINANCEIRO },
   'GET /financeiro/gastos': { status: 200, corpo: LISTA },
@@ -28,6 +45,47 @@ describe('Financeiro', () => {
     expect(await screen.findByTestId('lucro')).toHaveTextContent('-R$ 56,75');
   });
 
+  it('separa compras de insumos/utensílios e gastos extras no resumo e mostra aviso quando há produção e compras', async () => {
+    const finComInsumos = {
+      ...FINANCEIRO,
+      resumo: {
+        ...FINANCEIRO.resumo,
+        custo_producao_centavos: 25200,
+        gastos_extras_centavos: 20000,
+        gastos_insumos_centavos: 8000,
+        gastos_outros_centavos: 12000,
+      },
+    };
+    const listaMista = {
+      mes: '2026-11',
+      total_centavos: 20000,
+      total_insumos_centavos: 8000,
+      total_outros_centavos: 12000,
+      itens: [GASTO_ESTOQUE, GASTO],
+    };
+    abrir('/financeiro', {
+      'GET /relatorios/financeiro': { status: 200, corpo: finComInsumos },
+      'GET /financeiro/gastos': { status: 200, corpo: listaMista },
+    });
+    expect(await screen.findByTestId('detalhamento-custos')).toHaveTextContent(
+      /compras de insumos\/utensílios R\$ 80,00 \+ gastos extras R\$ 120,00/
+    );
+    expect(screen.getByTestId('aviso-producao-compras')).toBeInTheDocument();
+    expect(screen.getByText('Vindo do estoque')).toBeInTheDocument();
+    expect(screen.getByTestId('subtotal-insumos')).toHaveTextContent('R$ 80,00');
+    expect(screen.getByTestId('subtotal-extras')).toHaveTextContent('R$ 120,00');
+    expect(screen.getByTestId('total-lancamentos')).toHaveTextContent('R$ 200,00');
+
+    // Filtros separam compras de insumos/utensílios dos gastos extras.
+    fireEvent.click(screen.getByRole('button', { name: 'Insumos e Utensílios' }));
+    expect(screen.getByText('Reposição: Leite condensado')).toBeInTheDocument();
+    expect(screen.queryByText('Aluguel do espaço')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Gastos extras' }));
+    expect(screen.getByText('Aluguel do espaço')).toBeInTheDocument();
+    expect(screen.queryByText('Reposição: Leite condensado')).not.toBeInTheDocument();
+  });
+
   it('trocar de mês refaz as consultas com o mês anterior; não passa do mês atual', async () => {
     const registro = abrir('/financeiro', ROTEIRO_BASE);
     await screen.findByTestId('lucro');
@@ -37,6 +95,28 @@ describe('Financeiro', () => {
     await waitFor(() => expect(ultimaChamadaDe(registro, 'GET', '/relatorios/financeiro')?.params?.mes).not.toBe(antes));
     expect(ultimaChamadaDe(registro, 'GET', '/financeiro/gastos')?.params?.mes).not.toBe(antes);
     expect(screen.getByRole('button', { name: 'Próximo mês' })).toBeEnabled();
+  });
+
+  it('registra uma compra de insumo/utensílio com pílulas rápidas e categoria padrão Insumos', async () => {
+    const registro = abrir('/financeiro', {
+      ...ROTEIRO_BASE,
+      'POST /financeiro/gastos': { status: 201, corpo: { ...GASTO, id: 9, categoria: 'Utensílios' } },
+    });
+    fireEvent.click(await screen.findByRole('button', { name: /Lançar Compra de Insumo \/ Utensílio/ }));
+    expect(screen.getByLabelText('Categoria')).toHaveValue('Insumos');
+    fireEvent.click(screen.getByRole('button', { name: 'Utensílios' }));
+    expect(screen.getByLabelText('Categoria')).toHaveValue('Utensílios');
+    fireEvent.change(screen.getByLabelText('O que foi'), { target: { value: 'Espátula de silicone' } });
+    fireEvent.change(screen.getByLabelText('Valor'), { target: { value: '2800' } });
+    fireEvent.change(screen.getByLabelText('Data'), { target: { value: '2026-11-09' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Registrar compra' }));
+    await waitFor(() => expect(ultimaChamadaDe(registro, 'POST', '/financeiro/gastos')).toBeDefined());
+    expect(ultimaChamadaDe(registro, 'POST', '/financeiro/gastos')?.corpo).toEqual({
+      data: '2026-11-09',
+      descricao: 'Espátula de silicone',
+      categoria: 'Utensílios',
+      valor_centavos: 2800,
+    });
   });
 
   it('registra um gasto extra em centavos e recarrega', async () => {
@@ -51,6 +131,36 @@ describe('Financeiro', () => {
       data: '2026-11-07', descricao: 'Caixas de papelão', categoria: 'Outros', valor_centavos: 4590,
     });
     await waitFor(() => expect(contarChamadas(registro, 'GET', '/financeiro/gastos')).toBe(2));
+  });
+
+  it('preenche o formulário de gasto usando o AssistenteIA', async () => {
+    abrir('/financeiro', {
+      ...ROTEIRO_BASE,
+      'POST /ia/preencher': {
+        status: 200,
+        corpo: {
+          modo: 'local',
+          aviso: null,
+          tipo: 'gasto',
+          sugestao: {
+            descricao: 'Forma de silicone',
+            valor_centavos: 4590,
+            data: '2026-11-10',
+            categoria: 'Utensílios',
+          },
+        },
+      },
+    });
+    fireEvent.click(await screen.findByRole('button', { name: /Lançar Compra de Insumo \/ Utensílio/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Preencher com IA/ }));
+    fireEvent.change(screen.getByLabelText('Descreva o gasto ou compra'), {
+      target: { value: 'Comprei forma de silicone R$ 45,90' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Preencher campos' }));
+    await waitFor(() => expect(screen.getByLabelText('O que foi')).toHaveValue('Forma de silicone'));
+    expect(screen.getByLabelText('Valor')).toHaveValue('45,90');
+    expect(screen.getByLabelText('Data')).toHaveValue('2026-11-10');
+    expect(screen.getByLabelText('Categoria')).toHaveValue('Utensílios');
   });
 
   it('não envia gasto sem descrição ou sem valor', async () => {
@@ -84,5 +194,15 @@ describe('Financeiro', () => {
     const dialogo = await screen.findByRole('alertdialog');
     fireEvent.click(within(dialogo).getByRole('button', { name: 'Excluir' }));
     await waitFor(() => expect(ultimaChamadaDe(registro, 'DELETE', '/financeiro/gastos/5')).toBeDefined());
+  });
+
+  it('mostra erro amigável com botão Tentar de novo quando a API falha', async () => {
+    const registro = abrir('/financeiro', {
+      'GET /relatorios/financeiro': { status: 500, corpo: { error: 'Erro interno' } },
+      'GET /financeiro/gastos': { status: 200, corpo: LISTA },
+    });
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar de novo' }));
+    await waitFor(() => expect(contarChamadas(registro, 'GET', '/relatorios/financeiro')).toBe(2));
   });
 });

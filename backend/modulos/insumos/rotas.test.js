@@ -529,4 +529,150 @@ describe('insumos: /api/insumos', () => {
       assert.equal(r.status, 200);
     });
   });
+
+  describe('utensílios e registro automático da compra no financeiro', () => {
+    it('cria utensílio, filtra por ?tipo=utensilio e permite trocar tipo via PATCH', async () => {
+      const forma = await criarOk('Forma de silicone 20cm', {
+        tipo: 'utensilio',
+        embalagem: { quantidade: '1', unidade: 'un' },
+        preco: '39,90',
+      });
+      assert.equal(forma.tipo, 'utensilio');
+      assert.equal('gasto_registrado' in forma, false);
+
+      const lista = await listar(cookieDe(ids.donaA), '?tipo=utensilio');
+      assert.equal(lista.status, 200);
+      assert.ok(lista.json.items.some((i) => i.id === forma.id));
+      assert.ok(lista.json.items.every((i) => i.tipo === 'utensilio'));
+
+      const outro = await criarOk('Funil de inox', {
+        tipo: 'embalagem',
+        embalagem: { quantidade: '1', unidade: 'un' },
+        preco: '15,00',
+      });
+      const editado = await editar(cookieDe(ids.donaA), outro.id, { tipo: 'utensilio' });
+      assert.equal(editado.status, 200);
+      assert.equal(editado.json.tipo, 'utensilio');
+    });
+
+    it('registrar_financeiro=true grava em gastos_extras no mês de data_compra com categoria certa por tipo', async () => {
+      const utensilio = await criarOk('Batedeira manual', {
+        tipo: 'utensilio',
+        embalagem: { quantidade: '1', unidade: 'un' },
+        preco: '89,90',
+        registrar_financeiro: true,
+        data_compra: '2026-05-10',
+      });
+      assert.ok(utensilio.gasto_registrado);
+      assert.equal(utensilio.gasto_registrado.data, '2026-05-10');
+      assert.equal(utensilio.gasto_registrado.descricao, 'Compra: Batedeira manual');
+      assert.equal(utensilio.gasto_registrado.categoria, 'Utensílios');
+      assert.equal(utensilio.gasto_registrado.valor_centavos, 8990);
+      assert.equal(utensilio.gasto_registrado.criado_por, ids.donaA);
+      assert.equal(utensilio.gasto_registrado.origem_tipo, 'insumo');
+      assert.equal(utensilio.gasto_registrado.origem_id, utensilio.id);
+      assert.equal('organization_id' in utensilio.gasto_registrado, false);
+
+      const embalagem = await criarOk('Saquinho 4x24', {
+        tipo: 'embalagem',
+        embalagem: { quantidade: '100', unidade: 'un' },
+        preco: '12,00',
+        registrar_financeiro: true,
+        data_compra: '2026-05-12',
+        valor_compra_centavos: 3600,
+      });
+      assert.equal(embalagem.gasto_registrado.categoria, 'Embalagem');
+      assert.equal(embalagem.gasto_registrado.valor_centavos, 3600);
+      assert.equal(embalagem.gasto_registrado.origem_id, embalagem.id);
+
+      const ingrediente = await criarOk('Leite em pó integral', {
+        tipo: 'ingrediente',
+        embalagem: { quantidade: '1', unidade: 'kg' },
+        preco: '42,50',
+        registrar_financeiro: true,
+        data_compra: '2026-05-14',
+      });
+      assert.equal(ingrediente.gasto_registrado.categoria, 'Insumos');
+      assert.equal(ingrediente.gasto_registrado.valor_centavos, 4250);
+      assert.equal(ingrediente.gasto_registrado.origem_id, ingrediente.id);
+
+      // Todos aparecem no financeiro do mês 2026-05 da loja A e nenhum na loja B.
+      const finA = await chamar(base, 'GET', '/api/financeiro/gastos?mes=2026-05', { cookies: cookieDe(ids.donaA) });
+      assert.equal(finA.status, 200);
+      assert.equal(finA.json.itens.length, 3);
+      assert.equal(finA.json.total_centavos, 8990 + 3600 + 4250);
+      assert.equal(finA.json.total_insumos_centavos, 8990 + 3600 + 4250);
+      assert.equal(finA.json.total_outros_centavos, 0);
+
+      const finB = await chamar(base, 'GET', '/api/financeiro/gastos?mes=2026-05', { cookies: cookieDe(ids.donoB) });
+      assert.equal(finB.status, 200);
+      assert.equal(finB.json.itens.length, 0);
+      assert.equal(finB.json.total_centavos, 0);
+    });
+
+    it('sem data_compra usa a data atual em America/Sao_Paulo e trunca descrição em 120 caracteres', async () => {
+      const { rows } = await banco.pool.query("SELECT (now() AT TIME ZONE 'America/Sao_Paulo')::date::text AS hoje");
+      const hojeSp = rows[0].hoje;
+      const nomeLongo = `Espátula ${'X'.repeat(111)}`; // 120 chars exatos
+      const criado = await criarOk(nomeLongo, {
+        tipo: 'utensilio',
+        embalagem: { quantidade: '1', unidade: 'un' },
+        preco: '22,00',
+        registrar_financeiro: true,
+      });
+      assert.equal(criado.gasto_registrado.data, hojeSp);
+      assert.equal(criado.gasto_registrado.descricao.length, 120);
+      assert.ok(criado.gasto_registrado.descricao.startsWith('Compra: Espátula '));
+    });
+
+    it('rejeita valor ou data inválidos e preço zero sem valor_compra_centavos (sem gravar nada)', async () => {
+      const casos = [
+        corpoPadrao({ nome: 'Compra data ruim', registrar_financeiro: true, data_compra: '2026-02-30' }),
+        corpoPadrao({ nome: 'Compra data formato', registrar_financeiro: true, data_compra: '10/05/2026' }),
+        corpoPadrao({ nome: 'Compra valor zero', registrar_financeiro: true, valor_compra_centavos: 0 }),
+        corpoPadrao({ nome: 'Compra valor negativo', registrar_financeiro: true, valor_compra_centavos: -50 }),
+        corpoPadrao({ nome: 'Compra valor float', registrar_financeiro: true, valor_compra_centavos: 12.5 }),
+        corpoPadrao({ nome: 'Compra preco zero', preco: '0,00', registrar_financeiro: true }),
+        corpoPadrao({ nome: 'Compra flag texto', registrar_financeiro: 'true' }),
+      ];
+      for (const corpo of casos) {
+        const r = await criar(cookieDe(ids.donaA), corpo);
+        assert.equal(r.status, 400, corpo.nome);
+        const { rows } = await banco.pool.query('SELECT count(*)::int AS n FROM ingredients WHERE nome = $1', [corpo.nome]);
+        assert.equal(rows[0].n, 0, `${corpo.nome} não deveria ter sido gravado`);
+      }
+    });
+
+    it('falha ao gravar gasto desfaz a criação do insumo na mesma transação', async () => {
+      const pool = banco.pool;
+      const poolComFalha = {
+        query: (sql, params) => pool.query(sql, params),
+        connect: async () => {
+          const cliente = await pool.connect();
+          return {
+            query: (sql, params) => (/INSERT INTO gastos_extras/.test(sql)
+              ? Promise.reject(new Error('falha simulada no financeiro'))
+              : cliente.query(sql, params)),
+            release: () => cliente.release(),
+          };
+        },
+      };
+      const urlFalha = await subirRotas({ pool: poolComFalha });
+      const r = await chamar(urlFalha, 'POST', '/api/insumos', {
+        cookies: cookieDe(ids.donaA),
+        corpo: corpoPadrao({
+          nome: 'Rollback compra financeiro',
+          tipo: 'utensilio',
+          registrar_financeiro: true,
+          data_compra: '2026-06-01',
+        }),
+      });
+      assert.equal(r.status, 500);
+      assert.deepEqual(r.json, { error: 'Erro interno' });
+      const { rows } = await banco.pool.query(
+        "SELECT count(*)::int AS n FROM ingredients WHERE nome = 'Rollback compra financeiro'"
+      );
+      assert.equal(rows[0].n, 0);
+    });
+  });
 });

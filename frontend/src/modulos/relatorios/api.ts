@@ -118,6 +118,8 @@ export interface MesFinanceiro {
   custo_producao_centavos: number;
   taxas_centavos: number;
   gastos_extras_centavos: number;
+  gastos_insumos_centavos?: number;
+  gastos_outros_centavos?: number;
   custos_centavos: number;
   lucro_centavos: number;
 }

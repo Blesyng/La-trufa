@@ -95,6 +95,7 @@ const Sabores: React.FC = () => {
         {filtrados.map((p) => {
           const alerta = (p.lucro_99food_centavos !== null && p.lucro_99food_centavos <= 0) ||
             (p.lucro_whatsapp_centavos !== null && p.lucro_whatsapp_centavos <= 0);
+          const estoqueBaixo = p.estoque_minimo > 0 && p.saldo_unidades <= p.estoque_minimo;
           return (
             <li key={p.id}>
               <Link
@@ -108,6 +109,19 @@ const Sabores: React.FC = () => {
                     <div className="min-w-0 flex-1">
                       <h3 className="break-words text-lg font-extrabold text-titulo">{p.nome}</h3>
                       <p className="text-xs font-bold text-text-muted">{p.categoria ?? 'Sem receita'}</p>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        <span
+                          data-estoque-baixo={estoqueBaixo ? 'true' : undefined}
+                          className={`inline-flex items-center gap-1 rounded-pilula border px-2.5 py-0.5 text-xs font-extrabold ${
+                            estoqueBaixo
+                              ? 'border-danger bg-danger text-danger-contrast'
+                              : 'border-border-subtle bg-background text-text-main'
+                          }`}
+                        >
+                          <span>{`🧊 ${p.saldo_unidades} no freezer`}</span>
+                          {estoqueBaixo && <span>· repor</span>}
+                        </span>
+                      </div>
                     </div>
                     {alerta && <AlertTriangle aria-label="Atenção: lucro baixo ou negativo" size={22} className="shrink-0 text-danger" />}
                   </div>

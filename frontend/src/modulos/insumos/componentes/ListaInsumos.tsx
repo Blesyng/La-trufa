@@ -1,7 +1,7 @@
 import React from 'react';
-import { AlertTriangle, Package, Wheat } from 'lucide-react';
+import { AlertTriangle, Package, ShoppingCart, Utensils, Wheat } from 'lucide-react';
 import { CartaoMarca } from '../../../componentes/marca';
-import type { Insumo } from '../api';
+import type { Insumo, TipoInsumo } from '../api';
 import { rotuloAlergeno } from '../dominio';
 import { custoPorUnidadeParaExibir, formatarEmbalagem } from '../formatacao';
 import { milesimosDeNumero } from '../../../utils/entradaNumerica';
@@ -17,6 +17,7 @@ interface PropsLista {
   podeEscrever: boolean;
   /** Ids com alteração em andamento (botões desabilitados). */
   pendentes: readonly number[];
+  onRepor: (insumo: Insumo) => void;
   onEditar: (insumo: Insumo) => void;
   onAlternarAtivo: (insumo: Insumo) => void;
 }
@@ -26,14 +27,26 @@ function textoEstoque(valorBase: number, insumo: Pick<Insumo, 'unidade_base'>): 
   return formatarEmbalagem(milesimosDeNumero(valorBase), insumo.unidade_base);
 }
 
+function iconeDoTipo(tipo: TipoInsumo) {
+  if (tipo === 'embalagem') return Package;
+  if (tipo === 'utensilio') return Utensils;
+  return Wheat;
+}
+
+function rotuloDoTipo(tipo: TipoInsumo): string {
+  if (tipo === 'embalagem') return 'Embalagem';
+  if (tipo === 'utensilio') return 'Utensílio';
+  return 'Ingrediente';
+}
+
 const CLASSE_ACAO =
   'min-h-12 flex-1 rounded-pilula border-2 border-coral-claro bg-surface px-4 text-sm font-bold text-text-main disabled:opacity-60';
 
-const ListaInsumos: React.FC<PropsLista> = ({ itens, podeEscrever, pendentes, onEditar, onAlternarAtivo }) => (
+const ListaInsumos: React.FC<PropsLista> = ({ itens, podeEscrever, pendentes, onRepor, onEditar, onAlternarAtivo }) => (
   <ul className="space-y-3">
     {itens.map((insumo) => {
       const ocupado = pendentes.includes(insumo.id);
-      const Icone = insumo.tipo === 'embalagem' ? Package : Wheat;
+      const Icone = iconeDoTipo(insumo.tipo);
       const minimo = milesimosDeNumero(insumo.estoque_minimo_base);
       return (
         <li key={insumo.id}>
@@ -50,7 +63,7 @@ const ListaInsumos: React.FC<PropsLista> = ({ itens, podeEscrever, pendentes, on
               <div className="min-w-0 flex-1">
                 <h3 className="break-words text-base font-extrabold text-text-main">{insumo.nome}</h3>
                 <p className="text-xs font-bold text-text-muted">
-                  {insumo.tipo === 'embalagem' ? 'Embalagem' : 'Ingrediente'}
+                  {rotuloDoTipo(insumo.tipo)}
                   {insumo.ativo ? '' : ' · Desativado'}
                 </p>
               </div>
@@ -63,18 +76,20 @@ const ListaInsumos: React.FC<PropsLista> = ({ itens, podeEscrever, pendentes, on
             </div>
 
             <dl className="grid grid-cols-2 gap-2 text-sm">
-              <div className="rounded-card bg-creme-claro px-3 py-2 text-vinho-escuro">
-                <dt className="text-xs font-bold">{insumo.tipo === 'embalagem' ? 'Custo por unidade' : 'Custo por unidade base'}</dt>
-                <dd className="font-extrabold">
+              <div className="rounded-card border border-border-subtle bg-background px-3 py-2">
+                <dt className="text-xs font-bold text-text-muted">
+                  {insumo.tipo === 'ingrediente' ? 'Custo por unidade base' : 'Custo por unidade'}
+                </dt>
+                <dd className="font-extrabold text-text-main">
                   {custoPorUnidadeParaExibir(insumo.custo_por_unidade_base, insumo.unidade_base)}
                 </dd>
               </div>
-              <div className="rounded-card bg-creme-claro px-3 py-2 text-vinho-escuro">
-                <dt className="text-xs font-bold">Em estoque</dt>
-                <dd className="font-extrabold">
+              <div className="rounded-card border border-border-subtle bg-background px-3 py-2">
+                <dt className="text-xs font-bold text-text-muted">Em estoque</dt>
+                <dd className="font-extrabold text-text-main">
                   {textoEstoque(insumo.saldo_base, insumo)}
                   {minimo > 0n && (
-                    <span className="block text-xs font-semibold">mín. {textoEstoque(insumo.estoque_minimo_base, insumo)}</span>
+                    <span className="block text-xs font-semibold text-text-muted">mín. {textoEstoque(insumo.estoque_minimo_base, insumo)}</span>
                   )}
                 </dd>
               </div>
@@ -101,13 +116,27 @@ const ListaInsumos: React.FC<PropsLista> = ({ itens, podeEscrever, pendentes, on
             )}
 
             {podeEscrever && (
-              <div className="flex gap-2">
-                <button type="button" disabled={ocupado} onClick={() => onEditar(insumo)} className={CLASSE_ACAO} aria-label={`Editar ${insumo.nome}`}>
-                  Editar
-                </button>
-                <button type="button" disabled={ocupado} onClick={() => onAlternarAtivo(insumo)} className={CLASSE_ACAO} aria-label={`${insumo.ativo ? 'Desativar' : 'Reativar'} ${insumo.nome}`}>
-                  {insumo.ativo ? 'Desativar' : 'Reativar'}
-                </button>
+              <div className="space-y-2">
+                {insumo.ativo && (
+                  <button
+                    type="button"
+                    disabled={ocupado}
+                    onClick={() => onRepor(insumo)}
+                    aria-label={`+ Comprar / Repor ${insumo.nome}`}
+                    className="flex min-h-11 w-full items-center justify-center gap-2 rounded-pilula bg-dourado px-4 text-sm font-extrabold text-tinta shadow-marca disabled:opacity-60"
+                  >
+                    <ShoppingCart size={16} aria-hidden="true" />
+                    <span>+ Comprar / Repor</span>
+                  </button>
+                )}
+                <div className="flex gap-2">
+                  <button type="button" disabled={ocupado} onClick={() => onEditar(insumo)} className={CLASSE_ACAO} aria-label={`Editar ${insumo.nome}`}>
+                    Editar
+                  </button>
+                  <button type="button" disabled={ocupado} onClick={() => onAlternarAtivo(insumo)} className={CLASSE_ACAO} aria-label={`${insumo.ativo ? 'Desativar' : 'Reativar'} ${insumo.nome}`}>
+                    {insumo.ativo ? 'Desativar' : 'Reativar'}
+                  </button>
+                </div>
               </div>
             )}
           </CartaoMarca>

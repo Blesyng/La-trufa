@@ -1,4 +1,4 @@
-import { Award, ChefHat, House, ShoppingBag, type LucideIcon } from 'lucide-react';
+import { Award, ChefHat, House, Wallet, type LucideIcon } from 'lucide-react';
 import type { GrupoMenu, PapelUsuario, RotaModulo } from '../tipos';
 
 export const ORDEM_GRUPOS: readonly GrupoMenu[] = ['principal', 'producao', 'vendas', 'conta'];
@@ -18,12 +18,12 @@ export const CAMINHOS_ESCONDIDOS: readonly string[] = ['/equipe', '/loja'];
 
 /**
  * Atalhos fixos da barra inferior do celular, na ordem. Cada slot só aparece se a rota
- * existir e estiver visível no menu: módulos novos (/vender, ...) se encaixam sozinhos
+ * existir e estiver visível no menu: módulos novos (/financeiro, ...) se encaixam sozinhos
  * ao registrar a rota com `menu`. Tudo que não é slot vai para a folha "Mais".
  */
 export const SLOTS_BARRA: readonly { caminho: string; rotulo: string; icone: LucideIcon }[] = [
   { caminho: '/', rotulo: 'Início', icone: House },
-  { caminho: '/vender', rotulo: 'Vender', icone: ShoppingBag },
+  { caminho: '/financeiro', rotulo: 'Financeiro', icone: Wallet },
   { caminho: '/fidelidade-painel', rotulo: 'Fidelidade', icone: Award },
   { caminho: '/receitas', rotulo: 'Receitas', icone: ChefHat },
 ];

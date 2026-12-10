@@ -247,6 +247,36 @@ describe('produtos: /api/produtos', () => {
       const r = await api.criar(cookieDe(ids.donaA), corpoManual({ descricao: 'x'.repeat(1001) }));
       assert.equal(r.status, 400);
     });
+
+    it('aceita estoque_minimo na criação e edição, e expõe saldo_unidades na listagem e no detalhe', async () => {
+      const criado = await produtoOk(corpoManual({ nome: unico('Dindin Estoque'), estoque_minimo: 8 }));
+      assert.equal(criado.estoque_minimo, 8);
+      assert.equal(criado.saldo_unidades, 0);
+
+      const mov = await chamar(base, 'POST', '/api/estoque/produtos/movimentos', {
+        cookies: cookieDe(ids.donaA),
+        corpo: { product_id: criado.id, tipo: 'producao', quantidade: 12 },
+      });
+      assert.equal(mov.status, 201, mov.texto);
+
+      const editado = await api.editar(cookieDe(ids.donaA), criado.id, { estoque_minimo: 15 });
+      assert.equal(editado.status, 200, editado.texto);
+      assert.equal(editado.json.estoque_minimo, 15);
+      assert.equal(editado.json.saldo_unidades, 12);
+
+      const detalhe = await api.detalhe(cookieDe(ids.donaA), criado.id);
+      assert.equal(detalhe.status, 200);
+      assert.equal(detalhe.json.estoque_minimo, 15);
+      assert.equal(detalhe.json.saldo_unidades, 12);
+
+      const lista = await api.listar(cookieDe(ids.donaA), `?q=${encodeURIComponent(criado.nome)}`);
+      assert.equal(lista.status, 200);
+      assert.equal(lista.json.items[0].estoque_minimo, 15);
+      assert.equal(lista.json.items[0].saldo_unidades, 12);
+
+      const invalido = await api.editar(cookieDe(ids.donaA), criado.id, { estoque_minimo: -5 });
+      assert.equal(invalido.status, 400);
+    });
   });
 
   describe('publicação', () => {

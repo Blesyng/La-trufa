@@ -224,7 +224,7 @@ describe('menu, navegação e acessibilidade', () => {
     renderizarCasca({ rotas, rota: '/' });
     await screen.findByText('PAGINA Início');
     const barra = navInferior();
-    // /vender e /fidelidade-painel não existem aqui, então só Início e Receitas aparecem como links.
+    // /financeiro e /fidelidade-painel não existem aqui, então só Início e Receitas aparecem como links.
     expect(within(barra).getAllByRole('link').map((l) => l.textContent)).toEqual(['Início', 'Receitas']);
     fireEvent.click(within(barra).getByRole('button', { name: 'Mais' }));
     const folha = await screen.findByRole('dialog', { name: 'Mais opções' });

@@ -133,6 +133,15 @@ describe('produtos: validação de entrada (servico.validarCampos)', () => {
     const c = servico.validarCampos({ publicado_pdv: true }, { criacao: false });
     assert.deepEqual(c, { publicado_pdv: true });
   });
+
+  it('estoque_minimo: padrão 0 na criação, aceita 0..100000 e recusa negativo, decimal ou acima do teto', () => {
+    assert.equal(servico.validarCampos({ nome: 'Dindin' }, { criacao: true }).estoque_minimo, 0);
+    assert.equal(servico.validarCampos({ nome: 'Dindin', estoque_minimo: 15 }, { criacao: true }).estoque_minimo, 15);
+    assert.equal(servico.validarCampos({ estoque_minimo: '100000' }, { criacao: false }).estoque_minimo, 100000);
+    assert.equal(erroDe(() => servico.validarCampos({ estoque_minimo: -1 }, { criacao: false })).status, 400);
+    assert.equal(erroDe(() => servico.validarCampos({ estoque_minimo: 2.5 }, { criacao: false })).status, 400);
+    assert.equal(erroDe(() => servico.validarCampos({ estoque_minimo: 100001 }, { criacao: false })).status, 400);
+  });
 });
 
 describe('produtos: consulta da listagem (servico.validarConsulta)', () => {

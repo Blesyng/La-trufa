@@ -22,6 +22,7 @@ const {
   formatarMilesimos,
 } = require('../../utils/quantidade');
 const { regraDeNegocio } = require('../../utils/http');
+const { diaValido } = require('../relatorios/calculo');
 
 const CODIGO_UNIQUE_VIOLATION = '23505';
 
@@ -72,7 +73,14 @@ const SQL_SALDO = `COALESCE((SELECT SUM(sm.delta_milesimos) FROM stock_movements
 // Estoque baixo: há mínimo cadastrado e o saldo é menor ou igual a ele (v1.2: "atual <= mínimo").
 const SQL_ESTOQUE_BAIXO = `(estoque_minimo_base > 0 AND ${SQL_SALDO} <= estoque_minimo_base * 1000)`;
 
-const TIPOS = Object.freeze(['ingrediente', 'embalagem']);
+const TIPOS = Object.freeze(['ingrediente', 'embalagem', 'utensilio']);
+const MAX_VALOR_COMPRA = 100000000000; // R$ 1 bilhão em centavos: limite de sanidade
+const TAMANHO_MAX_DESCRICAO_COMPRA = 120;
+const CATEGORIA_COMPRA_POR_TIPO = Object.freeze({
+  ingrediente: 'Insumos',
+  embalagem: 'Embalagem',
+  utensilio: 'Utensílios',
+});
 
 // ---------------------------------------------------------------------------
 // Conversões puras
@@ -110,6 +118,11 @@ function custoPorUnidadeBase(centavos, tamanhoMilesimos) {
 /** Escapa %, _ e o próprio caractere de escape (!) para usar em ILIKE ... ESCAPE '!'. */
 function escaparLike(texto) {
   return texto.replace(/[!%_]/g, (c) => `!${c}`);
+}
+
+/** Descrição do gasto gerado pela compra do insumo, limitada a 120 caracteres Unicode. */
+function descricaoCompra(nome) {
+  return Array.from(`Compra: ${nome}`).slice(0, TAMANHO_MAX_DESCRICAO_COMPRA).join('').trim();
 }
 
 // ---------------------------------------------------------------------------
@@ -166,6 +179,39 @@ function validarAlergenos(valor) {
   return ALERGENOS.filter((a) => escolhidos.has(a));
 }
 
+/** Valida os campos opcionais de lançamento automático da compra no financeiro (apenas na criação). */
+function validarCompraFinanceiro(obj, dados) {
+  if (!('registrar_financeiro' in obj) || obj.registrar_financeiro === undefined) return;
+  if (typeof obj.registrar_financeiro !== 'boolean') {
+    throw regraDeNegocio('Campo registrar_financeiro inválido: use verdadeiro ou falso.');
+  }
+  if (!obj.registrar_financeiro) return;
+
+  let dataCompra = null;
+  if ('data_compra' in obj && obj.data_compra !== undefined) {
+    if (typeof obj.data_compra !== 'string' || !diaValido(obj.data_compra)) {
+      throw regraDeNegocio('Data da compra inválida: use AAAA-MM-DD.');
+    }
+    dataCompra = obj.data_compra;
+  }
+
+  let valorCentavos;
+  if ('valor_compra_centavos' in obj && obj.valor_compra_centavos !== undefined) {
+    const v = obj.valor_compra_centavos;
+    if (!Number.isSafeInteger(v) || v <= 0 || v > MAX_VALOR_COMPRA) {
+      throw regraDeNegocio('Valor da compra inválido: informe centavos inteiros maiores que zero.');
+    }
+    valorCentavos = v;
+  } else {
+    valorCentavos = dados.preco_embalagem_centavos;
+    if (!Number.isSafeInteger(valorCentavos) || valorCentavos <= 0 || valorCentavos > MAX_VALOR_COMPRA) {
+      throw regraDeNegocio('Para registrar a compra no financeiro, informe um valor maior que zero.');
+    }
+  }
+
+  dados.compra_financeiro = { data: dataCompra, valor_centavos: valorCentavos };
+}
+
 /**
  * Corpo de criação (criacao = true: nome, embalagem e preço são obrigatórios) ou de edição
  * (só os campos enviados). Campos desconhecidos, como organization_id, são ignorados.
@@ -184,7 +230,9 @@ function validarCorpo(corpo, { criacao }) {
   if (criacao || 'preco' in obj) dados.preco_embalagem_centavos = validarPreco(obj.preco);
   if ('alergenos' in obj) dados.alergenos = validarAlergenos(obj.alergenos);
   if ('tipo' in obj) {
-    if (!TIPOS.includes(obj.tipo)) throw regraDeNegocio('Tipo inválido: use ingrediente ou embalagem.');
+    if (!TIPOS.includes(obj.tipo)) {
+      throw regraDeNegocio('Tipo inválido: use ingrediente, embalagem ou utensilio.');
+    }
     dados.tipo = obj.tipo;
   }
   if ('estoque_minimo' in obj) dados.estoque_minimo = validarEstoqueMinimo(obj.estoque_minimo);
@@ -192,6 +240,7 @@ function validarCorpo(corpo, { criacao }) {
     if (typeof obj.ativo !== 'boolean') throw regraDeNegocio(MSG_DADOS);
     dados.ativo = obj.ativo;
   }
+  if (criacao) validarCompraFinanceiro(obj, dados);
   if (!criacao && Object.keys(dados).length === 0) throw regraDeNegocio('Nada para alterar.');
   return dados;
 }
@@ -344,6 +393,44 @@ async function registrarAtividade(cliente, { organizationId, usuarioId, acao, de
   );
 }
 
+async function registrarCompraFinanceiro(cliente, { organizationId, insumo, compra, usuarioId }) {
+  const categoria = CATEGORIA_COMPRA_POR_TIPO[insumo.tipo] || 'Insumos';
+  const descricao = descricaoCompra(insumo.nome);
+  const { rows } = await cliente.query(
+    `INSERT INTO gastos_extras
+       (organization_id, data, descricao, categoria, valor_centavos, criado_por, origem_tipo, origem_id)
+     VALUES (
+       $1,
+       COALESCE($2::date, (now() AT TIME ZONE 'America/Sao_Paulo')::date),
+       $3, $4, $5, $6, 'insumo', $7
+     )
+     RETURNING id, data::text AS data, descricao, categoria, valor_centavos,
+               criado_por, origem_tipo, origem_id, created_at, updated_at`,
+    [
+      organizationId,
+      compra.data,
+      descricao,
+      categoria,
+      compra.valor_centavos,
+      usuarioId ?? null,
+      insumo.id,
+    ]
+  );
+  const g = rows[0];
+  return {
+    id: Number(g.id),
+    data: g.data,
+    descricao: g.descricao,
+    categoria: g.categoria,
+    valor_centavos: Number(g.valor_centavos),
+    criado_por: g.criado_por === null ? null : Number(g.criado_por),
+    origem_tipo: g.origem_tipo,
+    origem_id: g.origem_id === null ? null : Number(g.origem_id),
+    created_at: g.created_at,
+    updated_at: g.updated_at,
+  };
+}
+
 /** Trava a linha do insumo da loja (FOR UPDATE). Outra loja ou id inexistente: 404. */
 async function travarInsumo(cliente, organizationId, id) {
   const { rows } = await cliente.query(
@@ -438,13 +525,29 @@ async function criarInsumo(pool, organizationId, corpo, usuarioId) {
       tamanhoMilesimos: dados.embalagem.milesimos,
       usuarioId,
     });
+
+    let gastoRegistrado = null;
+    if (dados.compra_financeiro) {
+      gastoRegistrado = await registrarCompraFinanceiro(cliente, {
+        organizationId,
+        insumo: linha,
+        compra: dados.compra_financeiro,
+        usuarioId,
+      });
+    }
+
     await registrarAtividade(cliente, {
       organizationId,
       usuarioId,
       acao: 'insumo_criado',
-      detalhes: { insumo_id: Number(linha.id) },
+      detalhes: {
+        insumo_id: Number(linha.id),
+        ...(gastoRegistrado ? { gasto_id: gastoRegistrado.id } : {}),
+      },
     });
-    return montarIngrediente(linha);
+    const resultado = montarIngrediente(linha);
+    if (gastoRegistrado) resultado.gasto_registrado = gastoRegistrado;
+    return resultado;
   });
 }
 
@@ -491,7 +594,7 @@ async function atualizarInsumo(pool, organizationId, id, corpo, usuarioId, { emU
     if (novo.tipo !== atual.tipo) campos.push('tipo');
     if (campos.length === 0) return montarIngrediente(atual);
 
-    // Trocar ingrediente por embalagem (ou o contrário) muda como a receita conta o custo: só sem uso.
+    // Trocar o tipo (ingrediente, embalagem ou utensilio) muda como a receita conta o custo: só sem uso.
     if (campos.includes('tipo') && (await emUso(cliente, id, organizationId))) {
       throw regraDeNegocio('Item em uso numa receita: não dá para trocar o tipo.', 409);
     }
@@ -570,6 +673,7 @@ module.exports = {
   precoParaCentavos,
   custoPorUnidadeBase,
   escaparLike,
+  descricaoCompra,
   validarAlergenos,
   validarConsulta,
   validarCorpo,
@@ -580,6 +684,8 @@ module.exports = {
   atualizarInsumo,
   desativarInsumo,
   insumoEmUso,
+  TIPOS,
+  CATEGORIA_COMPRA_POR_TIPO,
   MSG_NAO_ENCONTRADO,
   ALERGENOS,
   UNIDADES_EMBALAGEM,

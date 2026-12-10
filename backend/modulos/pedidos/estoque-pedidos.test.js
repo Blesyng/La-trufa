@@ -398,3 +398,114 @@ describe('baixa de estoque: transições simultâneas e isolamento', () => {
     assert.equal(await amb.saldoMil(chocoB, amb.ids.orgB), 1000000n);
   });
 });
+
+describe('baixa automática e estorno de produtos prontos (dindins)', () => {
+  it('produto sem saldo pronto (0) não bloqueia venda rápida/produção e não cria movimento de produto', async () => {
+    const dindin = await amb.produto(dona, { nome: nomeUnico('Dindin Sem Saldo'), custo_manual: '2,00', preco: '6,00' });
+    const p = await pedidoDe(dona, dindin, 4);
+    await emProducao(dona, p.id);
+    assert.equal((await amb.mudarStatus(dona, p.id, 'pronto')).status, 200);
+    await amb.pagar(dona, p.id, { tipo: 'saldo', forma: 'pix', valor: '24,00', chave_idempotencia: nomeUnico('chave-dindin-0') });
+    assert.equal((await amb.mudarStatus(dona, p.id, 'entregue')).status, 200);
+    assert.equal(await amb.contarMovimentosDaOrigem(p.id), 0);
+    assert.equal(await amb.saldoProduto(dindin), 0);
+  });
+
+  it('produto com saldo pronto (10 un) baixa 4 un na venda sem baixar insumos de novo e sem duplicar ao entregar', async () => {
+    // Produto com receita mas ZERO insumos na despensa: venda dos prontos no freezer passa sem 409!
+    const leite = await insumo('Leite Dindin Pronto', { quantidade: '1', unidade: 'L' }, '5,00', null);
+    const rec = await receita('Rec Dindin Pronto', '10', [{ ingrediente_id: leite, quantidade: '1', unidade: 'L' }]);
+    const dindin = await produtoDeReceita(rec, '6,00');
+    await amb.produzirProduto(dona, { product_id: dindin, tipo: 'producao', quantidade: 10 });
+    assert.equal(await amb.saldoProduto(dindin), 10);
+
+    const p = await pedidoDe(dona, dindin, 4);
+    await emProducao(dona, p.id);
+    assert.deepEqual(await amb.deltasDaOrigem(p.id, 'venda', 'produto'), [{ item_id: dindin, delta: '-4000' }]);
+    assert.deepEqual(await amb.deltasDaOrigem(p.id, 'consumo', 'insumo'), []);
+    assert.equal(await amb.saldoProduto(dindin), 6);
+
+    assert.equal((await amb.mudarStatus(dona, p.id, 'pronto')).status, 200);
+    await amb.pagar(dona, p.id, { tipo: 'saldo', forma: 'pix', valor: '24,00', chave_idempotencia: nomeUnico('chave-dindin-ok') });
+    assert.equal((await amb.mudarStatus(dona, p.id, 'entregue')).status, 200);
+    assert.equal(await amb.saldoProduto(dindin), 6, 'pronto e entregue não baixam de novo');
+    assert.equal(await amb.contarMovimentosDaOrigem(p.id), 1);
+  });
+
+  it('estoque parcial: 3 dindins prontos + pedido de 5 baixa 3 prontos e insumos só dos 2 restantes; cancelar estorna tudo uma vez', async () => {
+    const choco = await insumo('Choco Parcial', { quantidade: '1', unidade: 'kg' }, '40,00', { quantidade: '1000', unidade: 'g' });
+    // Receita rende 10 un com 500 g -> 50 g por unidade
+    const rec = await receita('Rec Parcial', '10', [{ ingrediente_id: choco, quantidade: '500', unidade: 'g' }]);
+    const dindin = await produtoDeReceita(rec, '7,00');
+    await amb.produzirProduto(dona, { product_id: dindin, tipo: 'producao', quantidade: 3 });
+
+    const p = await pedidoDe(dona, dindin, 5);
+    await emProducao(dona, p.id);
+
+    // 3 prontos (venda) + 2 produzidos * 50 g = 100 g de chocolate (consumo)
+    assert.deepEqual(await amb.deltasDaOrigem(p.id, 'venda', 'produto'), [{ item_id: dindin, delta: '-3000' }]);
+    assert.deepEqual(await amb.deltasDaOrigem(p.id, 'consumo', 'insumo'), [{ item_id: choco, delta: '-100000' }]);
+    assert.equal(await amb.saldoProduto(dindin), 0);
+    assert.equal(await amb.saldoMil(choco), 900000n);
+
+    // Cancelar estorna produto pronto E insumo UMA única vez
+    const c1 = await amb.cancelar(gerente, p.id, 'Cliente desistiu do pedido');
+    assert.equal(c1.status, 200, c1.texto);
+    assert.equal(await amb.contarEstornos(p.id), 2);
+    assert.equal(await amb.saldoProduto(dindin), 3);
+    assert.equal(await amb.saldoMil(choco), 1000000n);
+
+    // Repetir cancelamento é idempotente
+    const c2 = await amb.cancelar(gerente, p.id, 'Cliente desistiu do pedido');
+    assert.equal(c2.status, 200);
+    assert.equal(c2.json.repetido, true);
+    assert.equal(await amb.contarEstornos(p.id), 2);
+    assert.equal(await amb.saldoProduto(dindin), 3);
+  });
+
+  it('mesmo produto repetido em dois itens do pedido agrega em um único movimento e transição simultânea não duplica', async () => {
+    const dindin = await amb.produto(dona, { nome: nomeUnico('Dindin Repetido'), custo_manual: '2,00', preco: '6,00' });
+    await amb.produzirProduto(dona, { product_id: dindin, tipo: 'producao', quantidade: 10 });
+
+    const r = await amb.criarPedido(dona, {
+      tipo_entrega: 'retirada',
+      itens: [
+        { product_id: dindin, quantidade: 2 },
+        { product_id: dindin, quantidade: 3 },
+      ],
+    });
+    assert.equal(r.status, 201, r.texto);
+    const respostas = await Promise.all([
+      amb.mudarStatus(dona, r.json.id, 'em_producao'),
+      amb.mudarStatus(gerente, r.json.id, 'em_producao'),
+    ]);
+    assert.deepEqual(respostas.map((x) => x.status), [200, 200]);
+    assert.deepEqual(respostas.map((x) => x.json.repetido).sort(), [false, true]);
+    assert.deepEqual(await amb.deltasDaOrigem(r.json.id, 'venda', 'produto'), [{ item_id: dindin, delta: '-5000' }]);
+    assert.equal(await amb.saldoProduto(dindin), 5);
+  });
+
+  it('pedido que vai direto para entregue sem passar por em_producao também baixa produto pronto de forma idempotente', async () => {
+    const dindin = await amb.produto(dona, { nome: nomeUnico('Dindin Direto'), custo_manual: '2,00', preco: '6,00' });
+    await amb.produzirProduto(dona, { product_id: dindin, tipo: 'producao', quantidade: 4 });
+    const p = await pedidoDe(dona, dindin, 2);
+    await amb.forcarStatus(p.id, 'pronto');
+    await amb.pagamentoDireto(p.id, 'saldo', 1200);
+    const ent = await amb.mudarStatus(dona, p.id, 'entregue');
+    assert.equal(ent.status, 200, ent.texto);
+    assert.deepEqual(await amb.deltasDaOrigem(p.id, 'venda', 'produto'), [{ item_id: dindin, delta: '-2000' }]);
+    assert.equal(await amb.saldoProduto(dindin), 2);
+  });
+
+  it('isolamento entre lojas: venda na loja A nunca altera saldo de produto pronto da loja B', async () => {
+    const dindinB = await amb.produto(amb.cookies.donoB, { nome: nomeUnico('Dindin B'), custo_manual: '2,00', preco: '6,00' });
+    await amb.produzirProduto(amb.cookies.donoB, { product_id: dindinB, tipo: 'producao', quantidade: 8 });
+    const dindinA = await amb.produto(dona, { nome: nomeUnico('Dindin A'), custo_manual: '2,00', preco: '6,00' });
+    await amb.produzirProduto(dona, { product_id: dindinA, tipo: 'producao', quantidade: 5 });
+
+    const p = await pedidoDe(dona, dindinA, 2);
+    await emProducao(dona, p.id);
+    assert.equal(await amb.saldoProduto(dindinA, amb.ids.orgA), 3);
+    assert.equal(await amb.saldoProduto(dindinB, amb.ids.orgB), 8);
+  });
+});

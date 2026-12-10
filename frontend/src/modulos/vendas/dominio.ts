@@ -15,6 +15,8 @@ export interface ProdutoVenda {
   /** Preço do sabor na 99Food. Opcional (campo novo): sem ele vale o preço normal. */
   preco_99food_centavos?: number | null;
   custo_unitario_centavos?: number | null;
+  /** Saldo disponível no freezer (unidades prontas), vindo de GET /api/produtos. */
+  saldo_unidades?: number;
 }
 
 /** "R$ 12,50" com espaço comum (serve para tela e para texto de WhatsApp). */
@@ -46,10 +48,24 @@ export function precoNoCanal(produto: ProdutoVenda, canal: Canal): number {
   return produto.preco_centavos;
 }
 
+/** Preço efetivo do sabor na venda: usa o preço digitado (se válido) ou o preço padrão do canal. */
+export function precoDaVenda(produto: ProdutoVenda, canal: Canal, textoEditado?: string): number {
+  if (textoEditado !== undefined && textoEditado.trim() !== '') {
+    const parseado = textoParaCentavos(textoEditado);
+    if (parseado !== null) return parseado;
+  }
+  return precoNoCanal(produto, canal);
+}
+
 export type Quantidades = Record<number, number>;
 
-export function somarTotal(produtos: ProdutoVenda[], quantidades: Quantidades, canal: Canal): number {
-  return produtos.reduce((soma, p) => soma + precoNoCanal(p, canal) * (quantidades[p.id] ?? 0), 0);
+export function somarTotal(
+  produtos: ProdutoVenda[],
+  quantidades: Quantidades,
+  canal: Canal,
+  precos?: Record<number, string>
+): number {
+  return produtos.reduce((soma, p) => soma + precoDaVenda(p, canal, precos?.[p.id]) * (quantidades[p.id] ?? 0), 0);
 }
 
 export function contarUnidades(quantidades: Quantidades): number {

@@ -113,6 +113,8 @@ export interface ProdutoResumo {
   custo_unitario_centavos: number | null;
   lucro_whatsapp_centavos: number | null;
   lucro_99food_centavos: number | null;
+  saldo_unidades: number;
+  estoque_minimo: number;
   ativo: boolean;
 }
 
@@ -170,6 +172,8 @@ export function lerProduto(valor: unknown): ProdutoDetalhe {
     custo_unitario_centavos: numeroOuNulo(d.custo_unitario_centavos),
     lucro_whatsapp_centavos: numeroOuNulo(d.lucro_whatsapp_centavos),
     lucro_99food_centavos: numeroOuNulo(d.lucro_99food_centavos),
+    saldo_unidades: numero(d.saldo_unidades),
+    estoque_minimo: numero(d.estoque_minimo),
     ativo: d.ativo !== false,
     ficha: lerFicha(d.ficha),
   };
@@ -195,6 +199,8 @@ export interface CorpoProduto {
   preco_99food?: string | null;
   /** Data URL reduzida, ou null para remover a foto. */
   foto?: string | null;
+  /** Estoque mínimo desejado no freezer (inteiro >= 0). */
+  estoque_minimo?: number;
 }
 
 export async function criarProduto(corpo: CorpoProduto): Promise<ProdutoDetalhe> {

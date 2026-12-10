@@ -1,0 +1,517 @@
+// Impressão térmica ESC/POS (58 mm) via Web Bluetooth ou Web Serial, com fallback
+// para a impressão do navegador quando nenhuma impressora física está conectada.
+
+export type StatusImpressora = 'desconectada' | 'conectando' | 'conectada';
+export type TipoConexaoImpressora = 'bluetooth' | 'serial' | null;
+
+export interface EstadoImpressora {
+  readonly status: StatusImpressora;
+  readonly tipo: TipoConexaoImpressora;
+  readonly nome: string | null;
+}
+
+export interface DadosImpressaoCodigo {
+  loja: string;
+  codigo: string;
+  expiraEm?: string | null;
+  urlCartao: string;
+}
+
+export type ModoImpressao = 'bluetooth' | 'serial' | 'navegador';
+
+/** UUIDs mais comuns em impressoras térmicas BLE 58 mm. */
+export const SERVICOS_BLE_IMPRESSORA = [
+  '000018f0-0000-1000-8000-00805f9b34fb',
+  'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
+  '49535343-fe7d-4ae5-8fa9-9fafd205e455',
+] as const;
+
+const TAMANHO_BLOCO_BYTES = 100;
+const LARGURA_LINHA_58MM = 32;
+const SEPARADOR_58MM = '-'.repeat(LARGURA_LINHA_58MM);
+const CLASSE_IMPRESSAO_CODIGO = 'imprimindo-codigo-termico';
+
+// Interfaces mínimas próprias para Web Bluetooth e Web Serial (sem depender de @types externos).
+interface CaracteristicaBluetooth {
+  properties?: {
+    write?: boolean;
+    writeWithoutResponse?: boolean;
+  };
+  writeValue?: (value: BufferSource) => Promise<void>;
+  writeValueWithoutResponse?: (value: BufferSource) => Promise<void>;
+}
+
+interface ServicoBluetooth {
+  getCharacteristics: () => Promise<CaracteristicaBluetooth[]>;
+}
+
+interface ServidorGattBluetooth {
+  connected?: boolean;
+  connect: () => Promise<ServidorGattBluetooth>;
+  disconnect: () => void;
+  getPrimaryService: (uuid: string) => Promise<ServicoBluetooth>;
+  getPrimaryServices?: () => Promise<ServicoBluetooth[]>;
+}
+
+interface DispositivoBluetooth {
+  name?: string;
+  gatt?: ServidorGattBluetooth;
+  addEventListener?: (evento: string, ouvinte: () => void) => void;
+  removeEventListener?: (evento: string, ouvinte: () => void) => void;
+}
+
+interface NavegadorBluetooth {
+  requestDevice: (opcoes: {
+    acceptAllDevices: boolean;
+    optionalServices: string[];
+  }) => Promise<DispositivoBluetooth>;
+}
+
+interface EscritorSerial {
+  write: (chunk: Uint8Array) => Promise<void>;
+  releaseLock: () => void;
+}
+
+interface PortaSerial {
+  open: (opcoes: { baudRate: number }) => Promise<void>;
+  close: () => Promise<void>;
+  writable: { getWriter: () => EscritorSerial } | null;
+}
+
+interface NavegadorSerial {
+  requestPort: () => Promise<PortaSerial>;
+}
+
+interface NavegadorComImpressora {
+  bluetooth?: NavegadorBluetooth;
+  serial?: NavegadorSerial;
+}
+
+function obterNavegador(): NavegadorComImpressora | null {
+  if (typeof navigator === 'undefined') return null;
+  return navigator as unknown as NavegadorComImpressora;
+}
+
+function nomeDoErro(erro: unknown): string {
+  if (erro && typeof erro === 'object' && 'name' in erro) {
+    const nome = (erro as { name?: unknown }).name;
+    if (typeof nome === 'string') return nome;
+  }
+  return '';
+}
+
+/** Remove acentos e caracteres fora do ASCII imprimível para compatibilidade universal ESC/POS. */
+export function sanitizarTextoEscPos(texto: string): string {
+  return texto
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[–—·]/g, '-')
+    .replace(/[“”]/g, '"')
+    .replace(/[‘’]/g, "'")
+    .replace(/[^\x20-\x7e\n]/g, '')
+    .trim();
+}
+
+/** Formata data ISO ou texto curto para exibição em etiquetas e cupons. */
+export function formatarValidadeImpressao(expiraEm: string | null | undefined): string {
+  if (!expiraEm) return '';
+  const limpo = expiraEm.trim();
+  const dataPura = /^(\d{4})-(\d{2})-(\d{2})$/.exec(limpo);
+  if (dataPura) return `${dataPura[3]}/${dataPura[2]}/${dataPura[1]}`;
+  const data = new Date(limpo);
+  if (!Number.isNaN(data.getTime()) && limpo.includes('-')) {
+    return data.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  }
+  return limpo;
+}
+
+/** Encurta URL para caber melhor em papel de 58 mm (remove protocolo). */
+export function encurtarUrlCartao(urlCartao: string): string {
+  return urlCartao.trim().replace(/^https?:\/\//i, '').replace(/\/$/, '');
+}
+
+function codificarAscii(texto: string): number[] {
+  const bytes: number[] = [];
+  for (let i = 0; i < texto.length; i += 1) {
+    const codigo = texto.charCodeAt(i);
+    if (codigo === 0x0a || (codigo >= 0x20 && codigo <= 0x7e)) {
+      bytes.push(codigo);
+    }
+  }
+  return bytes;
+}
+
+function comandosQrCodeEscPos(conteudo: string): number[] {
+  const dadosQr = codificarAscii(sanitizarTextoEscPos(conteudo));
+  if (dadosQr.length === 0) return [];
+  const tamanho = dadosQr.length + 3;
+  const pL = tamanho & 0xff;
+  const pH = (tamanho >> 8) & 0xff;
+
+  return [
+    // Modelo 2
+    0x1d, 0x28, 0x6b, 0x04, 0x00, 0x31, 0x41, 0x32, 0x00,
+    // Tamanho do módulo (6 dots — boa leitura em 58 mm)
+    0x1d, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x43, 0x06,
+    // Correção de erro nível M
+    0x1d, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x45, 0x31,
+    // Armazenar dados no símbolo
+    0x1d, 0x28, 0x6b, pL, pH, 0x31, 0x50, 0x30,
+    ...dadosQr,
+    // Imprimir o símbolo armazenado
+    0x1d, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x51, 0x30,
+  ];
+}
+
+/**
+ * Monta o buffer ESC/POS completo (58 mm) do cupom de código de fidelidade:
+ * cabeçalho da loja, código ampliado espaçado, validade, instrução, QR Code e corte parcial.
+ */
+export function gerarComandosEscPosCodigo({ loja, codigo, expiraEm, urlCartao }: DadosImpressaoCodigo): Uint8Array {
+  const nomeLoja = sanitizarTextoEscPos(loja || 'LA TRUFFA DOCES').toUpperCase() || 'LA TRUFFA DOCES';
+  const codigoLimpo = sanitizarTextoEscPos(codigo).toUpperCase();
+  const codigoEspacado = codigoLimpo.split('').join(' ');
+  const validade = sanitizarTextoEscPos(formatarValidadeImpressao(expiraEm));
+  const urlLimpa = sanitizarTextoEscPos(urlCartao);
+  const urlCurta = sanitizarTextoEscPos(encurtarUrlCartao(urlCartao));
+
+  const bytes: number[] = [
+    // ESC @ — inicializa a impressora
+    0x1b, 0x40,
+    // ESC a 1 — centralizar
+    0x1b, 0x61, 0x01,
+    // Negrito ligado + nome da loja
+    0x1b, 0x45, 0x01,
+    ...codificarAscii(`${nomeLoja}\n`),
+    // Negrito desligado + subtítulo e separador
+    0x1b, 0x45, 0x00,
+    ...codificarAscii('CARTAO FIDELIDADE\n'),
+    ...codificarAscii(`${SEPARADOR_58MM}\n`),
+    // Código gigante (GS ! 0x33) em negrito
+    0x1b, 0x45, 0x01,
+    0x1d, 0x21, 0x33,
+    ...codificarAscii(`${codigoEspacado}\n`),
+    // Reset tamanho e negrito
+    0x1d, 0x21, 0x00,
+    0x1b, 0x45, 0x00,
+    ...codificarAscii(`${SEPARADOR_58MM}\n`),
+  ];
+
+  if (validade) {
+    bytes.push(...codificarAscii(`Valido ate: ${validade}\n`));
+  }
+
+  bytes.push(...codificarAscii('Escaneie o QR ou acesse:\n'));
+  if (urlCurta) {
+    bytes.push(...codificarAscii(`${urlCurta}\n`));
+  }
+
+  if (urlLimpa) {
+    bytes.push(0x0a, ...comandosQrCodeEscPos(urlLimpa));
+  }
+
+  // 4 quebras de linha para avançar o papel + corte parcial (GS V 66 0)
+  bytes.push(0x0a, 0x0a, 0x0a, 0x0a, 0x1d, 0x56, 0x42, 0x00);
+
+  return new Uint8Array(bytes);
+}
+
+// ---------------------------------------------------------------------------
+// Estado singleton da conexão
+// ---------------------------------------------------------------------------
+
+const ESTADO_DESCONECTADA: EstadoImpressora = Object.freeze({
+  status: 'desconectada',
+  tipo: null,
+  nome: null,
+});
+
+let estadoAtual: EstadoImpressora = ESTADO_DESCONECTADA;
+const ouvintes = new Set<(estado: EstadoImpressora) => void>();
+
+let dispositivoBt: DispositivoBluetooth | null = null;
+let caracteristicaBt: CaracteristicaBluetooth | null = null;
+let ouvinteDesconexaoBt: (() => void) | null = null;
+let portaSerialAtiva: PortaSerial | null = null;
+
+function atualizarEstado(proximo: EstadoImpressora): void {
+  estadoAtual = Object.freeze({
+    status: proximo.status,
+    tipo: proximo.tipo,
+    nome: proximo.nome,
+  });
+  ouvintes.forEach((cb) => cb(estadoAtual));
+}
+
+function limparReferenciasInternas(): void {
+  if (dispositivoBt && ouvinteDesconexaoBt) {
+    dispositivoBt.removeEventListener?.('gattserverdisconnected', ouvinteDesconexaoBt);
+  }
+  dispositivoBt = null;
+  caracteristicaBt = null;
+  ouvinteDesconexaoBt = null;
+  portaSerialAtiva = null;
+}
+
+export function suportaBluetooth(): boolean {
+  const nav = obterNavegador();
+  return Boolean(nav?.bluetooth && typeof nav.bluetooth.requestDevice === 'function');
+}
+
+export function suportaSerial(): boolean {
+  const nav = obterNavegador();
+  return Boolean(nav?.serial && typeof nav.serial.requestPort === 'function');
+}
+
+export function obterEstadoImpressora(): EstadoImpressora {
+  return estadoAtual;
+}
+
+export function assinarEstadoImpressora(cb: (estado: EstadoImpressora) => void): () => void {
+  ouvintes.add(cb);
+  return () => {
+    ouvintes.delete(cb);
+  };
+}
+
+async function encontrarCaracteristicaEscrita(servidor: ServidorGattBluetooth): Promise<CaracteristicaBluetooth | null> {
+  const ehGravavel = (c: CaracteristicaBluetooth): boolean =>
+    Boolean(
+      (c.properties?.writeWithoutResponse && typeof c.writeValueWithoutResponse === 'function') ||
+        (c.properties?.write && typeof c.writeValue === 'function') ||
+        typeof c.writeValueWithoutResponse === 'function' ||
+        typeof c.writeValue === 'function'
+    );
+
+  for (const uuid of SERVICOS_BLE_IMPRESSORA) {
+    try {
+      const servico = await servidor.getPrimaryService(uuid);
+      const caracteristicas = await servico.getCharacteristics();
+      const encontrada = caracteristicas.find(
+        (c) => Boolean(c.properties?.writeWithoutResponse || c.properties?.write) && ehGravavel(c)
+      );
+      if (encontrada) return encontrada;
+    } catch {
+      // Serviço não presente nesta impressora; tenta o próximo UUID.
+    }
+  }
+
+  if (typeof servidor.getPrimaryServices === 'function') {
+    try {
+      const servicos = await servidor.getPrimaryServices();
+      for (const servico of servicos) {
+        const caracteristicas = await servico.getCharacteristics();
+        const encontrada = caracteristicas.find(
+          (c) => Boolean(c.properties?.writeWithoutResponse || c.properties?.write) && ehGravavel(c)
+        );
+        if (encontrada) return encontrada;
+      }
+    } catch {
+      // Alguns navegadores não permitem listar todos os serviços.
+    }
+  }
+
+  return null;
+}
+
+export async function desconectarImpressora(): Promise<void> {
+  const bt = dispositivoBt;
+  const serial = portaSerialAtiva;
+  limparReferenciasInternas();
+
+  try {
+    if (bt?.gatt?.connected) bt.gatt.disconnect();
+  } catch {
+    // Ignora erro ao encerrar GATT já desconectado.
+  }
+
+  try {
+    if (serial) await serial.close();
+  } catch {
+    // Ignora erro ao fechar porta já fechada.
+  }
+
+  atualizarEstado(ESTADO_DESCONECTADA);
+}
+
+export async function conectarImpressoraBluetooth(): Promise<{ nome: string }> {
+  const bluetooth = obterNavegador()?.bluetooth;
+  if (!bluetooth || typeof bluetooth.requestDevice !== 'function') {
+    throw new Error(
+      'Este navegador não suporta Bluetooth direto. Use Chrome ou Edge no Android/computador, ou imprima pelo navegador.'
+    );
+  }
+
+  await desconectarImpressora();
+  atualizarEstado({ status: 'conectando', tipo: 'bluetooth', nome: null });
+
+  try {
+    const dispositivo = await bluetooth.requestDevice({
+      acceptAllDevices: true,
+      optionalServices: [...SERVICOS_BLE_IMPRESSORA],
+    });
+
+    if (!dispositivo.gatt) {
+      throw new Error('O aparelho selecionado não expõe conexão GATT para impressão.');
+    }
+
+    const servidor = await dispositivo.gatt.connect();
+    const caracteristica = await encontrarCaracteristicaEscrita(servidor);
+    if (!caracteristica) {
+      servidor.disconnect();
+      throw new Error(
+        'Impressora encontrada, mas nenhum canal Bluetooth compatível foi localizado. Tente a impressão padrão do sistema.'
+      );
+    }
+
+    const nome = dispositivo.name?.trim() || 'Impressora Bluetooth';
+    const aoDesconectar = () => {
+      limparReferenciasInternas();
+      atualizarEstado(ESTADO_DESCONECTADA);
+    };
+
+    dispositivoBt = dispositivo;
+    caracteristicaBt = caracteristica;
+    ouvinteDesconexaoBt = aoDesconectar;
+    dispositivo.addEventListener?.('gattserverdisconnected', aoDesconectar);
+
+    atualizarEstado({ status: 'conectada', tipo: 'bluetooth', nome });
+    return { nome };
+  } catch (erro) {
+    limparReferenciasInternas();
+    atualizarEstado(ESTADO_DESCONECTADA);
+    const nomeErro = nomeDoErro(erro);
+    if (nomeErro === 'NotFoundError' || nomeErro === 'AbortError') {
+      throw new Error('Nenhuma impressora Bluetooth foi selecionada.', { cause: erro });
+    }
+    if (nomeErro === 'SecurityError' || nomeErro === 'NotAllowedError') {
+      throw new Error('Permissão de Bluetooth negada. Autorize o acesso ou use a impressão padrão do navegador.', { cause: erro });
+    }
+    if (erro instanceof Error && erro.message) throw erro;
+    throw new Error('Não foi possível conectar à impressora Bluetooth. Tente novamente ou imprima pelo navegador.', { cause: erro });
+  }
+}
+
+export async function conectarImpressoraSerial(): Promise<{ nome: string }> {
+  const serial = obterNavegador()?.serial;
+  if (!serial || typeof serial.requestPort !== 'function') {
+    throw new Error(
+      'Este navegador não suporta conexão USB direta. Use Chrome ou Edge no computador, ou imprima pelo navegador.'
+    );
+  }
+
+  await desconectarImpressora();
+  atualizarEstado({ status: 'conectando', tipo: 'serial', nome: null });
+
+  try {
+    const porta = await serial.requestPort();
+    await porta.open({ baudRate: 9600 });
+
+    if (!porta.writable) {
+      await porta.close().catch(() => undefined);
+      throw new Error('A porta USB selecionada não aceita escrita de impressão.');
+    }
+
+    const nome = 'Impressora USB';
+    portaSerialAtiva = porta;
+    atualizarEstado({ status: 'conectada', tipo: 'serial', nome });
+    return { nome };
+  } catch (erro) {
+    limparReferenciasInternas();
+    atualizarEstado(ESTADO_DESCONECTADA);
+    const nomeErro = nomeDoErro(erro);
+    if (nomeErro === 'NotFoundError' || nomeErro === 'AbortError') {
+      throw new Error('Nenhuma impressora USB foi selecionada.', { cause: erro });
+    }
+    if (nomeErro === 'SecurityError' || nomeErro === 'NotAllowedError') {
+      throw new Error('Permissão de USB negada. Autorize o acesso ou use a impressão padrão do navegador.', { cause: erro });
+    }
+    if (erro instanceof Error && erro.message) throw erro;
+    throw new Error('Não foi possível conectar à impressora USB. Verifique o cabo ou imprima pelo navegador.', { cause: erro });
+  }
+}
+
+async function enviarEmBlocosBluetooth(caracteristica: CaracteristicaBluetooth, dados: Uint8Array): Promise<void> {
+  const semResposta = Boolean(
+    caracteristica.properties?.writeWithoutResponse && typeof caracteristica.writeValueWithoutResponse === 'function'
+  );
+  for (let i = 0; i < dados.length; i += TAMANHO_BLOCO_BYTES) {
+    const bloco = dados.slice(i, i + TAMANHO_BLOCO_BYTES);
+    if (semResposta && caracteristica.writeValueWithoutResponse) {
+      await caracteristica.writeValueWithoutResponse(bloco);
+    } else if (caracteristica.writeValue) {
+      await caracteristica.writeValue(bloco);
+    } else if (caracteristica.writeValueWithoutResponse) {
+      await caracteristica.writeValueWithoutResponse(bloco);
+    } else {
+      throw new Error('Canal Bluetooth sem método de escrita.');
+    }
+  }
+}
+
+async function enviarEmBlocosSerial(porta: PortaSerial, dados: Uint8Array): Promise<void> {
+  if (!porta.writable) throw new Error('Porta USB indisponível para escrita.');
+  const escritor = porta.writable.getWriter();
+  try {
+    for (let i = 0; i < dados.length; i += TAMANHO_BLOCO_BYTES) {
+      const bloco = dados.slice(i, i + TAMANHO_BLOCO_BYTES);
+      await escritor.write(bloco);
+    }
+  } finally {
+    escritor.releaseLock();
+  }
+}
+
+/**
+ * Envia o cupom ESC/POS diretamente se houver impressora Bluetooth ou Serial conectada.
+ * Caso contrário, devolve `{ modo: 'navegador' }` para a tela acionar `window.print()`.
+ */
+export async function imprimirCodigoEscPos(dados: DadosImpressaoCodigo): Promise<{ modo: ModoImpressao }> {
+  if (estadoAtual.status === 'conectada' && estadoAtual.tipo === 'bluetooth' && caracteristicaBt) {
+    if (dispositivoBt?.gatt && dispositivoBt.gatt.connected === false) {
+      await desconectarImpressora();
+      return { modo: 'navegador' };
+    }
+    const buffer = gerarComandosEscPosCodigo(dados);
+    try {
+      await enviarEmBlocosBluetooth(caracteristicaBt, buffer);
+      return { modo: 'bluetooth' };
+    } catch {
+      await desconectarImpressora();
+      throw new Error('A conexão com a impressora Bluetooth caiu durante a impressão. Reconecte ou imprima pelo navegador.');
+    }
+  }
+
+  if (estadoAtual.status === 'conectada' && estadoAtual.tipo === 'serial' && portaSerialAtiva) {
+    const buffer = gerarComandosEscPosCodigo(dados);
+    try {
+      await enviarEmBlocosSerial(portaSerialAtiva, buffer);
+      return { modo: 'serial' };
+    } catch {
+      await desconectarImpressora();
+      throw new Error('Falha ao enviar para a impressora USB. Reconecte ou imprima pelo navegador.');
+    }
+  }
+
+  return { modo: 'navegador' };
+}
+
+/**
+ * Aciona `window.print()` marcando o `<body>` para imprimir somente `.somente-impressao-codigo`
+ * (etiqueta térmica 58 mm), evitando conflito com outros conteúdos ou `.copia-impressao`.
+ */
+export function acionarImpressaoNavegadorCodigo(): void {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return;
+  document.body.classList.add(CLASSE_IMPRESSAO_CODIGO);
+
+  const limpar = () => {
+    document.body.classList.remove(CLASSE_IMPRESSAO_CODIGO);
+  };
+
+  window.addEventListener('afterprint', limpar, { once: true });
+  try {
+    window.print();
+  } finally {
+    window.setTimeout(limpar, 1000);
+  }
+}

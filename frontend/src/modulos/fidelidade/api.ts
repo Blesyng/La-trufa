@@ -5,7 +5,14 @@ import { api } from '../../services/apiClient';
 // Tipos
 // ---------------------------------------------------------------------------
 
-export interface ConfigPublica {
+export interface ContatoLoja {
+  whatsapp_loja: string | null;
+  instagram_loja: string | null;
+  horario_funcionamento: string | null;
+  mensagem_cliente: string | null;
+}
+
+export interface ConfigPublica extends ContatoLoja {
   nome_promocao: string;
   selos_necessarios: number;
   descricao_premio: string;
@@ -15,6 +22,38 @@ export interface ConfigPublica {
 
 export interface ConfigPainel extends ConfigPublica {
   url_publica: string;
+}
+
+export interface ProdutoCardapio {
+  id: number;
+  nome: string;
+  descricao: string | null;
+  categoria: string;
+  preco_centavos: number;
+  foto: string | null;
+  saldo_unidades: number;
+}
+
+export interface CardapioPublico {
+  loja: string;
+  config: ContatoLoja & { nome_promocao: string };
+  produtos: ProdutoCardapio[];
+}
+
+export interface ItemPedidoCliente {
+  nome_produto: string;
+  quantidade: number;
+  preco_unitario_centavos: number;
+}
+
+export interface PedidoCliente {
+  id: number;
+  numero: number;
+  criado_em: string;
+  status: string;
+  canal: string;
+  total_centavos: number;
+  itens: ItemPedidoCliente[];
 }
 
 export interface ResgateAberto {
@@ -110,15 +149,23 @@ export interface Insights {
 
 const publico = axios.create({ baseURL: import.meta.env.VITE_API_URL || '/api' });
 
-const comToken = (token: string) => ({ headers: { Authorization: `Bearer ${token}` } });
+const comToken = (token: string) => ({
+  headers: { Authorization: `Bearer ${token}`, 'x-fidelidade-token': token },
+});
 
 export const lerConfigPublica = async (loja?: string) =>
   (await publico.get<{ loja: { nome: string; slug: string }; config: ConfigPublica }>('/fidelidade/publico/config', { params: { l: loja } })).data;
+
+export const lerCardapioPublico = async (loja?: string) =>
+  (await publico.get<CardapioPublico>('/fidelidade/publico/cardapio', { params: { l: loja } })).data;
 
 export const cadastrarCliente = async (dados: { nome: string; whatsapp: string; loja?: string }) =>
   (await publico.post<CartaoComToken>('/fidelidade/publico/cadastro', { l: dados.loja, nome: dados.nome, whatsapp: dados.whatsapp })).data;
 
 export const lerCartao = async (token: string) => (await publico.get<Cartao>('/fidelidade/publico/cartao', comToken(token))).data;
+
+export const lerPedidosCliente = async (token: string) =>
+  (await publico.get<{ pedidos: PedidoCliente[] }>('/fidelidade/publico/pedidos', comToken(token))).data.pedidos;
 
 export const validarCodigo = async (token: string, codigo: string) =>
   (await publico.post<Cartao>('/fidelidade/publico/validar', { codigo }, comToken(token))).data;
@@ -132,7 +179,7 @@ export const resgatarPremio = async (token: string) =>
 
 export const lerConfigPainel = async () => (await api.get<{ config: ConfigPainel }>('/fidelidade/config')).data.config;
 export const salvarConfigPainel = async (dados: Partial<ConfigPainel>) =>
-  (await api.put<{ config: ConfigPainel }>('/fidelidade/config', dados)).data.config;
+  (await api.patch<{ config: ConfigPainel }>('/fidelidade/config', dados)).data.config;
 
 export const listarLeads = async () => (await api.get<{ leads: Lead[] }>('/fidelidade/leads')).data.leads;
 export const lerLead = async (id: number) => (await api.get<{ lead: LeadDetalhe }>(`/fidelidade/leads/${id}`)).data.lead;

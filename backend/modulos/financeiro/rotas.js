@@ -13,8 +13,13 @@ const { escopo, idDoParametro } = require('../../middlewares/tenant');
 const { responderErro, regraDeNegocio } = require('../../utils/http');
 const { diaValido, mesValido, limitesDoMes } = require('../relatorios/calculo');
 
-const COLUNAS = "id, data::text AS data, descricao, categoria, valor_centavos, criado_por, created_at, updated_at";
+const COLUNAS = "id, data::text AS data, descricao, categoria, valor_centavos, criado_por, origem_tipo, origem_id, created_at, updated_at";
 const MAX_VALOR = 100000000000; // R$ 1 bilhão em centavos: limite de sanidade
+const CATEGORIAS_INSUMOS = new Set(['insumos', 'ingredientes', 'embalagem', 'utensílios', 'utensilios']);
+
+function ehCategoriaInsumo(categoria) {
+  return typeof categoria === 'string' && CATEGORIAS_INSUMOS.has(categoria.trim().toLowerCase());
+}
 
 function validar(corpo, parcial) {
   if (!corpo || typeof corpo !== 'object' || Array.isArray(corpo)) throw regraDeNegocio('Corpo inválido.');
@@ -66,7 +71,18 @@ function criarRotasFinanceiro({ pool } = {}) {
         [organizationId, de, ate]
       );
       const total = rows.reduce((s, l) => s + Number(l.valor_centavos), 0);
-      return res.status(200).json({ mes, total_centavos: total, itens: rows.map(saida) });
+      const totalInsumos = rows.reduce(
+        (s, l) => s + (ehCategoriaInsumo(l.categoria) ? Number(l.valor_centavos) : 0),
+        0
+      );
+      const totalOutros = total - totalInsumos;
+      return res.status(200).json({
+        mes,
+        total_centavos: total,
+        total_insumos_centavos: totalInsumos,
+        total_outros_centavos: totalOutros,
+        itens: rows.map(saida),
+      });
     } catch (erro) {
       return responderErro(res, erro);
     }
@@ -128,8 +144,10 @@ function saida(l) {
   return {
     id: Number(l.id), data: l.data, descricao: l.descricao, categoria: l.categoria,
     valor_centavos: Number(l.valor_centavos), criado_por: l.criado_por === null ? null : Number(l.criado_por),
+    origem_tipo: l.origem_tipo ?? null,
+    origem_id: l.origem_id === null || l.origem_id === undefined ? null : Number(l.origem_id),
     created_at: l.created_at, updated_at: l.updated_at,
   };
 }
 
-module.exports = { criarRotasFinanceiro };
+module.exports = { criarRotasFinanceiro, ehCategoriaInsumo };

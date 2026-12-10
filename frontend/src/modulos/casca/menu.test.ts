@@ -63,16 +63,42 @@ describe('dividirBarraInferior', () => {
   const com = (...c: string[]): RotaModulo[] =>
     c.map((caminho) => ({ caminho, elemento, menu: { rotulo: caminho, icone: House, grupo: 'principal', ordem: 0 } }));
 
-  it('só entram na barra os slots (Início, Vender, Fidelidade, Receitas) cuja rota existe, nessa ordem', () => {
+  const rotasCompletas: RotaModulo[] = [
+    { caminho: '/receitas', elemento, menu: { rotulo: 'Receitas', icone: House, grupo: 'producao', ordem: 2 } },
+    { caminho: '/', elemento, menu: { rotulo: 'Início', icone: House, grupo: 'principal', ordem: 0 } },
+    { caminho: '/vender', elemento, menu: { rotulo: 'Vender', icone: ShoppingCart, grupo: 'vendas', ordem: 1 } },
+    { caminho: '/fidelidade-painel', elemento, menu: { rotulo: 'Fidelidade', icone: House, grupo: 'vendas', ordem: 2 } },
+    {
+      caminho: '/financeiro',
+      elemento,
+      papeis: ['owner', 'manager'],
+      menu: { rotulo: 'Financeiro', icone: House, grupo: 'vendas', ordem: 50 },
+    },
+    { caminho: '/conta', elemento, menu: { rotulo: 'Minha conta', icone: UserRound, grupo: 'conta', ordem: 2 } },
+  ];
+
+  it('para owner e manager, barra segue [Início, Financeiro, Fidelidade, Receitas] e /vender vai para Mais', () => {
+    for (const papel of ['owner', 'manager'] as const) {
+      const { barra, mais } = dividirBarraInferior(itensDeMenu(rotasCompletas, papel));
+      expect(barra.map((b) => b.rotulo)).toEqual(['Início', 'Financeiro', 'Fidelidade', 'Receitas']);
+      expect(barra.map((b) => b.caminho)).toEqual(['/', '/financeiro', '/fidelidade-painel', '/receitas']);
+      expect(mais.map((m) => m.caminho)).toContain('/vender');
+      expect(mais.map((m) => m.caminho)).toContain('/conta');
+    }
+  });
+
+  it('para staff, Financeiro some da barra (papel restrito) e /vender continua na folha Mais', () => {
+    const { barra, mais } = dividirBarraInferior(itensDeMenu(rotasCompletas, 'staff'));
+    expect(barra.map((b) => b.rotulo)).toEqual(['Início', 'Fidelidade', 'Receitas']);
+    expect(barra.map((b) => b.caminho)).toEqual(['/', '/fidelidade-painel', '/receitas']);
+    expect(mais.map((m) => m.caminho)).not.toContain('/financeiro');
+    expect(mais.map((m) => m.caminho)).toContain('/vender');
+  });
+
+  it('só entram na barra os slots cuja rota existe, mantendo o resto em Mais', () => {
     const { barra, mais } = dividirBarraInferior(itensDeMenu(com('/receitas', '/', '/insumos', '/fidelidade-painel', '/conta'), 'owner'));
     expect(barra.map((b) => b.caminho)).toEqual(['/', '/fidelidade-painel', '/receitas']);
     expect(mais.map((m) => m.caminho).sort()).toEqual(['/conta', '/insumos']);
-  });
-
-  it('uma rota nova /vender se encaixa sozinha no slot Vender', () => {
-    const { barra, mais } = dividirBarraInferior(itensDeMenu(com('/', '/vender', '/relatorios'), 'owner'));
-    expect(barra.map((b) => b.rotulo)).toEqual(['Início', 'Vender']);
-    expect(mais.map((m) => m.caminho)).toEqual(['/relatorios']);
   });
 });
 

@@ -8,7 +8,9 @@
  */
 const { spawnSync, execFileSync } = require('node:child_process');
 const crypto = require('node:crypto');
+const fs = require('node:fs');
 const net = require('node:net');
+const path = require('node:path');
 
 const nome = `ladoces-test-pg-${crypto.randomBytes(4).toString('hex')}`;
 const senha = crypto.randomBytes(12).toString('hex');
@@ -28,6 +30,23 @@ function derrubar() {
   spawnSync('docker', ['rm', '-f', nome], { stdio: 'ignore' });
 }
 
+function coletarTestes(entradas) {
+  const arquivos = [];
+  const visitar = (alvo) => {
+    if (!fs.existsSync(alvo)) return;
+    const st = fs.statSync(alvo);
+    if (st.isDirectory()) {
+      for (const nomeItem of fs.readdirSync(alvo).sort()) {
+        visitar(path.join(alvo, nomeItem));
+      }
+    } else if (alvo.endsWith('.test.js')) {
+      arquivos.push(alvo);
+    }
+  };
+  for (const entrada of entradas) visitar(entrada);
+  return arquivos;
+}
+
 async function principal() {
   const porta = await portaLivre();
   execFileSync('docker', [
@@ -45,9 +64,10 @@ async function principal() {
   await new Promise((res) => setTimeout(res, 1500));
 
   const alvos = process.argv.slice(2);
+  const arquivos = coletarTestes(alvos.length ? alvos : ['tests', 'modulos', 'dominio', 'servicos']);
   const resultado = spawnSync(
     process.execPath,
-    ['--test', '--test-concurrency=1', ...(alvos.length ? alvos : ['tests/', 'modulos/', 'dominio/', 'servicos/'])],
+    ['--test', '--test-concurrency=1', ...arquivos],
     {
       stdio: 'inherit',
       env: {

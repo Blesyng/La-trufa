@@ -73,7 +73,7 @@ interface BarraInferiorProps {
 }
 
 /**
- * Barra inferior fixa do celular (e tablet): Início · Vender · Fidelidade · Receitas · Mais.
+ * Barra inferior fixa do celular (e tablet): Início · Financeiro · Fidelidade · Receitas · Mais.
  * Slot sem rota registrada fica oculto. Vinho, com o item ativo numa pílula creme.
  */
 export const BarraInferior: React.FC<BarraInferiorProps> = ({ itens, aoAbrirMais, maisAberto }) => {

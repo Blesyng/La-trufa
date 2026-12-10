@@ -5,10 +5,10 @@
 }
 
 @media print {
-  body > *:not(.copia-impressao) {
+  body:not(.imprimindo-codigo-termico) > *:not(.copia-impressao) {
     display: none !important;
   }
-  .copia-impressao {
+  body:not(.imprimindo-codigo-termico) > .copia-impressao {
     display: block !important;
     position: absolute;
     left: 0;

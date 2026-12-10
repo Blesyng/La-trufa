@@ -23,6 +23,7 @@ const configInicial: ConfigPainel = {
   url_publica: 'https://latruffa.exemplo/fidelidade',
   whatsapp_loja: '5511999998888',
   instagram_loja: 'latruffadoces',
+  avaliacao_google_url: 'https://g.page/r/abc/review',
   horario_funcionamento: 'Ter a Dom, 13h às 20h',
   mensagem_cliente: 'Bem-vindos!',
 };
@@ -62,6 +63,9 @@ describe('aba Ajustes da fidelidade', () => {
     fireEvent.change(campoInsta, { target: { value: '@latruffarj' } });
     fireEvent.change(campoHorario, { target: { value: 'Seg a Sáb, 14h às 21h' } });
     fireEvent.change(campoMsg, { target: { value: 'Peça seu dindin fresquinho!' } });
+    const campoGoogle = screen.getByLabelText('Link de avaliação no Google');
+    expect(campoGoogle).toHaveValue('https://g.page/r/abc/review');
+    fireEvent.change(campoGoogle, { target: { value: '  ' } });
 
     fireEvent.click(screen.getByRole('button', { name: 'Salvar' }));
 
@@ -72,6 +76,7 @@ describe('aba Ajustes da fidelidade', () => {
           instagram_loja: '@latruffarj',
           horario_funcionamento: 'Seg a Sáb, 14h às 21h',
           mensagem_cliente: 'Peça seu dindin fresquinho!',
+          avaliacao_google_url: null,
         })
       )
     );

@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import {
-  AtSign,
   Award,
   CircleCheck,
   Clock,
-  ExternalLink,
   IceCreamCone,
   Info,
   MessageCircle,
@@ -31,6 +29,8 @@ import {
   SeloFidelidade,
   TituloMarca,
 } from '../../../componentes/marca';
+import AvisoResultado from '../componentes/AvisoResultado';
+import BotoesContato from '../componentes/BotoesContato';
 import { mensagemDeErro } from '../../../utils/apiError';
 import {
   cadastrarCliente,
@@ -51,7 +51,6 @@ import {
 import {
   dataHora,
   dinheiro,
-  exibirInstagram,
   linkInstagram,
   linkWhatsapp,
   mascararWhatsapp,
@@ -279,6 +278,7 @@ export default function FidelidadePublica() {
   const contato: ContatoLoja = {
     whatsapp_loja: configCardapio?.whatsapp_loja ?? configAtual?.whatsapp_loja ?? null,
     instagram_loja: configCardapio?.instagram_loja ?? configAtual?.instagram_loja ?? null,
+    avaliacao_google_url: configCardapio?.avaliacao_google_url ?? configAtual?.avaliacao_google_url ?? null,
     horario_funcionamento: configCardapio?.horario_funcionamento ?? configAtual?.horario_funcionamento ?? null,
     mensagem_cliente: configCardapio?.mensagem_cliente ?? configAtual?.mensagem_cliente ?? null,
   };
@@ -387,6 +387,8 @@ export default function FidelidadePublica() {
           />
         )}
       </div>
+
+      {aba !== 'compras' && <BotoesContato contato={contato} nomeLoja={nomeLoja} className="mt-6" />}
     </Moldura>
   );
 }
@@ -474,6 +476,46 @@ function ConteudoCadastro({
 // Aba 1 — Telas 2 e 3: cartão e prêmio
 // ---------------------------------------------------------------------------
 
+const TEMPO_AVISO_MS = 6000;
+
+interface SeloGanho {
+  selos: number;
+  total: number;
+  completou: boolean;
+}
+
+/** Título e texto do aviso de erro conforme o caso que o backend devolveu (a mensagem já é específica). */
+function descreverErroCodigo(err: unknown, padrao: string): { titulo: string; mensagem: string } {
+  const status = (err as { response?: { status?: number } }).response?.status;
+  const mensagem = mensagemDeErro(err, padrao);
+  if (status === 429) return { titulo: 'Muitas tentativas', mensagem };
+  if (/já foi usado/.test(mensagem)) return { titulo: 'Código já usado', mensagem };
+  if (/expirou/.test(mensagem)) return { titulo: 'Código expirado', mensagem };
+  if (/cancelado/.test(mensagem)) return { titulo: 'Código cancelado', mensagem };
+  if (/não encontrado/.test(mensagem)) return { titulo: 'Código não encontrado', mensagem };
+  if (/4 letras|4 caracteres/.test(mensagem)) return { titulo: 'Código incompleto', mensagem };
+  if (!status) return { titulo: 'Sem conexão', mensagem: 'Não conseguimos falar com a loja agora. Confira sua internet e tente de novo.' };
+  return { titulo: 'Não foi possível validar', mensagem };
+}
+
+function textoProgresso(selos: number, total: number): string {
+  const faltam = Math.max(0, total - selos);
+  if (faltam === 0) return `Você tem ${selos} de ${total} selos. Cartão completo!`;
+  return `Você tem ${selos} de ${total} selos. ${faltam === 1 ? 'Falta 1 compra' : `Faltam ${faltam} compras`} para o prêmio.`;
+}
+
+function AvisoSeloGanho({ selo }: { selo: SeloGanho }) {
+  return (
+    <AvisoResultado
+      tipo="sucesso"
+      festa={selo.completou}
+      titulo={selo.completou ? 'Código validado! Cartão completo!' : 'Código validado! +1 selo no seu cartão'}
+    >
+      {selo.completou ? 'Parabéns! Seu prêmio está logo abaixo: toque em "Resgatar prêmio".' : textoProgresso(selo.selos, selo.total)}
+    </AvisoResultado>
+  );
+}
+
 function ConteudoCartao({
   cartao,
   token,
@@ -486,6 +528,14 @@ function ConteudoCartao({
   aoExpirarSessao: () => void;
 }) {
   const [resgate, setResgate] = useState<ResgateAberto | null>(cartao.resgate_aberto);
+  const [seloGanho, setSeloGanho] = useState<SeloGanho | null>(null);
+
+  // O aviso de "+1 selo" vive aqui (e não na tela de progresso) para sobreviver à troca para a tela do prêmio.
+  useEffect(() => {
+    if (!seloGanho) return undefined;
+    const t = window.setTimeout(() => setSeloGanho(null), TEMPO_AVISO_MS);
+    return () => window.clearTimeout(t);
+  }, [seloGanho]);
 
   if (cartao.cliente.premio_disponivel || resgate) {
     return (
@@ -493,6 +543,7 @@ function ConteudoCartao({
         cartao={cartao}
         token={token}
         resgate={resgate}
+        seloGanho={seloGanho}
         aoResgatar={(r, novo) => {
           setResgate(r);
           aoAtualizar(novo);
@@ -502,42 +553,56 @@ function ConteudoCartao({
       />
     );
   }
-  return <ConteudoProgresso cartao={cartao} token={token} aoAtualizar={aoAtualizar} aoExpirarSessao={aoExpirarSessao} />;
+  return (
+    <ConteudoProgresso
+      cartao={cartao}
+      token={token}
+      seloGanho={seloGanho}
+      aoValidar={setSeloGanho}
+      aoAtualizar={aoAtualizar}
+      aoExpirarSessao={aoExpirarSessao}
+    />
+  );
 }
 
 function ConteudoProgresso({
   cartao,
   token,
+  seloGanho,
+  aoValidar,
   aoAtualizar,
   aoExpirarSessao,
 }: {
   cartao: Cartao;
   token: string;
+  seloGanho: SeloGanho | null;
+  aoValidar: (s: SeloGanho | null) => void;
   aoAtualizar: (c: Cartao) => void;
   aoExpirarSessao: () => void;
 }) {
   const [codigo, setCodigo] = useState('');
-  const [erro, setErro] = useState('');
-  const [aviso, setAviso] = useState('');
+  const [erro, setErro] = useState<{ titulo: string; mensagem: string } | null>(null);
   const [enviando, setEnviando] = useState(false);
   const { selos_atuais, faltam } = cartao.cliente;
   const total = cartao.config.selos_necessarios;
 
   const validar = async (valor: string) => {
     if (enviando) return;
-    setErro('');
-    setAviso('');
-    if (valor.length !== 4) return setErro('Digite os 4 caracteres do código da sua compra.');
+    setErro(null);
+    aoValidar(null);
+    if (valor.length !== 4) {
+      return setErro({ titulo: 'Código incompleto', mensagem: 'Digite os 4 caracteres do código anotado na sua compra.' });
+    }
     setEnviando(true);
     try {
       const novo = await validarCodigo(token, valor);
       setCodigo('');
-      setAviso('Compra validada! Mais um selo no seu cartão.');
+      aoValidar({ selos: novo.cliente.selos_atuais, total: novo.config.selos_necessarios, completou: novo.cliente.premio_disponivel });
       aoAtualizar(novo);
     } catch (err) {
       const status = (err as { response?: { status?: number } }).response?.status;
       if (status === 401) return aoExpirarSessao();
-      setErro(mensagemDeErro(err, 'Não foi possível validar agora. Tente de novo.'));
+      setErro(descreverErroCodigo(err, 'Não foi possível validar agora. Tente de novo.'));
     } finally {
       setEnviando(false);
     }
@@ -566,15 +631,14 @@ function ConteudoProgresso({
           modo="entrada"
           onChange={(v) => {
             setCodigo(v);
-            setErro('');
+            setErro(null);
+            aoValidar(null);
           }}
           desabilitado={enviando}
           focoAutomatico={false}
         />
-        <div aria-live="polite" className="text-center text-sm font-semibold">
-          {erro && <p role="alert" className="text-danger">{erro}</p>}
-          {aviso && <p className="text-titulo">{aviso}</p>}
-        </div>
+        {erro && <AvisoResultado tipo="erro" titulo={erro.titulo}>{erro.mensagem}</AvisoResultado>}
+        {seloGanho && <AvisoSeloGanho selo={seloGanho} />}
         <BotaoPilula type="submit" carregando={enviando} textoCarregando="Validando...">
           Validar compra
         </BotaoPilula>
@@ -603,6 +667,7 @@ function ConteudoPremio({
   cartao,
   token,
   resgate,
+  seloGanho,
   aoResgatar,
   aoVoltar,
   aoExpirarSessao,
@@ -610,16 +675,17 @@ function ConteudoPremio({
   cartao: Cartao;
   token: string;
   resgate: ResgateAberto | null;
+  seloGanho: SeloGanho | null;
   aoResgatar: (r: ResgateAberto, c: Cartao) => void;
   aoVoltar: () => void;
   aoExpirarSessao: () => void;
 }) {
-  const [erro, setErro] = useState('');
+  const [erro, setErro] = useState<{ titulo: string; mensagem: string } | null>(null);
   const [enviando, setEnviando] = useState(false);
   const total = cartao.config.selos_necessarios;
 
   const resgatar = async () => {
-    setErro('');
+    setErro(null);
     setEnviando(true);
     try {
       const r = await resgatarPremio(token);
@@ -627,7 +693,11 @@ function ConteudoPremio({
     } catch (err) {
       const status = (err as { response?: { status?: number } }).response?.status;
       if (status === 401) return aoExpirarSessao();
-      setErro(mensagemDeErro(err, 'Não foi possível resgatar agora. Tente de novo.'));
+      const mensagem = mensagemDeErro(err, 'Não foi possível resgatar agora. Tente de novo.');
+      setErro({
+        titulo: status === 429 ? 'Muitas tentativas' : status === 409 ? 'Selos insuficientes' : !status ? 'Sem conexão' : 'Não foi possível resgatar',
+        mensagem: status ? mensagem : 'Não conseguimos falar com a loja agora. Confira sua internet e tente de novo.',
+      });
     } finally {
       setEnviando(false);
     }
@@ -635,6 +705,7 @@ function ConteudoPremio({
 
   return (
     <div className="relative flex w-full flex-col items-center">
+      {seloGanho && !resgate && <div className="mb-3 w-full"><AvisoSeloGanho selo={seloGanho} /></div>}
       <BrilhoDourado className="absolute left-0 top-6" tamanho={28} />
       <BrilhoDourado lado="direita" className="absolute right-0 top-6" tamanho={28} />
       <div className="-mt-1"><Presente tamanho={112} /></div>
@@ -654,6 +725,9 @@ function ConteudoPremio({
 
       {resgate ? (
         <section aria-label="Código de resgate" className="mt-5 w-full space-y-3 text-center">
+          <AvisoResultado tipo="sucesso" festa titulo="Prêmio resgatado!">
+            Mostre o código abaixo no balcão para retirar seu dindin.
+          </AvisoResultado>
           <p className="text-sm font-semibold">Mostre este código no balcão:</p>
           <CodigoGrande codigo={resgate.codigo} rotulo="Código de resgate" />
           <p className="text-xs text-text-muted">Uso único. Depois que a loja der baixa, seu cartão volta a acumular selos.</p>
@@ -670,7 +744,7 @@ function ConteudoPremio({
             <br />
             o seu sabor favorito!
           </p>
-          {erro && <p role="alert" className="mt-2 text-sm font-semibold text-danger">{erro}</p>}
+          {erro && <AvisoResultado tipo="erro" titulo={erro.titulo} className="mt-3">{erro.mensagem}</AvisoResultado>}
           <div className="mt-4 w-full">
             <BotaoPilula onClick={resgatar} carregando={enviando} textoCarregando="Gerando código...">
               Resgatar prêmio
@@ -910,10 +984,12 @@ function AbaComprasELoja({
   aoRecarregarPedidos: () => void;
   aoIrParaFidelidade: () => void;
 }) {
-  const linkInsta = linkInstagram(contato.instagram_loja);
-  const whatsappSeguro = whatsappValido(contato.whatsapp_loja) ? contato.whatsapp_loja : null;
   const temAlgumContato = Boolean(
-    contato.mensagem_cliente || contato.horario_funcionamento || linkInsta || whatsappSeguro
+    contato.mensagem_cliente ||
+      contato.horario_funcionamento ||
+      linkInstagram(contato.instagram_loja) ||
+      whatsappValido(contato.whatsapp_loja) ||
+      contato.avaliacao_google_url
   );
 
   return (
@@ -1009,30 +1085,7 @@ function AbaComprasELoja({
             </p>
           )}
 
-          {whatsappSeguro && (
-            <a
-              href={linkWhatsapp(whatsappSeguro, `Oi, ${nomeLoja}! Vim pelo Cartão Fidelidade 🍫`) ?? undefined}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-pilula bg-vinho px-5 text-sm font-bold text-white shadow-marca hover:bg-vinho-escuro"
-            >
-              <MessageCircle aria-hidden="true" size={18} />
-              Chamar no WhatsApp
-            </a>
-          )}
-
-          {linkInsta && (
-            <a
-              href={linkInsta}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-pilula border-2 border-coral-claro bg-background px-5 text-sm font-bold text-titulo hover:bg-coral-claro/30"
-            >
-              <AtSign aria-hidden="true" size={18} />
-              <span>{exibirInstagram(contato.instagram_loja)}</span>
-              <ExternalLink aria-hidden="true" size={15} />
-            </a>
-          )}
+          <BotoesContato contato={contato} nomeLoja={nomeLoja} />
 
           {!temAlgumContato && (
             <p className="text-xs text-text-muted">

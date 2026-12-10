@@ -446,6 +446,47 @@ describe('fidelidade: /api/fidelidade', () => {
   });
 
   describe('portal do cliente: dados públicos da loja no config', () => {
+    it('avaliacao_google_url: aceita hosts do Google em https, normaliza vazio e rejeita o resto com 400', async () => {
+      const patch = (valor) => chamar(base, 'PATCH', '/api/fidelidade/config', { cookies: A.cookies, corpo: { avaliacao_google_url: valor } });
+      const ok = await patch('  https://g.page/r/CUh4RKceQHFKEAE/review ');
+      assert.equal(ok.status, 200, ok.texto);
+      assert.equal(ok.json.config.avaliacao_google_url, 'https://g.page/r/CUh4RKceQHFKEAE/review');
+      for (const valido of ['https://maps.app.goo.gl/abc123', 'https://www.google.com/maps/place/x', 'https://search.google.com/local/writereview?placeid=abc']) {
+        assert.equal((await patch(valido)).status, 200, valido);
+      }
+      for (const ruim of ['http://g.page/r/x/review', 'https://evil.com/g.page', 'https://g.page.evil.com/x', 'javascript:alert(1)', 'g.page/r/x', 'https://user:senha@g.page/x', 42]) {
+        const r = await patch(ruim);
+        assert.equal(r.status, 400, String(ruim));
+        assert.match(r.json.error, /Link de avaliação inválido/);
+      }
+      // Aceito por último continua gravado; público e cartão devolvem o campo.
+      const pubCfg = await pub('GET', '/api/fidelidade/publico/config?l=loja-a', { ip: ipNovo() });
+      assert.equal(pubCfg.json.config.avaliacao_google_url, 'https://search.google.com/local/writereview?placeid=abc');
+      const { token } = await cadastrar('loja-a', 'Cliente Google');
+      const cartao = await pub('GET', '/api/fidelidade/publico/cartao', { token, headerToken: 'x-fidelidade-token', ip: ipNovo() });
+      assert.equal(cartao.json.config.avaliacao_google_url, 'https://search.google.com/local/writereview?placeid=abc');
+      const painelCfg = await chamar(base, 'GET', '/api/fidelidade/config', { cookies: A.cookies });
+      assert.equal(painelCfg.json.config.avaliacao_google_url, 'https://search.google.com/local/writereview?placeid=abc');
+      // Vazio limpa; Loja B nunca vê o link da A.
+      assert.equal((await patch('  ')).json.config.avaliacao_google_url, null);
+      const pubB = await pub('GET', '/api/fidelidade/publico/config?l=loja-b', { ip: ipNovo() });
+      assert.equal(pubB.json.config.avaliacao_google_url, null);
+    });
+
+    it('validar código: mensagens específicas (tamanho errado, inexistente, validade configurada)', async () => {
+      const { token } = await cadastrar('loja-a', 'Cliente Msgs');
+      const curto = await pub('POST', '/api/fidelidade/publico/validar', { token, ip: ipNovo(), corpo: { codigo: 'AB' } });
+      assert.equal(curto.status, 400);
+      assert.match(curto.json.error, /4 letras ou números/);
+      const inexistente = await pub('POST', '/api/fidelidade/publico/validar', { token, ip: ipNovo(), corpo: { codigo: 'ZZZZ' } });
+      assert.equal(inexistente.status, 400);
+      assert.match(inexistente.json.error, /não encontrado/);
+      const [exp] = await gerar(A.cookies, { quantidade: 1 });
+      await banco.pool.query(`UPDATE fidelidade_codigos SET expira_em = now() - interval '1 hour' WHERE id = $1`, [exp.id]);
+      const r = await pub('POST', '/api/fidelidade/publico/validar', { token, ip: ipNovo(), corpo: { codigo: exp.codigo } });
+      assert.match(r.json.error, /expirou.*validade é de \d+ dias/);
+    });
+
     it('PATCH /config atualiza e normaliza whatsapp_loja, instagram_loja, horario_funcionamento e mensagem_cliente', async () => {
       const r = await chamar(base, 'PATCH', '/api/fidelidade/config', {
         cookies: A.cookies,
@@ -627,7 +668,7 @@ describe('fidelidade: /api/fidelidade', () => {
       assert.equal(r.status, 200, r.texto);
       assert.equal(r.json.loja, 'Loja A');
       assert.deepEqual(Object.keys(r.json.config).sort(), [
-        'horario_funcionamento', 'instagram_loja', 'mensagem_cliente', 'nome_promocao', 'whatsapp_loja',
+        'avaliacao_google_url', 'horario_funcionamento', 'instagram_loja', 'mensagem_cliente', 'nome_promocao', 'whatsapp_loja',
       ]);
       assert.equal(r.json.config.whatsapp_loja, '5511987654321');
       assert.equal(r.json.config.instagram_loja, 'latruffa.doces');

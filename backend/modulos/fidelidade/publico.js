@@ -43,7 +43,7 @@ async function verificarLimite(pool, chaves) {
       [chave, JANELA_MIN]
     );
     if (rows[0].n >= MAX_FALHAS) {
-      throw new ErroFidelidade('Muitas tentativas erradas. Aguarde 15 minutos e tente de novo.', 429);
+      throw new ErroFidelidade('Muitas tentativas erradas seguidas. Por segurança, aguarde 15 minutos e tente de novo.', 429);
     }
   }
 }
@@ -72,6 +72,7 @@ function configPublica(config) {
     ativo: config.ativo,
     whatsapp_loja: config.whatsapp_loja ?? null,
     instagram_loja: config.instagram_loja ?? null,
+    avaliacao_google_url: config.avaliacao_google_url ?? null,
     horario_funcionamento: config.horario_funcionamento ?? null,
     mensagem_cliente: config.mensagem_cliente ?? null,
   };
@@ -225,6 +226,7 @@ async function listarCardapio(pool, slug) {
       nome_promocao: config.nome_promocao,
       whatsapp_loja: config.whatsapp_loja ?? null,
       instagram_loja: config.instagram_loja ?? null,
+      avaliacao_google_url: config.avaliacao_google_url ?? null,
       horario_funcionamento: config.horario_funcionamento ?? null,
       mensagem_cliente: config.mensagem_cliente ?? null,
     },
@@ -316,7 +318,7 @@ async function validarCodigo(pool, token, codigoBruto, ip) {
   const codigo = String(codigoBruto || '').trim().toUpperCase();
   if (!/^[A-Z0-9]{4}$/.test(codigo)) {
     await registrarFalha(pool, chaves);
-    throw new ErroFidelidade('Código inválido. Digite os 4 caracteres anotados na sua compra.', 400);
+    throw new ErroFidelidade('O código precisa ter 4 letras ou números (sem espaços ou símbolos). Confira o que está anotado na sua compra.', 400);
   }
 
   const client = await pool.connect();
@@ -339,11 +341,11 @@ async function validarCodigo(pool, token, codigoBruto, ip) {
            FROM fidelidade_codigos WHERE organization_id = $1 AND codigo = $2`,
         [cliente.organization_id, codigo]
       );
-      let msg = 'Código não encontrado. Confira os 4 caracteres e tente de novo.';
+      let msg = 'Código não encontrado. Confira os 4 caracteres anotados na sua compra e tente de novo.';
       if (motivo[0]) {
-        if (motivo[0].usado_em) msg = 'Este código já foi usado.';
-        else if (motivo[0].cancelado_em) msg = 'Este código foi cancelado pela loja.';
-        else if (motivo[0].expirado) msg = 'Este código expirou. A validade é de 15 dias.';
+        if (motivo[0].usado_em) msg = 'Este código já foi usado e não vale mais um selo. Cada código vale uma única vez.';
+        else if (motivo[0].cancelado_em) msg = 'Este código foi cancelado pela loja. Fale com a loja se achar que é um engano.';
+        else if (motivo[0].expirado) msg = `Este código expirou. A validade é de ${config.validade_codigo_dias} dias após a compra.`;
       }
       falha = new ErroFidelidade(msg, 400);
     } else {

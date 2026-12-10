@@ -9,11 +9,12 @@ const {
   idPositivo,
   normalizarWhatsappLoja,
   normalizarInstagramLoja,
+  normalizarAvaliacaoGoogleUrl,
   normalizarTextoOpcional,
 } = require('./comum');
 
 const COLUNAS_CONFIG = `nome_promocao, selos_necessarios, descricao_premio, validade_codigo_dias,
-  ativo, url_publica, whatsapp_loja, instagram_loja, horario_funcionamento, mensagem_cliente, updated_at`;
+  ativo, url_publica, whatsapp_loja, instagram_loja, avaliacao_google_url, horario_funcionamento, mensagem_cliente, updated_at`;
 
 const MAX_HORARIO = 160;
 const MAX_MENSAGEM = 300;
@@ -96,6 +97,9 @@ async function atualizarConfig(pool, organizationId, dados) {
   const instagramLoja = dados.instagram_loja !== undefined
     ? normalizarInstagramLoja(dados.instagram_loja)
     : atual.instagram_loja;
+  const avaliacaoGoogleUrl = dados.avaliacao_google_url !== undefined
+    ? normalizarAvaliacaoGoogleUrl(dados.avaliacao_google_url)
+    : atual.avaliacao_google_url;
   const horarioFuncionamento = dados.horario_funcionamento !== undefined
     ? normalizarTextoOpcional(dados.horario_funcionamento, MAX_HORARIO, 'Horário de funcionamento')
     : atual.horario_funcionamento;
@@ -108,7 +112,7 @@ async function atualizarConfig(pool, organizationId, dados) {
         SET nome_promocao = $2, selos_necessarios = $3, descricao_premio = $4,
             validade_codigo_dias = $5, ativo = $6, url_publica = $7,
             whatsapp_loja = $8, instagram_loja = $9, horario_funcionamento = $10,
-            mensagem_cliente = $11, updated_at = now()
+            mensagem_cliente = $11, avaliacao_google_url = $12, updated_at = now()
       WHERE organization_id = $1
       RETURNING ${COLUNAS_CONFIG}`,
     [
@@ -123,6 +127,7 @@ async function atualizarConfig(pool, organizationId, dados) {
       instagramLoja,
       horarioFuncionamento,
       mensagemCliente,
+      avaliacaoGoogleUrl,
     ]
   );
   return rows[0];

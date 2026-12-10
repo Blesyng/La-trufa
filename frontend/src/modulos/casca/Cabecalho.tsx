@@ -3,7 +3,6 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowLeft, CircleUserRound } from 'lucide-react';
 import { CaldaChocolate, LogoMarca } from '../../componentes/marca';
 import type { ItemNavegacao } from './menu';
-import { useTituloAtual } from './useTituloPagina';
 
 /** Item de menu que "contém" o caminho atual: o exato ou o de prefixo mais longo. */
 function itemDoCaminho(itens: ItemNavegacao[], caminho: string): { item: ItemNavegacao | null; exato: boolean } {
@@ -33,16 +32,14 @@ interface CabecalhoProps {
 
 /**
  * Cabeçalho da casca. No Início ("/") do celular: calda de chocolate + logo grande.
- * Nas demais telas: faixa compacta com o título da página e "Voltar" nas subpáginas.
+ * Nas demais telas: faixa compacta com a marca (o título fica na própria página) e "Voltar" nas subpáginas.
  */
 export const Cabecalho: React.FC<CabecalhoProps> = ({ itens, nomeLoja }) => {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const inicio = pathname === '/';
   const { item, exato } = itemDoCaminho(itens, pathname);
-  const tituloPagina = useTituloAtual();
   const subpagina = !inicio && !exato;
-  const titulo = exato && item ? item.rotulo : tituloPagina || item?.rotulo || 'La Truffa Doces';
   const destinoVoltar = item?.caminho ?? '/';
 
   return (
@@ -72,9 +69,11 @@ export const Cabecalho: React.FC<CabecalhoProps> = ({ itens, nomeLoja }) => {
             <ArrowLeft size={24} aria-hidden="true" />
           </button>
         ) : null}
-        <p className="min-w-0 flex-1 truncate px-2 font-marca text-xl" data-testid="titulo-cabecalho">
-          {inicio ? nomeLoja ?? 'Início' : titulo}
-        </p>
+        {/* A página já mostra o próprio título (h1): a faixa leva só a marca, sem repetir o nome da tela. */}
+        <Link to="/" className="min-w-0 flex-1 truncate px-2 font-marca text-xl" data-testid="titulo-cabecalho"
+          aria-label={`${nomeLoja ?? 'La Truffa Doces'}: ir para o início`}>
+          {nomeLoja ?? 'La Truffa Doces'}
+        </Link>
         <BotaoConta />
       </header>
     </>

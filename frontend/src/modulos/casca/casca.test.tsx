@@ -252,7 +252,8 @@ describe('menu, navegação e acessibilidade', () => {
     renderizarCasca({ rotas: rotasCasca, rota: '/conta' });
     await screen.findByRole('heading', { name: 'Minha conta' });
     expect(screen.queryByRole('link', { name: /La Truffa Doces, ir para o início/ })).not.toBeInTheDocument();
-    expect(screen.getByTestId('titulo-cabecalho')).toHaveTextContent('Minha conta');
+    expect(screen.getByTestId('titulo-cabecalho')).toHaveTextContent('Doces da Ana');
+    expect(screen.getAllByText('Minha conta', { selector: 'h1' })).toHaveLength(1);
     expect(screen.queryByRole('button', { name: 'Voltar' })).not.toBeInTheDocument();
   });
 

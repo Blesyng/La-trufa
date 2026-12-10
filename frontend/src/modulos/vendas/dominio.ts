@@ -1,10 +1,11 @@
 // Regras puras das telas de venda. Dinheiro sempre em centavos inteiros; o servidor calcula o
 // total de verdade (preço, custo e snapshots): aqui só se mostra e se soma para a Camila ver.
 
-export type Canal = 'whatsapp' | '99food';
+export type Canal = 'balcao' | 'whatsapp' | '99food';
 export type FormaPagamento = 'pix' | 'dinheiro' | 'cartao';
 
-export const ROTULO_CANAL: Record<Canal, string> = { whatsapp: 'WhatsApp', '99food': '99Food' };
+// A ordem das chaves é a ordem das pílulas na tela.
+export const ROTULO_CANAL: Record<Canal, string> = { balcao: 'Balcão', whatsapp: 'WhatsApp', '99food': '99Food' };
 export const ROTULO_FORMA: Record<FormaPagamento, string> = { pix: 'Pix', dinheiro: 'Dinheiro', cartao: 'Cartão' };
 export const FORMAS: FormaPagamento[] = ['pix', 'dinheiro', 'cartao'];
 
@@ -53,7 +54,7 @@ export function erroDoPrecoDigitado(texto: string | undefined, nomeSabor: string
   return null;
 }
 
-/** Preço do sabor no canal: a 99 usa o preço próprio quando existe. */
+/** Preço do sabor no canal: a 99 usa o preço próprio quando existe; Balcão e WhatsApp usam a tabela. */
 export function precoNoCanal(produto: ProdutoVenda, canal: Canal): number {
   if (canal === '99food' && typeof produto.preco_99food_centavos === 'number' && produto.preco_99food_centavos > 0) {
     return produto.preco_99food_centavos;
@@ -182,4 +183,45 @@ export function formatarTelefone(telefone: string | null | undefined): string {
   if (d.length === 11) return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
   if (d.length === 10) return `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`;
   return telefone;
+}
+
+// ---------------------------------------------------------------------------
+// Abas das Encomendas (Hoje / Próximas / Concluídas), com os dias no fuso de São Paulo.
+// ---------------------------------------------------------------------------
+
+export type FiltroEncomendas = 'hoje' | 'proximas' | 'concluidas';
+export const FILTROS_ENCOMENDAS: FiltroEncomendas[] = ['hoje', 'proximas', 'concluidas'];
+
+export function filtroDaUrl(valor: string | null | undefined): FiltroEncomendas {
+  return FILTROS_ENCOMENDAS.find((f) => f === valor) ?? 'hoje';
+}
+
+/** 'AAAA-MM-DD' do dia em America/Sao_Paulo (independe do fuso do aparelho). */
+export function diaSaoPaulo(agora: Date = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(agora);
+}
+
+function somarDias(dia: string, n: number): string {
+  const d = new Date(`${dia}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+const ABERTOS = 'recebido,sinal_pago,em_producao,pronto';
+const DESDE_SEMPRE = '2000-01-01T00:00:00.000Z';
+
+/**
+ * Parâmetros de GET /api/pedidos para cada aba. Hoje inclui as atrasadas (ainda abertas);
+ * Próximas começa amanhã; Concluídas = entregues e canceladas, mais recentes primeiro.
+ * O Brasil não tem horário de verão desde 2019, então o fuso é -03:00 fixo.
+ */
+export function paramsDoFiltro(filtro: FiltroEncomendas, agora: Date = new Date()): Record<string, string> {
+  const hoje = diaSaoPaulo(agora);
+  if (filtro === 'hoje') {
+    return { status: ABERTOS, entrega_de: DESDE_SEMPRE, entrega_ate: `${hoje}T23:59:59.999-03:00`, ordem: 'entrega', direcao: 'asc' };
+  }
+  if (filtro === 'proximas') {
+    return { status: ABERTOS, entrega_de: `${somarDias(hoje, 1)}T00:00:00.000-03:00`, ordem: 'entrega', direcao: 'asc' };
+  }
+  return { status: 'entregue,cancelado', entrega_de: DESDE_SEMPRE, ordem: 'entrega', direcao: 'desc' };
 }

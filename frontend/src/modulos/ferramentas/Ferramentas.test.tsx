@@ -74,6 +74,16 @@ describe('Ferramentas', () => {
     }
   });
 
+  it('impressora: mostra o estado, conectar Bluetooth/USB e explica quando o navegador não suporta', async () => {
+    abrir('/ferramentas', {});
+    expect(await screen.findByRole('heading', { name: 'Impressora' })).toBeInTheDocument();
+    expect(screen.getByTestId('estado-impressora')).toHaveTextContent('Nenhuma impressora conectada');
+    expect(screen.getByRole('button', { name: 'Conectar USB' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Testar impressão' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Conectar Bluetooth' }));
+    expect(await screen.findByText(/não suporta Bluetooth/i)).toBeInTheDocument();
+  });
+
   it('backup: baixa o JSON da API', async () => {
     URL.createObjectURL = vi.fn(() => 'blob:teste');
     URL.revokeObjectURL = vi.fn();

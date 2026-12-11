@@ -3,7 +3,7 @@ interface CodigoGrandeProps {
   rotulo?: string;
 }
 
-/** Código em caixas grandes legíveis (monoespaçada), para mostrar ao balcão: serve para qualquer tamanho de código. */
+/** Código em caixas grandes legíveis (Montserrat extra-bold), para mostrar ao balcão: serve para qualquer tamanho de código. */
 export default function CodigoGrande({ codigo, rotulo = 'Código' }: CodigoGrandeProps) {
   return (
     <div role="img" aria-label={`${rotulo}: ${codigo.split('').join(' ')}`} className="flex justify-center gap-1.5">
@@ -11,7 +11,7 @@ export default function CodigoGrande({ codigo, rotulo = 'Código' }: CodigoGrand
         <span
           key={i}
           aria-hidden="true"
-          className="flex h-16 w-11 items-center justify-center rounded-xl border-2 border-dourado bg-creme-claro font-codigo font-extrabold tracking-widest tabular-nums text-3xl leading-none text-vinho shadow-marca"
+          className="flex h-[4.5rem] w-12 items-center justify-center rounded-xl border-2 border-dourado bg-creme-claro font-codigo font-extrabold tracking-wider text-4xl leading-none text-vinho shadow-marca"
         >
           {c}
         </span>

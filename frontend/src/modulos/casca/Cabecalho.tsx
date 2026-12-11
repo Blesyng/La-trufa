@@ -50,7 +50,7 @@ export const Cabecalho: React.FC<CabecalhoProps> = ({ itens, nomeLoja }) => {
           <div className="relative grid grid-cols-[1fr_auto_1fr] items-center gap-2 px-3 pt-11 pb-2">
             <span aria-hidden="true" />
             <Link to="/" aria-label="La Truffa Doces, ir para o início" className="flex justify-center">
-              <LogoMarca variante="auto" largura={120} />
+              <LogoMarca variante="auto" largura={120} alvoIntro />
             </Link>
             <BotaoConta className="justify-self-end text-titulo" />
           </div>

@@ -10,3 +10,4 @@ export { default as BrilhoDourado } from './BrilhoDourado';
 export { default as CaixasCodigo } from './CaixasCodigo';
 export { default as LogoMarca } from './LogoMarca';
 export { default as OndaRodape } from './OndaRodape';
+export { default as IntroLogo } from './IntroLogo';

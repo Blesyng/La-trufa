@@ -24,6 +24,7 @@ import {
   CampoPilula,
   CartaoMarca,
   Coracao,
+  IntroLogo,
   LogoMarca,
   OndaRodape,
   SeloFidelidade,
@@ -119,6 +120,7 @@ function agruparPorCategoria(produtos: ProdutoCardapio[]): { categoria: string; 
 function Moldura({ children }: { children: ReactNode }) {
   return (
     <main className="relative min-h-dvh overflow-hidden bg-background text-text-main">
+      <IntroLogo />
       <CaldaChocolate altura={56} className="absolute inset-x-0 top-0" />
       <div className="relative mx-auto flex w-full max-w-md min-w-0 flex-col items-center px-4 pt-8 pb-5 sm:px-6">{children}</div>
       <OndaRodape altura={40} className="absolute inset-x-0 bottom-0" />
@@ -261,7 +263,7 @@ export default function FidelidadePublica() {
   if (estado.fase === 'carregando') {
     return (
       <Moldura>
-        <LogoMarca variante="auto" largura={176} />
+        <LogoMarca variante="auto" largura={92} alvoIntro />
         <p role="status" className="mt-8 text-text-muted">Abrindo seu cartão...</p>
       </Moldura>
     );
@@ -270,7 +272,7 @@ export default function FidelidadePublica() {
   if (estado.fase === 'erro-loja') {
     return (
       <Moldura>
-        <LogoMarca variante="auto" largura={176} />
+        <LogoMarca variante="auto" largura={92} alvoIntro />
         <p role="alert" className="mt-8 text-center font-semibold">{estado.mensagem}</p>
         <div className="mt-6 w-full"><BotaoPilula onClick={iniciar}>Tentar de novo</BotaoPilula></div>
       </Moldura>
@@ -295,7 +297,7 @@ export default function FidelidadePublica() {
 
   return (
     <Moldura>
-      <LogoMarca variante="auto" largura={mostrandoPremio ? 96 : 92} />
+      <LogoMarca variante="auto" largura={mostrandoPremio ? 96 : 92} alvoIntro />
 
       {contato.mensagem_cliente && (
         <p className="mt-2 w-full rounded-2xl border border-border-subtle bg-surface px-3 py-1.5 text-center text-xs font-semibold leading-tight text-text-main shadow-marca">

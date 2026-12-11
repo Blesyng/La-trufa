@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { CardapioPublico, Cartao, ConfigPublica, PedidoCliente } from './api';
 
 vi.mock('./api', () => ({
@@ -371,5 +371,144 @@ describe('página pública do cartão fidelidade', () => {
     expect(screen.getByText('Entregue')).toBeInTheDocument();
     expect(screen.getByText(/Ninho com Nutella/)).toBeInTheDocument();
     expect(screen.getAllByText('R$ 16,00').length).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe('caixa de avaliação pós-uso', () => {
+  const CHAVE = 'latruffa_avaliacao_padrao';
+  const URL_GOOGLE = 'https://g.page/r/CUh4RKceQHFKEAE/review';
+  const resgate = { codigo: 'K7M3QZ', gerado_em: '2026-11-30T12:00:00Z', descricao_premio: '1 dindin' };
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    localStorage.clear();
+    window.history.replaceState(null, '', '/fidelidade');
+    localStorage.setItem('latruffa_fidelidade_token', 'x'.repeat(43));
+  });
+
+  const caixa = () => screen.queryByRole('region', { name: 'Avalie a loja no Google' });
+
+  async function validar() {
+    vi.mocked(api.lerCartao).mockResolvedValue(cartao(3));
+    vi.mocked(api.validarCodigo).mockResolvedValue(cartao(4));
+    render(<FidelidadePublica />);
+    await screen.findByText('Seu progresso');
+    expect(caixa()).not.toBeInTheDocument();
+    fireEvent.change(screen.getAllByLabelText(/Código da compra, caractere/)[0], { target: { value: 'ab2c' } });
+    fireEvent.click(screen.getByRole('button', { name: /Validar compra/ }));
+    await screen.findByText(/Código validado!/);
+  }
+
+  async function resgatar() {
+    vi.mocked(api.lerCartao).mockResolvedValue(cartao(10));
+    vi.mocked(api.resgatarPremio).mockResolvedValue({ ...cartao(0, { resgate_aberto: resgate }), resgate });
+    render(<FidelidadePublica />);
+    await screen.findByRole('heading', { name: 'Parabéns!' });
+    expect(caixa()).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Resgatar prêmio/ }));
+    await screen.findByText('Prêmio resgatado!');
+  }
+
+  it('aparece depois de validar um código, com texto, estrelas e botões', async () => {
+    await validar();
+    const regiao = caixa();
+    expect(regiao).toBeInTheDocument();
+    expect(within(regiao as HTMLElement).getByRole('heading', { name: 'Gostou dos nossos doces?' })).toBeInTheDocument();
+    expect(regiao).toHaveTextContent('Sua avaliação no Google ajuda muito a La Truffa Doces!');
+    expect(within(regiao as HTMLElement).getByRole('button', { name: 'Agora não' })).toBeInTheDocument();
+    // Não rouba o foco.
+    expect(regiao).not.toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it('aparece depois de resgatar o prêmio', async () => {
+    await resgatar();
+    expect(caixa()).toBeInTheDocument();
+  });
+
+  it('não aparece quando a loja não tem link de avaliação', async () => {
+    vi.mocked(api.lerCartao).mockResolvedValue(cartao(3, { config: { ...config, avaliacao_google_url: null } }));
+    vi.mocked(api.validarCodigo).mockResolvedValue(cartao(4, { config: { ...config, avaliacao_google_url: null } }));
+    render(<FidelidadePublica />);
+    await screen.findByText('Seu progresso');
+    fireEvent.change(screen.getAllByLabelText(/Código da compra, caractere/)[0], { target: { value: 'ab2c' } });
+    fireEvent.click(screen.getByRole('button', { name: /Validar compra/ }));
+    await screen.findByText(/Código validado!/);
+    expect(caixa()).not.toBeInTheDocument();
+  });
+
+  it('fica na tela depois que o aviso de sucesso some (6 s)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await validar();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(6100);
+      });
+      expect(screen.queryByText(/Código validado!/)).not.toBeInTheDocument();
+      expect(caixa()).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('"Agora não" esconde a caixa, bloqueia por 30 dias e ela volta depois', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-12-01T12:00:00Z'));
+      await validar();
+      fireEvent.click(screen.getByRole('button', { name: 'Agora não' }));
+      expect(caixa()).not.toBeInTheDocument();
+      expect(localStorage.getItem(CHAVE)).not.toBeNull();
+      cleanup();
+
+      // 29 dias depois: ainda bloqueada.
+      vi.setSystemTime(new Date('2026-12-30T12:00:00Z'));
+      await validar();
+      expect(caixa()).not.toBeInTheDocument();
+      cleanup();
+
+      // 30 dias depois: reaparece.
+      vi.setSystemTime(new Date('2026-12-31T12:00:01Z'));
+      await validar();
+      expect(caixa()).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('o resgate também respeita os 30 dias do "Agora não"', async () => {
+    localStorage.setItem(CHAVE, JSON.stringify({ adiadoEm: Date.now() - 5 * 24 * 60 * 60 * 1000 }));
+    await resgatar();
+    expect(caixa()).not.toBeInTheDocument();
+  });
+
+  it('"Avaliar no Google" abre o link certo em nova aba e bloqueia para sempre', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['Date'] });
+    try {
+      await validar();
+      const link = within(caixa() as HTMLElement).getByRole('link', { name: 'Avaliar no Google' });
+      expect(link).toHaveAttribute('href', URL_GOOGLE);
+      expect(link).toHaveAttribute('target', '_blank');
+      expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+      // jsdom não navega; só registra o clique.
+      link.addEventListener('click', (e) => e.preventDefault());
+      fireEvent.click(link);
+      expect(caixa()).not.toBeInTheDocument();
+      cleanup();
+
+      vi.setSystemTime(new Date(Date.now() + 400 * 24 * 60 * 60 * 1000));
+      await validar();
+      expect(caixa()).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('só ignorar não bloqueia: aparece de novo no próximo uso', async () => {
+    await validar();
+    expect(caixa()).toBeInTheDocument();
+    expect(localStorage.getItem(CHAVE)).toBeNull();
+    cleanup();
+    await validar();
+    expect(caixa()).toBeInTheDocument();
   });
 });

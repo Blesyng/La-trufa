@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from 'react';
-import { BrilhoDourado, CaldaChocolate, Coracao, LogoMarca, OndaRodape, TituloMarca } from '../../../componentes/marca';
+import { BrilhoDourado, CaldaChocolate, Coracao, IntroLogo, LogoMarca, OndaRodape, TituloMarca } from '../../../componentes/marca';
 import { TEXTOS } from '../textos';
 
 interface LayoutEntradaProps {
@@ -23,7 +23,8 @@ export default function LayoutEntrada({ titulo, subtitulo, children, rodape, cor
     <main className="relative min-h-screen overflow-hidden bg-background text-text-main">
       <CaldaChocolate altura={72} className="absolute inset-x-0 top-0" />
       <div className="relative mx-auto flex w-full max-w-md min-w-0 flex-col items-center px-6 pt-14 pb-24">
-        <LogoMarca variante="auto" largura={168} />
+        <IntroLogo />
+        <LogoMarca variante="auto" largura={168} alvoIntro />
 
         <div className="mt-2 flex items-center justify-center gap-2 text-center">
           <BrilhoDourado className="shrink-0" tamanho={30} />

@@ -35,7 +35,7 @@ export default function CaixasCodigo({
           <span
             key={i}
             aria-hidden="true"
-            className="flex h-20 w-16 items-center justify-center rounded-2xl border-2 border-dourado bg-creme-claro font-codigo text-4xl font-extrabold leading-none tracking-widest tabular-nums text-vinho shadow-marca"
+            className="flex h-24 w-[4.5rem] items-center justify-center rounded-2xl border-2 border-dourado bg-creme-claro font-codigo text-5xl font-extrabold leading-none tracking-wider text-vinho shadow-marca"
           >
             {c}
           </span>
@@ -92,7 +92,7 @@ export default function CaixasCodigo({
           spellCheck={false}
           maxLength={tamanho}
           aria-label={`${rotulo}, caractere ${i + 1} de ${tamanho}`}
-          className="h-16 w-14 rounded-2xl border-2 border-coral-claro bg-surface text-center font-codigo text-3xl font-extrabold uppercase tracking-widest tabular-nums text-titulo shadow-marca focus:border-vinho"
+          className="h-[4.5rem] w-14 rounded-2xl border-2 border-coral-claro bg-surface text-center font-codigo text-4xl font-extrabold uppercase tracking-wider text-titulo shadow-marca focus:border-vinho"
         />
       ))}
     </div>

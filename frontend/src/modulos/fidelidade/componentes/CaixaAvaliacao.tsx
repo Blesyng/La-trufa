@@ -69,26 +69,25 @@ export default function CaixaAvaliacao({ url, nomeLoja, slug, className = '' }: 
   if (!href || !visivel) return null;
 
   return (
-    <CartaoMarca role="region" aria-label="Avalie a loja no Google" className={`w-full text-center ${className}`}>
-      <TituloMarca como="h2" tamanho="sm" centralizado>Gostou dos nossos doces?</TituloMarca>
-      <p className="mt-1 text-sm font-semibold leading-snug">Sua avaliação no Google ajuda muito a {nomeLoja}!</p>
-      <div aria-hidden="true" className="mt-2 flex justify-center gap-1">
-        {[0, 1, 2, 3, 4].map((i) => (
-          <Star key={i} size={26} className="fill-dourado text-dourado" />
-        ))}
+    <CartaoMarca role="region" aria-label="Avalie a loja no Google" compacto className={`w-full text-center ${className}`}>
+      <div className="flex items-center justify-center gap-2">
+        <Star aria-hidden="true" size={18} className="fill-dourado text-dourado" />
+        <TituloMarca como="h2" tamanho="sm" centralizado>Gostou dos nossos doces?</TituloMarca>
       </div>
-      <div className="mt-3 flex flex-col items-center gap-1">
+      <p className="mt-1 text-xs font-semibold leading-snug">Sua avaliação no Google ajuda muito a {nomeLoja}!</p>
+      <div className="mt-2 flex items-center justify-center gap-2">
         <a
           href={href}
           target="_blank"
           rel="noopener noreferrer"
+          aria-label="Avaliar no Google"
           onClick={() => {
             gravar(slug, { avaliou: true });
             setVisivel(false);
           }}
-          className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-pilula bg-vinho px-6 text-base font-bold text-white shadow-marca transition hover:bg-vinho-escuro"
+          className="inline-flex min-h-12 flex-1 items-center justify-center rounded-pilula bg-vinho px-4 text-sm font-bold text-white shadow-marca transition hover:bg-vinho-escuro"
         >
-          Avaliar no Google
+          Avaliar
         </a>
         <button
           type="button"
@@ -96,7 +95,7 @@ export default function CaixaAvaliacao({ url, nomeLoja, slug, className = '' }: 
             gravar(slug, { adiadoEm: Date.now() });
             setVisivel(false);
           }}
-          className="min-h-12 rounded-pilula px-5 text-sm font-semibold text-text-muted underline underline-offset-2 transition hover:text-titulo"
+          className="min-h-12 flex-1 rounded-pilula px-3 text-sm font-semibold text-text-muted underline underline-offset-2 transition hover:text-titulo"
         >
           Agora não
         </button>

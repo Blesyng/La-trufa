@@ -9,6 +9,7 @@ import { itensDeMenu } from './menu';
 import { papelDoPerfil, nomeDaLoja } from './perfil';
 import { Cabecalho } from './Cabecalho';
 import { BarraInferior, FolhaMais, MenuLateral } from './Navegacao';
+import { IntroLogo } from '../../componentes/marca';
 import TelaCarregando from './TelaCarregando';
 import { instalarGanchoPlano } from './gatilhoPlano';
 import { registrarAceitesPendentes } from './consentimentos';
@@ -70,6 +71,7 @@ const CascaProtegida: React.FC<{ rotas: RotaModulo[]; perfil: PerfilAtual }> = (
   return (
     <CascaContext.Provider value={valor}>
       <div className="min-h-screen bg-background text-text-main">
+        <IntroLogo />
         <a
           href="#conteudo"
           onClick={focarConteudo}

@@ -24,6 +24,7 @@ import {
   CampoPilula,
   CartaoMarca,
   Coracao,
+  IntroLogo,
   LogoMarca,
   OndaRodape,
   SeloFidelidade,
@@ -32,6 +33,8 @@ import {
 import AvisoResultado from '../componentes/AvisoResultado';
 import BotoesContato from '../componentes/BotoesContato';
 import CaixaAvaliacao from '../componentes/CaixaAvaliacao';
+import AvisoInstalar from '../componentes/AvisoInstalar';
+import { useManifestoDaLoja } from '../componentes/useManifestoDaLoja';
 import { mensagemDeErro } from '../../../utils/apiError';
 import {
   cadastrarCliente,
@@ -117,9 +120,10 @@ function agruparPorCategoria(produtos: ProdutoCardapio[]): { categoria: string; 
 function Moldura({ children }: { children: ReactNode }) {
   return (
     <main className="relative min-h-dvh overflow-hidden bg-background text-text-main">
-      <CaldaChocolate altura={72} className="absolute inset-x-0 top-0" />
-      <div className="relative mx-auto flex w-full max-w-md min-w-0 flex-col items-center px-4 pt-14 pb-28 sm:px-6">{children}</div>
-      <OndaRodape altura={56} className="absolute inset-x-0 bottom-0" />
+      <IntroLogo />
+      <CaldaChocolate altura={56} className="absolute inset-x-0 top-0" />
+      <div className="relative mx-auto flex w-full max-w-md min-w-0 flex-col items-center px-4 pt-8 pb-5 sm:px-6">{children}</div>
+      <OndaRodape altura={40} className="absolute inset-x-0 bottom-0" />
     </main>
   );
 }
@@ -177,6 +181,7 @@ export default function FidelidadePublica() {
   const [pedidosEstado, setPedidosEstado] = useState<EstadoPedidos>({ fase: 'inicial' });
   const [quantidades, setQuantidades] = useState<Record<number, number>>({});
   const [loja] = useState<string | undefined>(() => new URLSearchParams(window.location.search).get('l') ?? undefined);
+  useManifestoDaLoja(loja);
 
   const iniciar = useCallback(() => {
     setEstado({ fase: 'carregando' });
@@ -258,7 +263,7 @@ export default function FidelidadePublica() {
   if (estado.fase === 'carregando') {
     return (
       <Moldura>
-        <LogoMarca variante="auto" largura={176} />
+        <LogoMarca variante="auto" largura={92} alvoIntro />
         <p role="status" className="mt-8 text-text-muted">Abrindo seu cartão...</p>
       </Moldura>
     );
@@ -267,7 +272,7 @@ export default function FidelidadePublica() {
   if (estado.fase === 'erro-loja') {
     return (
       <Moldura>
-        <LogoMarca variante="auto" largura={176} />
+        <LogoMarca variante="auto" largura={92} alvoIntro />
         <p role="alert" className="mt-8 text-center font-semibold">{estado.mensagem}</p>
         <div className="mt-6 w-full"><BotaoPilula onClick={iniciar}>Tentar de novo</BotaoPilula></div>
       </Moldura>
@@ -292,16 +297,16 @@ export default function FidelidadePublica() {
 
   return (
     <Moldura>
-      <LogoMarca variante="auto" largura={mostrandoPremio ? 132 : 164} />
+      <LogoMarca variante="auto" largura={mostrandoPremio ? 96 : 92} alvoIntro />
 
       {contato.mensagem_cliente && (
-        <p className="mt-3 w-full rounded-2xl border border-border-subtle bg-surface px-4 py-2.5 text-center text-xs font-semibold leading-snug text-text-main shadow-marca">
+        <p className="mt-2 w-full rounded-2xl border border-border-subtle bg-surface px-3 py-1.5 text-center text-xs font-semibold leading-tight text-text-main shadow-marca">
           <Sparkles aria-hidden="true" size={14} className="mr-1.5 inline text-dourado" />
           {contato.mensagem_cliente}
         </p>
       )}
 
-      <nav aria-label="Navegação do portal do cliente" className="mt-4 w-full">
+      <nav aria-label="Navegação do portal do cliente" className="mt-2 w-full">
         <div role="tablist" className="grid grid-cols-3 gap-1.5 rounded-card border border-border-subtle bg-surface p-1.5 shadow-marca">
           {ABAS_PORTAL.map((item, i) => {
             const ativa = aba === item.id;
@@ -334,7 +339,7 @@ export default function FidelidadePublica() {
         role="tabpanel"
         id={`portal-painel-${aba}`}
         aria-labelledby={`portal-aba-${aba}`}
-        className="mt-4 flex w-full flex-col items-center"
+        className="mt-3 flex w-full flex-col items-center"
       >
         {aba === 'fidelidade' && (
           estado.fase === 'cadastro' ? (
@@ -390,7 +395,8 @@ export default function FidelidadePublica() {
         )}
       </div>
 
-      {aba !== 'compras' && <BotoesContato contato={contato} nomeLoja={nomeLoja} className="mt-6" />}
+      {aba !== 'compras' && <BotoesContato contato={contato} nomeLoja={nomeLoja} className="mt-3" />}
+      <AvisoInstalar />
     </Moldura>
   );
 }
@@ -636,7 +642,7 @@ function ConteudoProgresso({
   return (
     <div className="flex w-full flex-col items-center">
       <div className="mt-1 flex items-center justify-center gap-3">
-        <ScanBarcode aria-hidden="true" size={44} strokeWidth={1.6} className="shrink-0 text-titulo" />
+        <ScanBarcode aria-hidden="true" size={32} strokeWidth={1.6} className="shrink-0 text-titulo" />
         <TituloMarca como="h1" tamanho="md">
           Digite o código
           <br />
@@ -649,7 +655,7 @@ function ConteudoProgresso({
           e.preventDefault();
           void validar(codigo);
         }}
-        className="mt-5 w-full space-y-3"
+        className="mt-3 w-full space-y-2"
       >
         <CaixasCodigo
           valor={codigo}
@@ -670,16 +676,16 @@ function ConteudoProgresso({
         </BotaoPilula>
       </form>
 
-      <section aria-label="Seu progresso" className="mt-6 flex w-full flex-col items-center">
-        <h2 className="rounded-pilula bg-vinho px-6 py-1 text-sm font-bold text-white shadow-marca">Seu progresso</h2>
-        <ol className="mt-4 grid grid-cols-5 gap-x-3 gap-y-3" aria-label={`${selos_atuais} de ${total} selos`}>
+      <section aria-label="Seu progresso" className="mt-3 flex w-full flex-col items-center">
+        <h2 className="rounded-pilula bg-vinho px-5 py-0.5 text-xs font-bold text-white shadow-marca">Seu progresso</h2>
+        <ol className="mt-2 grid grid-cols-5 gap-x-3 gap-y-1.5" aria-label={`${selos_atuais} de ${total} selos`}>
           {Array.from({ length: total }, (_, i) => (
             <li key={i}>
-              <SeloFidelidade estado={i < selos_atuais ? 'cheio' : i === total - 1 ? 'numero' : 'vazio'} numero={total} tamanho={50} />
+              <SeloFidelidade estado={i < selos_atuais ? 'cheio' : i === total - 1 ? 'numero' : 'vazio'} numero={total} tamanho={40} />
             </li>
           ))}
         </ol>
-        <p className="mt-4 text-center text-sm font-semibold leading-relaxed">
+        <p className="mt-2 text-center text-sm font-semibold leading-snug">
           {faltam === 1 ? 'Falta 1 compra' : `Faltam ${faltam} compras`} para
           <br />
           ganhar seu <Destaque>dindin GRÁTIS!</Destaque>

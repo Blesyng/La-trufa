@@ -43,7 +43,7 @@ function Linha({
     <CartaoMarca como="div" compacto>
       <div className="flex items-center justify-between gap-3">
         <span
-          className="font-codigo text-2xl font-extrabold leading-none tracking-[0.2em] tabular-nums text-titulo"
+          className="font-codigo text-3xl font-extrabold leading-none tracking-[0.12em] text-titulo"
           aria-label={`Código ${c.codigo.split('').join(' ')}`}
         >
           {c.codigo}

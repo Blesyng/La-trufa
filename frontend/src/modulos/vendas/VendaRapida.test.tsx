@@ -308,7 +308,7 @@ describe('venda rápida: registrar', () => {
 });
 
 describe('venda rápida: impressão térmica do código', () => {
-  it('renderiza a etiqueta 58 mm; sem impressora conectada, Imprimir avisa e leva a Ferramentas', async () => {
+  it('renderiza a etiqueta térmica (50 mm); sem impressora conectada, Imprimir avisa e leva a Ferramentas', async () => {
     const printSpy = vi.spyOn(window, 'print').mockImplementation(() => undefined);
     await abrir();
     mais('Oreo');
@@ -317,7 +317,7 @@ describe('venda rápida: impressão térmica do código', () => {
 
     const etiqueta = document.body.querySelector('.etiqueta-codigo-termica');
     expect(etiqueta).not.toBeNull();
-    expect(etiqueta?.textContent).toContain('K 7 M 2');
+    expect(etiqueta?.textContent).toContain('K7M2');
     expect(screen.queryByRole('button', { name: /Conectar/ })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Imprimir' }));

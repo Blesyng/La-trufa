@@ -45,10 +45,10 @@
   --color-danger: var(--brand-danger);
   --color-danger-contrast: var(--brand-danger-contrast);
 
-  /* Fontes: Pacifico (logo e títulos de tela), Montserrat (textos) e monoespaçada para códigos. */
+  /* Fontes: Pacifico (logo e títulos de tela), Montserrat (textos e códigos: extra-bold, sem confusão entre letras e números). */
   --font-marca: 'Pacifico', cursive;
   --font-sans: 'Montserrat', ui-sans-serif, system-ui, sans-serif;
-  --font-codigo: ui-monospace, 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Menlo, Consolas, monospace;
+  --font-codigo: 'Montserrat', ui-sans-serif, system-ui, sans-serif;
 
   /* Raios padronizados */
   --radius-button: 1rem;
@@ -219,7 +219,7 @@ button:active, a:active {
   outline-offset: 2px;
 }
 
-/* Cupom/etiqueta térmica 58mm para impressão de código pelo navegador (oculta na tela). */
+/* Cupom/etiqueta térmica (50, 58 ou 80 mm; a largura vem inline) para impressão de código pelo navegador (oculta na tela). */
 .somente-impressao-codigo {
   display: none;
 }
@@ -245,9 +245,8 @@ button:active, a:active {
   }
 
   .etiqueta-codigo-termica {
-    width: 58mm;
     margin: 0 auto;
-    padding: 4mm 2mm;
+    padding: 3mm 0;
     background: white;
     color: black;
     text-align: center;
@@ -255,4 +254,10 @@ button:active, a:active {
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
+}
+
+/* Etiqueta térmica: tudo em preto puro (a cabeça térmica só imprime preto ou branco). */
+.etiqueta-codigo-termica img,
+.etiqueta-codigo-termica image {
+  filter: brightness(0);
 }

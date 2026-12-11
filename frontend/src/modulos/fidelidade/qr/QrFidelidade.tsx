@@ -8,6 +8,8 @@ interface QrFidelidadeProps {
   logo?: string;
   /** Fundo branco (impressão, padrão) ou transparente. */
   fundo?: 'branco' | 'transparente';
+  /** marca = cores da marca; preto = preto no branco, para papel térmico. */
+  tom?: 'marca' | 'preto';
   className?: string;
   titulo?: string;
 }
@@ -17,11 +19,13 @@ interface QrFidelidadeProps {
  * com anel dourado e o logo no centro (correção nível H). Desenhado em SVG a partir da matriz da
  * biblioteca `qrcode`; só usa os tokens de cor da marca.
  */
-export default function QrFidelidade({ url, logo = '/marca/logo.png', fundo = 'branco', className = '', titulo = 'QR Code do Cartão Fidelidade La Truffa' }: QrFidelidadeProps) {
+export default function QrFidelidade({ url, logo, fundo = 'branco', tom = 'marca', className = '', titulo = 'QR Code do Cartão Fidelidade La Truffa' }: QrFidelidadeProps) {
   const geo = useMemo(() => calcularGeometria(url), [url]);
   const idClip = useId().replace(/:/g, '');
   const { placa, total } = geo;
   const lado = placa.raioLogo * 2 * 0.96;
+  const preto = tom === 'preto';
+  const arquivoLogo = logo ?? (preto ? '/marca/logo-mono.png' : '/marca/logo.png');
 
   return (
     <svg
@@ -34,14 +38,14 @@ export default function QrFidelidade({ url, logo = '/marca/logo.png', fundo = 'b
       data-testid="qr-fidelidade"
     >
       {fundo === 'branco' && <rect width={total} height={total} className="fill-white" />}
-      <path d={geo.caminhoPontos} className="fill-vinho" />
-      <path d={geo.caminhoOlhos} className="fill-vinho" fillRule="evenodd" />
-      <circle cx={placa.cx} cy={placa.cy} r={placa.r} className="fill-creme-claro stroke-dourado" strokeWidth={placa.larguraAnel} />
+      <path d={geo.caminhoPontos} className={preto ? 'fill-black' : 'fill-vinho'} />
+      <path d={geo.caminhoOlhos} className={preto ? 'fill-black' : 'fill-vinho'} fillRule="evenodd" />
+      <circle cx={placa.cx} cy={placa.cy} r={placa.r} className={preto ? 'fill-white stroke-black' : 'fill-creme-claro stroke-dourado'} strokeWidth={placa.larguraAnel} />
       <clipPath id={idClip}>
         <circle cx={placa.cx} cy={placa.cy} r={lado / 2} />
       </clipPath>
       <image
-        href={logo}
+        href={arquivoLogo}
         x={placa.cx - lado / 2}
         y={placa.cy - lado / 2}
         width={lado}

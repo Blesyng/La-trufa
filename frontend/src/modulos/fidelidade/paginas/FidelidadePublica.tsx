@@ -757,10 +757,11 @@ function ConteudoPremio({
           <AvisoResultado tipo="sucesso" festa titulo="Prêmio resgatado!">
             Mostre o código abaixo no balcão para retirar seu dindin.
           </AvisoResultado>
-          {convite}
           <p className="text-sm font-semibold">Mostre este código no balcão:</p>
           <CodigoGrande codigo={resgate.codigo} rotulo="Código de resgate" />
           <p className="text-xs text-text-muted">Uso único. Depois que a loja der baixa, seu cartão volta a acumular selos.</p>
+          {/* O convite para avaliar vem depois do código: o código é o que a cliente precisa mostrar no balcão. */}
+          {convite}
           {cartao.cliente.premio_disponivel ? null : (
             <BotaoPilula variante="secundaria" onClick={aoVoltar}>Voltar ao cartão</BotaoPilula>
           )}

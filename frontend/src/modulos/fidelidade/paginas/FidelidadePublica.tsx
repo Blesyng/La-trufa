@@ -31,6 +31,7 @@ import {
 } from '../../../componentes/marca';
 import AvisoResultado from '../componentes/AvisoResultado';
 import BotoesContato from '../componentes/BotoesContato';
+import CaixaAvaliacao from '../componentes/CaixaAvaliacao';
 import { mensagemDeErro } from '../../../utils/apiError';
 import {
   cadastrarCliente,
@@ -348,6 +349,7 @@ export default function FidelidadePublica() {
             />
           ) : (
             <ConteudoCartao
+              avaliacao={{ url: contato.avaliacao_google_url, nomeLoja, slug: loja ?? 'padrao' }}
               cartao={estado.cartao}
               token={estado.token}
               aoAtualizar={(cartao) => {
@@ -527,11 +529,13 @@ function AvisoSeloGanho({ selo }: { selo: SeloGanho }) {
 }
 
 function ConteudoCartao({
+  avaliacao,
   cartao,
   token,
   aoAtualizar,
   aoExpirarSessao,
 }: {
+  avaliacao: { url: string | null | undefined; nomeLoja: string; slug: string };
   cartao: Cartao;
   token: string;
   aoAtualizar: (c: Cartao) => void;
@@ -539,6 +543,9 @@ function ConteudoCartao({
 }) {
   const [resgate, setResgate] = useState<ResgateAberto | null>(cartao.resgate_aberto);
   const [seloGanho, setSeloGanho] = useState<SeloGanho | null>(null);
+  // A caixa de avaliação entra depois de um uso com sucesso e, ao contrário do aviso, não some sozinha.
+  const [usou, setUsou] = useState(false);
+  const convite = usou ? <CaixaAvaliacao {...avaliacao} /> : null;
 
   // O aviso de "+1 selo" vive aqui (e não na tela de progresso) para sobreviver à troca para a tela do prêmio.
   useEffect(() => {
@@ -554,7 +561,9 @@ function ConteudoCartao({
         token={token}
         resgate={resgate}
         seloGanho={seloGanho}
+        convite={convite}
         aoResgatar={(r, novo) => {
+          setUsou(true);
           setResgate(r);
           aoAtualizar(novo);
         }}
@@ -568,7 +577,11 @@ function ConteudoCartao({
       cartao={cartao}
       token={token}
       seloGanho={seloGanho}
-      aoValidar={setSeloGanho}
+      convite={convite}
+      aoValidar={(s) => {
+        if (s) setUsou(true);
+        setSeloGanho(s);
+      }}
       aoAtualizar={aoAtualizar}
       aoExpirarSessao={aoExpirarSessao}
     />
@@ -579,6 +592,7 @@ function ConteudoProgresso({
   cartao,
   token,
   seloGanho,
+  convite,
   aoValidar,
   aoAtualizar,
   aoExpirarSessao,
@@ -586,6 +600,7 @@ function ConteudoProgresso({
   cartao: Cartao;
   token: string;
   seloGanho: SeloGanho | null;
+  convite: ReactNode;
   aoValidar: (s: SeloGanho | null) => void;
   aoAtualizar: (c: Cartao) => void;
   aoExpirarSessao: () => void;
@@ -649,6 +664,7 @@ function ConteudoProgresso({
         />
         {erro && <AvisoResultado tipo="erro" titulo={erro.titulo}>{erro.mensagem}</AvisoResultado>}
         {seloGanho && <AvisoSeloGanho selo={seloGanho} />}
+        {convite}
         <BotaoPilula type="submit" carregando={enviando} textoCarregando="Validando...">
           Validar compra
         </BotaoPilula>
@@ -678,6 +694,7 @@ function ConteudoPremio({
   token,
   resgate,
   seloGanho,
+  convite,
   aoResgatar,
   aoVoltar,
   aoExpirarSessao,
@@ -686,6 +703,7 @@ function ConteudoPremio({
   token: string;
   resgate: ResgateAberto | null;
   seloGanho: SeloGanho | null;
+  convite: ReactNode;
   aoResgatar: (r: ResgateAberto, c: Cartao) => void;
   aoVoltar: () => void;
   aoExpirarSessao: () => void;
@@ -716,6 +734,7 @@ function ConteudoPremio({
   return (
     <div className="relative flex w-full flex-col items-center">
       {seloGanho && !resgate && <div className="mb-3 w-full"><AvisoSeloGanho selo={seloGanho} /></div>}
+      {!resgate && convite && <div className="mb-3 w-full">{convite}</div>}
       <BrilhoDourado className="absolute left-0 top-6" tamanho={28} />
       <BrilhoDourado lado="direita" className="absolute right-0 top-6" tamanho={28} />
       <div className="-mt-1"><Presente tamanho={112} /></div>
@@ -741,6 +760,8 @@ function ConteudoPremio({
           <p className="text-sm font-semibold">Mostre este código no balcão:</p>
           <CodigoGrande codigo={resgate.codigo} rotulo="Código de resgate" />
           <p className="text-xs text-text-muted">Uso único. Depois que a loja der baixa, seu cartão volta a acumular selos.</p>
+          {/* O convite para avaliar vem depois do código: o código é o que a cliente precisa mostrar no balcão. */}
+          {convite}
           {cartao.cliente.premio_disponivel ? null : (
             <BotaoPilula variante="secundaria" onClick={aoVoltar}>Voltar ao cartão</BotaoPilula>
           )}

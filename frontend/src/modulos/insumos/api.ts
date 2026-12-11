@@ -1,16 +1,16 @@
 import { api } from '../../services/apiClient';
-import type { Direcao, OrdemInsumos, UnidadeBase } from './dominio';
+import type { Direcao, OrdemInsumos, TipoInsumo, UnidadeBase, UnidadeEmbalagem } from './dominio';
 import type { CorpoInsumo } from './validacao';
 
-// Chamadas da tela de insumos. Tudo passa pelo apiClient (cookie httpOnly, sem token).
+// Chamadas da tela de insumos e do estoque de dindin. Tudo passa pelo apiClient (cookie httpOnly, sem token).
 // A busca vai em `params` do axios, nunca concatenada na URL.
 
-export type TipoInsumo = 'ingrediente' | 'embalagem';
+export type { TipoInsumo };
 
 export interface Insumo {
   id: number;
   nome: string;
-  /** Embalagem (saquinho, palito, adesivo, caixa) tem custo por unidade e entra por unidade produzida. */
+  /** Ingrediente (receita), embalagem (por unidade produzida) ou utensílio (equipamento/material). */
   tipo: TipoInsumo;
   unidade_base: UnidadeBase;
   tamanho_embalagem_base: number;
@@ -46,6 +46,53 @@ export interface ParametrosListagem {
   estoque_baixo?: boolean;
 }
 
+export interface MovimentoEstoqueCorpo {
+  tipo: 'entrada' | 'perda' | 'ajuste';
+  quantidade: string;
+  unidade: UnidadeEmbalagem;
+  sentido?: 'acrescimo' | 'reducao';
+  motivo?: string;
+  registrar_financeiro?: boolean;
+  valor_centavos?: number;
+  data_compra?: string;
+}
+
+export interface ProdutoEstoque {
+  id: number;
+  nome: string;
+  categoria: string | null;
+  preco_centavos: number;
+  preco_99food_centavos: number | null;
+  foto: string | null;
+  recipe_id: number | null;
+  estoque_minimo: number;
+  saldo_unidades: number;
+  estoque_baixo: boolean;
+}
+
+export interface ListaProdutosEstoque {
+  items: ProdutoEstoque[];
+  total: number;
+}
+
+export interface CorpoMovimentoProduto {
+  product_id: number;
+  tipo: 'producao' | 'perda' | 'ajuste';
+  quantidade: number;
+  sentido?: 'acrescimo' | 'reducao';
+  motivo?: string;
+  baixar_insumos?: boolean;
+}
+
+export interface RespostaMovimentoProduto {
+  movimento: {
+    id: number;
+    tipo: string;
+    delta_base: number;
+  };
+  saldo_unidades: number;
+}
+
 type Dicionario = Record<string, unknown>;
 
 function ehDicionario(valor: unknown): valor is Dicionario {
@@ -60,16 +107,22 @@ function numero(valor: unknown): number {
   return typeof valor === 'number' && Number.isFinite(valor) ? valor : 0;
 }
 
+function numeroOuNulo(valor: unknown): number | null {
+  return typeof valor === 'number' && Number.isFinite(valor) ? valor : null;
+}
+
 /** Lê um insumo da resposta com cuidado: campo ausente ou de tipo errado vira valor neutro. */
 export function lerInsumo(valor: unknown): Insumo {
   const dados = ehDicionario(valor) ? valor : {};
   const alergenos = Array.isArray(dados.alergenos)
     ? dados.alergenos.filter((item): item is string => typeof item === 'string')
     : [];
+  const tipo: TipoInsumo =
+    dados.tipo === 'embalagem' || dados.tipo === 'utensilio' ? dados.tipo : 'ingrediente';
   return {
     id: numero(dados.id),
     nome: texto(dados.nome),
-    tipo: dados.tipo === 'embalagem' ? 'embalagem' : 'ingrediente',
+    tipo,
     unidade_base: dados.unidade_base === 'ml' || dados.unidade_base === 'un' ? dados.unidade_base : 'g',
     tamanho_embalagem_base: numero(dados.tamanho_embalagem_base),
     preco_embalagem_centavos: numero(dados.preco_embalagem_centavos),
@@ -92,6 +145,22 @@ function lerPagina(valor: unknown, parametros: ParametrosListagem): PaginaInsumo
     total: numero(dados.total),
     page: numero(dados.page) || parametros.page,
     limit: numero(dados.limit) || parametros.limit,
+  };
+}
+
+export function lerProdutoEstoque(valor: unknown): ProdutoEstoque {
+  const dados = ehDicionario(valor) ? valor : {};
+  return {
+    id: numero(dados.id),
+    nome: texto(dados.nome),
+    categoria: typeof dados.categoria === 'string' ? dados.categoria : null,
+    preco_centavos: numero(dados.preco_centavos),
+    preco_99food_centavos: numeroOuNulo(dados.preco_99food_centavos),
+    foto: typeof dados.foto === 'string' ? dados.foto : null,
+    recipe_id: numeroOuNulo(dados.recipe_id),
+    estoque_minimo: numero(dados.estoque_minimo),
+    saldo_unidades: numero(dados.saldo_unidades),
+    estoque_baixo: dados.estoque_baixo === true,
   };
 }
 
@@ -135,13 +204,34 @@ export async function alterarAtivoInsumo(id: number, ativo: boolean): Promise<In
 }
 
 /**
- * Acerta o estoque atual: lança um movimento no livro de estoque (POST /api/estoque/movimentos).
- * Entrada soma ao saldo; ajuste (acréscimo ou redução) corrige para a contagem real.
- * A quantidade vai na unidade base do item, como texto com ponto.
+ * Acerta o estoque atual ou registra compra/reposição: lança um movimento no livro de estoque
+ * (POST /api/estoque/movimentos). Entrada soma ao saldo e pode contabilizar no financeiro.
  */
-export async function lancarEstoque(
-  id: number,
-  movimento: { tipo: 'entrada' | 'ajuste'; quantidade: string; unidade: UnidadeBase; sentido?: 'acrescimo' | 'reducao'; motivo?: string }
-): Promise<void> {
+export async function lancarEstoque(id: number, movimento: MovimentoEstoqueCorpo): Promise<void> {
   await api.post('/estoque/movimentos', { item_id: id, ...movimento });
+}
+
+/** GET /api/estoque/produtos: sabores prontos no freezer com saldo e alerta de mínimo. */
+export async function listarProdutosEstoque(): Promise<ListaProdutosEstoque> {
+  const { data } = await api.get('/estoque/produtos');
+  const dados = ehDicionario(data) ? data : {};
+  const items = Array.isArray(dados.items) ? dados.items.map(lerProdutoEstoque) : [];
+  return { items, total: numero(dados.total) || items.length };
+}
+
+/** POST /api/estoque/produtos/movimentos: produção (+), perda (-) ou ajuste de dindins no freezer. */
+export async function registrarMovimentoProduto(corpo: CorpoMovimentoProduto): Promise<RespostaMovimentoProduto> {
+  const { data } = await api.post<RespostaMovimentoProduto>('/estoque/produtos/movimentos', corpo);
+  return data;
+}
+
+/** PATCH /api/estoque/produtos/:id/minimo: define a quantidade mínima de alerta no freezer. */
+export async function atualizarMinimoProduto(
+  id: number,
+  estoque_minimo: number
+): Promise<{ id: number; estoque_minimo: number }> {
+  const { data } = await api.patch<{ id: number; estoque_minimo: number }>(`/estoque/produtos/${id}/minimo`, {
+    estoque_minimo,
+  });
+  return data;
 }

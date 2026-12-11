@@ -1,6 +1,12 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Check, Copy, Hash, MessageCircle, Plus } from 'lucide-react';
+import React, { useContext, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Gift, Hash, MessageCircle, PenLine, Plus, Printer, RotateCcw } from 'lucide-react';
 import { BotaoPilula, BrilhoDourado, CaixasCodigo, CampoPilula, CartaoMarca, Coracao, TituloMarca } from '../../componentes/marca';
+import { AuthContext } from '../../context/AuthContextValue';
+import { nomeDaLoja } from '../casca/perfil';
+import EtiquetaCodigoTermica from '../fidelidade/impressao/EtiquetaCodigoTermica';
+import { acionarImpressaoNavegadorCodigo, imprimirCodigoEscPos } from '../fidelidade/impressao/impressoraTermica';
+import { useImpressoraTermica } from '../fidelidade/impressao/useImpressoraTermica';
 import {
   erroDaApi,
   listarProdutosVenda,
@@ -13,10 +19,13 @@ import {
   FORMAS,
   formatarDiaMes,
   formatarReais,
+  precoDaVenda,
+  erroDoPrecoDigitado,
   precoNoCanal,
   ROTULO_CANAL,
   ROTULO_FORMA,
   somarTotal,
+  textoParaCentavos,
   type Canal,
   type FormaPagamento,
   type ProdutoVenda,
@@ -29,14 +38,16 @@ import Pilulas from './Pilulas';
 const OPCOES_CANAL = (Object.keys(ROTULO_CANAL) as Canal[]).map((valor) => ({ valor, rotulo: ROTULO_CANAL[valor] }));
 const OPCOES_FORMA = FORMAS.map((valor) => ({ valor, rotulo: ROTULO_FORMA[valor] }));
 
-/** Venda rápida: sabores, canal, forma de pagamento e o código grande do dindim. */
+/** Venda rápida: sabores, preço ajustável por sabor, canal, pagamento e código do dindin. */
 const VendaRapida: React.FC = () => {
   const [produtos, setProdutos] = useState<ProdutoVenda[] | null>(null);
   const [erroLista, setErroLista] = useState('');
   const [quantidades, setQuantidades] = useState<Quantidades>({});
+  const [precos, setPrecos] = useState<Record<number, string>>({});
   const [canal, setCanal] = useState<Canal>('whatsapp');
   const [forma, setForma] = useState<FormaPagamento>('pix');
   const [pedido99, setPedido99] = useState('');
+  const [precoAberto, setPrecoAberto] = useState(false);
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState('');
   const [resultado, setResultado] = useState<ResultadoVenda | null>(null);
@@ -56,23 +67,68 @@ const VendaRapida: React.FC = () => {
   }, []);
 
   const lista = useMemo(() => produtos ?? [], [produtos]);
-  const total = somarTotal(lista, quantidades, canal);
+  const escolhidos = useMemo(() => lista.filter((p) => (quantidades[p.id] ?? 0) > 0), [lista, quantidades]);
+  const total = somarTotal(lista, quantidades, canal, precos);
   const unidades = contarUnidades(quantidades);
+  const algumAlterado = escolhidos.some((p) => {
+    const texto = precos[p.id];
+    if (texto === undefined || texto.trim() === '') return false;
+    const centavos = textoParaCentavos(texto);
+    return centavos !== null && centavos !== precoNoCanal(p, canal);
+  });
+  const precoVisivel = precoAberto || algumAlterado;
+
+  const mudarCanal = (novoCanal: Canal) => {
+    setPrecos((atuais) => {
+      const proximos: Record<number, string> = {};
+      for (const p of lista) {
+        const texto = atuais[p.id];
+        if (texto === undefined) continue;
+        const valor = textoParaCentavos(texto);
+        // Preserva apenas itens editados manualmente; os demais acompanham o novo canal.
+        if (valor === null || valor !== precoNoCanal(p, canal)) {
+          proximos[p.id] = texto;
+        }
+      }
+      return proximos;
+    });
+    setCanal(novoCanal);
+  };
+
+  const alterarPreco = (produtoId: number, valor: string) => {
+    setErro('');
+    setPrecos((atuais) => ({ ...atuais, [produtoId]: valor }));
+  };
+
+  const restaurarPreco = (produtoId: number) => {
+    setErro('');
+    setPrecos((atuais) => {
+      const proximos = { ...atuais };
+      delete proximos[produtoId];
+      return proximos;
+    });
+  };
 
   const registrar = async () => {
     setErro('');
+    for (const p of escolhidos) {
+      const mensagem = erroDoPrecoDigitado(precos[p.id], p.nome);
+      if (mensagem) {
+        setErro(mensagem);
+        return;
+      }
+    }
+
     setSalvando(true);
     try {
-      const itens = lista
-        .filter((p) => (quantidades[p.id] ?? 0) > 0)
-        .map((p) => {
-          const item = { product_id: p.id, quantidade: quantidades[p.id] };
-          const preco = precoNoCanal(p, canal);
-          // Só manda o preço quando ele difere do preço normal do sabor (preço da 99).
-          return preco === p.preco_centavos
-            ? item
-            : { ...item, preco_praticado: centavosParaTexto(preco) };
-        });
+      const itens = escolhidos.map((p) => {
+        const item = { product_id: p.id, quantidade: quantidades[p.id] };
+        const preco = precoDaVenda(p, canal, precos[p.id]);
+        // Manda preco_praticado só quando o preço final difere do preço do canal escolhido.
+        return preco === precoNoCanal(p, canal)
+          ? item
+          : { ...item, preco_praticado: centavosParaTexto(preco) };
+      });
       const feito = await registrarVendaRapida({
         canal,
         forma,
@@ -91,20 +147,26 @@ const VendaRapida: React.FC = () => {
   const novaVenda = () => {
     setResultado(null);
     setQuantidades({});
+    setPrecos({});
     setPedido99('');
+    setPrecoAberto(false);
     setErro('');
   };
 
   if (resultado) return <SucessoVenda resultado={resultado} onNova={novaVenda} />;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 pb-24">
       <header className="space-y-1">
         <TituloMarca>Vender</TituloMarca>
         <p className="text-sm text-text-muted">Toque nos sabores, escolha o canal e registre.</p>
+        <Link to="/fidelidade-painel?aba=premio" className="inline-flex min-h-12 items-center gap-1.5 text-sm font-bold text-vinho underline underline-offset-4">
+          <Gift size={16} aria-hidden="true" />
+          Entregar prêmio de fidelidade
+        </Link>
       </header>
 
-      <Pilulas rotulo="Canal de venda" opcoes={OPCOES_CANAL} valor={canal} onChange={setCanal} />
+      <Pilulas rotulo="Canal de venda" opcoes={OPCOES_CANAL} valor={canal} onChange={mudarCanal} />
 
       {erroLista && <p role="alert" className="text-sm font-semibold text-danger">{erroLista}</p>}
       {produtos === null && !erroLista && <p role="status" className="text-sm text-text-muted">Carregando sabores…</p>}
@@ -115,6 +177,90 @@ const VendaRapida: React.FC = () => {
       )}
       {lista.length > 0 && (
         <GradeSabores produtos={lista} quantidades={quantidades} canal={canal} onChange={setQuantidades} />
+      )}
+
+      {escolhidos.length > 0 && (
+        <section aria-labelledby="titulo-precos-venda" className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+            <h2 id="titulo-precos-venda" className="text-sm font-bold text-text-main">
+              Preço desta venda
+            </h2>
+            {algumAlterado && (
+              <span className="rounded-pilula bg-dourado px-2.5 py-0.5 text-xs font-bold text-tinta">Preço alterado</span>
+            )}
+            {!algumAlterado && (
+              <button
+                type="button"
+                aria-expanded={precoVisivel}
+                onClick={() => setPrecoAberto((aberto) => !aberto)}
+                className="inline-flex min-h-12 items-center rounded-pilula px-3 text-sm font-bold text-vinho underline underline-offset-4"
+              >
+                {precoVisivel ? 'Fechar preço' : 'Mudar preço'}
+              </button>
+            )}
+          </div>
+          {precoVisivel && (
+          <CartaoMarca como="div" compacto className="space-y-3">
+            {escolhidos.map((p) => {
+              const padraoCanal = precoNoCanal(p, canal);
+              const textoAtual = precos[p.id];
+              const editadoCentavos =
+                textoAtual !== undefined && textoAtual.trim() !== '' ? textoParaCentavos(textoAtual) : null;
+              const invalido = textoAtual !== undefined && textoAtual.trim() !== '' && editadoCentavos === null;
+              const alterado = editadoCentavos !== null && editadoCentavos !== padraoCanal;
+              const precoFinal = editadoCentavos ?? padraoCanal;
+
+              return (
+                <div key={p.id} className="space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label htmlFor={`venda-preco-${p.id}`} className="text-sm font-bold text-text-main">
+                      Preço de {p.nome}{' '}
+                      <span className="font-normal text-text-muted">(× {quantidades[p.id]})</span>
+                    </label>
+                    {alterado && (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => restaurarPreco(p.id)}
+                          aria-label={`Restaurar preço de ${p.nome}`}
+                          className="inline-flex min-h-12 items-center gap-1 rounded-pilula border border-border-subtle bg-surface px-3 text-xs font-bold text-titulo"
+                        >
+                          <RotateCcw size={14} aria-hidden="true" />
+                          Restaurar
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <div
+                    className={`campo-pilula flex min-h-12 items-center gap-2 rounded-pilula border-2 bg-surface px-4 focus-within:border-vinho ${
+                      invalido ? 'border-danger' : alterado ? 'border-dourado' : 'border-coral-claro'
+                    }`}
+                  >
+                    <span aria-hidden="true" className="text-sm font-bold text-text-muted">R$</span>
+                    <input
+                      id={`venda-preco-${p.id}`}
+                      inputMode="decimal"
+                      placeholder={centavosParaTexto(padraoCanal)}
+                      value={textoAtual ?? centavosParaTexto(padraoCanal)}
+                      onChange={(e) => alterarPreco(p.id, e.target.value)}
+                      aria-invalid={invalido || undefined}
+                      className="min-h-12 min-w-0 flex-1 bg-transparent text-base font-semibold text-text-main outline-none placeholder:text-text-muted"
+                    />
+                    <span className="shrink-0 text-sm font-bold text-titulo">
+                      {formatarReais(precoFinal * quantidades[p.id])}
+                    </span>
+                  </div>
+                  {invalido && (
+                    <p role="alert" className="px-3 text-xs font-semibold text-danger">
+                      Informe um valor válido, como 5,00.
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+          </CartaoMarca>
+          )}
+        </section>
       )}
 
       <section aria-labelledby="titulo-pagamento" className="space-y-2">
@@ -134,19 +280,24 @@ const VendaRapida: React.FC = () => {
         />
       )}
 
-      <CartaoMarca className="flex items-center justify-between" aria-label="Total da venda">
-        <div>
-          <p className="text-sm text-text-muted">{unidades} {unidades === 1 ? 'unidade' : 'unidades'}</p>
-          <p className="text-xs text-text-muted">Total</p>
-        </div>
-        <p className="font-marca text-3xl text-titulo" data-testid="total-venda">{formatarReais(total)}</p>
-      </CartaoMarca>
-
       {erro && <p role="alert" className="text-sm font-semibold text-danger">{erro}</p>}
 
-      <BotaoPilula onClick={registrar} disabled={unidades === 0} carregando={salvando} textoCarregando="Registrando…">
-        Registrar venda e gerar código
-      </BotaoPilula>
+      {unidades > 0 && (
+        <div
+          role="region"
+          aria-label="Resumo da venda"
+          className="fixed inset-x-0 bottom-[5.5rem] z-30 border-t-2 border-dourado bg-creme px-4 py-2 shadow-[0_-6px_18px_-8px_rgb(0_0_0/0.3)] lg:bottom-0 lg:left-64"
+        >
+          <div className="mx-auto flex max-w-3xl items-center gap-3">
+            <p className="min-w-0 flex-1 text-sm font-bold text-text-main">
+              <span>{unidades} un</span> · <span className="font-marca text-xl text-titulo" data-testid="total-venda">{formatarReais(total)}</span>
+            </p>
+            <BotaoPilula larguraTotal={false} seta={false} onClick={registrar} carregando={salvando} textoCarregando="Registrando…">
+              Registrar
+            </BotaoPilula>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
@@ -158,21 +309,57 @@ interface SucessoProps {
 
 const SucessoVenda: React.FC<SucessoProps> = ({ resultado, onNova }) => {
   const { pedido, codigo, avisos } = resultado;
-  const [copiado, setCopiado] = useState(false);
+  const auth = useContext(AuthContext);
+  const loja = nomeDaLoja(auth?.user ?? null) ?? 'La Truffa Doces';
+  const impressora = useImpressoraTermica();
+  const [imprimindo, setImprimindo] = useState(false);
+  const [avisoImpressao, setAvisoImpressao] = useState('');
+  const [erroImpressao, setErroImpressao] = useState('');
+  const [semImpressora, setSemImpressora] = useState(false);
 
-  const copiar = async () => {
-    if (!codigo) return;
-    try {
-      await navigator.clipboard.writeText(codigo.codigo);
-      setCopiado(true);
-    } catch {
-      setCopiado(false);
-    }
-  };
+  const urlCartao = linkDoCartao();
+  const conectada = impressora.estado.status === 'conectada';
 
   const enviar = () => {
     if (!codigo) return;
-    window.open(linkWhatsApp(mensagemDoCodigo(codigo.codigo, codigo.expira_em, linkDoCartao())), '_blank', 'noopener');
+    window.open(linkWhatsApp(mensagemDoCodigo(codigo.codigo, codigo.expira_em, urlCartao)), '_blank', 'noopener');
+  };
+
+  const imprimir = async () => {
+    if (!codigo) return;
+    setErroImpressao('');
+    setAvisoImpressao('');
+    setSemImpressora(false);
+    if (!conectada) {
+      setSemImpressora(true);
+      return;
+    }
+    setImprimindo(true);
+    try {
+      const { modo } = await imprimirCodigoEscPos({
+        loja,
+        codigo: codigo.codigo,
+        expiraEm: codigo.expira_em,
+        urlCartao,
+      });
+      if (modo === 'navegador') {
+        acionarImpressaoNavegadorCodigo();
+      } else {
+        setAvisoImpressao(
+          modo === 'bluetooth'
+            ? 'Código enviado para a impressora Bluetooth!'
+            : 'Código enviado para a impressora USB!'
+        );
+      }
+    } catch (e) {
+      setErroImpressao(
+        e instanceof Error && e.message
+          ? e.message
+          : 'Não foi possível imprimir o código. Confira a impressora em Ferramentas.'
+      );
+    } finally {
+      setImprimindo(false);
+    }
   };
 
   return (
@@ -198,16 +385,42 @@ const SucessoVenda: React.FC<SucessoProps> = ({ resultado, onNova }) => {
             <Coracao tamanho={16} className="text-white" /> Código de fidelidade
           </p>
           <CaixasCodigo valor={codigo.codigo} modo="leitura" />
-          <p className="text-lg font-bold text-titulo">Escreva no dindin ✍️</p>
+          <p className="inline-flex items-center justify-center gap-2 text-lg font-bold text-titulo">
+            <PenLine size={20} aria-hidden="true" /> Escreva no dindin
+          </p>
           <p className="text-sm text-text-muted">Válido até {formatarDiaMes(codigo.expira_em) || '—'}</p>
           <div className="space-y-2">
-            <BotaoPilula variante="secundaria" seta={false} icone={copiado ? <Check size={20} /> : <Copy size={20} />} onClick={copiar}>
-              {copiado ? 'Copiado!' : 'Copiar'}
-            </BotaoPilula>
             <BotaoPilula seta={false} icone={<MessageCircle size={20} />} onClick={enviar}>
-              Enviar pelo WhatsApp
+              Enviar no WhatsApp
+            </BotaoPilula>
+            <BotaoPilula
+              variante="secundaria"
+              seta={false}
+              icone={<Printer size={20} />}
+              carregando={imprimindo}
+              textoCarregando="Imprimindo…"
+              onClick={imprimir}
+            >
+              Imprimir
             </BotaoPilula>
           </div>
+          {semImpressora && (
+            <p role="alert" className="text-sm font-semibold text-vinho-escuro">
+              Nenhuma impressora conectada.{' '}
+              <Link to="/ferramentas" className="underline underline-offset-4">Conectar em Ferramentas</Link>
+            </p>
+          )}
+          {avisoImpressao && (
+            <p role="status" className="text-sm font-semibold text-titulo">
+              {avisoImpressao}
+            </p>
+          )}
+          {erroImpressao && (
+            <p role="alert" className="text-sm font-semibold text-danger">
+              {erroImpressao}
+            </p>
+          )}
+          <EtiquetaCodigoTermica loja={loja} codigo={codigo.codigo} expiraEm={codigo.expira_em} urlCartao={urlCartao} />
         </CartaoMarca>
       ) : (
         <CartaoMarca className="space-y-1 py-5">
@@ -218,7 +431,7 @@ const SucessoVenda: React.FC<SucessoProps> = ({ resultado, onNova }) => {
         </CartaoMarca>
       )}
 
-      <BotaoPilula variante="dourada" icone={<Plus size={20} />} onClick={onNova}>
+      <BotaoPilula variante="secundaria" seta={false} icone={<Plus size={20} />} onClick={onNova}>
         Nova venda
       </BotaoPilula>
     </div>

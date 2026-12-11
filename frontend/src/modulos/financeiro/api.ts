@@ -1,18 +1,28 @@
 import { api } from '../../services/apiClient';
 
-// Gastos extras (despesas que não vêm de pedido). Dinheiro em centavos inteiros.
+// Lançamentos do mês (utensílios, contas da casa e compras vindas da Despensa). Dinheiro sempre em centavos inteiros.
+
+/** Três grupos fixos (o servidor decide; o filtro e os subtotais usam o mesmo). */
+export type GrupoGasto = 'ingredientes' | 'utensilios' | 'contas';
 
 export interface Gasto {
   id: number;
+  grupo: GrupoGasto;
   data: string;
   descricao: string;
   categoria: string;
   valor_centavos: number;
+  origem_tipo?: string | null;
+  origem_id?: number | null;
 }
 
 export interface ListaGastos {
   mes: string;
   total_centavos: number;
+  /** Só ingredientes/embalagens (informativo: não desconta do lucro). */
+  total_compras_insumos_centavos?: number;
+  /** Soma por grupo. Utensílios e contas da casa descontam do lucro; ingredientes não. */
+  subtotais: Record<GrupoGasto, number>;
   itens: Gasto[];
 }
 

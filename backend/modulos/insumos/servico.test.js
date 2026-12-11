@@ -138,3 +138,69 @@ test('edição: corpo sem campo conhecido dá 400, e ativo precisa ser booleano'
   assert400(() => servico.validarCorpo({ organization_id: 5 }, { criacao: false }));
   assert400(() => servico.validarCorpo({ ativo: 'false' }, { criacao: false }));
 });
+
+test('tipo aceita ingrediente, embalagem e utensilio na criação, edição e consulta', () => {
+  assert.deepEqual(servico.TIPOS, ['ingrediente', 'embalagem', 'utensilio']);
+  for (const tipo of ['ingrediente', 'embalagem', 'utensilio']) {
+    const criado = servico.validarCorpo(
+      { nome: 'Forma', embalagem: { quantidade: '1', unidade: 'un' }, preco: '25,00', tipo },
+      { criacao: true }
+    );
+    assert.equal(criado.tipo, tipo);
+    assert.equal(servico.validarCorpo({ tipo }, { criacao: false }).tipo, tipo);
+    assert.equal(servico.validarConsulta({ tipo }).tipo, tipo);
+  }
+  assert.throws(
+    () => servico.validarCorpo({ tipo: 'equipamento' }, { criacao: false }),
+    (erro) => erro.status === 400 && /utensilio/.test(erro.message)
+  );
+  assert400(() => servico.validarConsulta({ tipo: 'equipamento' }));
+});
+
+test('descricaoCompra prefixa e limita em 120 caracteres sem espaço sobrando', () => {
+  assert.equal(servico.descricaoCompra('Forma de silicone'), 'Compra: Forma de silicone');
+  const longo = 'A'.repeat(120);
+  const desc = servico.descricaoCompra(longo);
+  assert.equal(desc.length, 120);
+  assert.equal(desc, `Compra: ${'A'.repeat(112)}`);
+  const comEspacoNoCorte = `${'A'.repeat(111)} BBBB`;
+  assert.equal(servico.descricaoCompra(comEspacoNoCorte), `Compra: ${'A'.repeat(111)}`);
+});
+
+test('validarCorpo: registro de compra no financeiro usa preço da embalagem ou valor explícito', () => {
+  const base = { nome: 'Espátula', tipo: 'utensilio', embalagem: { quantidade: '1', unidade: 'un' }, preco: '18,90' };
+
+  const padrao = servico.validarCorpo({ ...base, registrar_financeiro: true }, { criacao: true });
+  assert.deepEqual(padrao.compra_financeiro, { data: null, valor_centavos: 1890 });
+
+  const explicito = servico.validarCorpo(
+    { ...base, registrar_financeiro: true, data_compra: '2026-03-15', valor_compra_centavos: 3780 },
+    { criacao: true }
+  );
+  assert.deepEqual(explicito.compra_financeiro, { data: '2026-03-15', valor_centavos: 3780 });
+
+  const precoZeroComValor = servico.validarCorpo(
+    { ...base, preco: '0,00', registrar_financeiro: true, valor_compra_centavos: 500 },
+    { criacao: true }
+  );
+  assert.deepEqual(precoZeroComValor.compra_financeiro, { data: null, valor_centavos: 500 });
+
+  const desligado = servico.validarCorpo({ ...base, registrar_financeiro: false }, { criacao: true });
+  assert.equal('compra_financeiro' in desligado, false);
+});
+
+test('validarCorpo: rejeita registrar_financeiro, data_compra e valor_compra_centavos inválidos', () => {
+  const base = { nome: 'Espátula', embalagem: { quantidade: '1', unidade: 'un' }, preco: '10,00' };
+
+  for (const flag of ['true', 1, null, {}]) {
+    assert400(() => servico.validarCorpo({ ...base, registrar_financeiro: flag }, { criacao: true }));
+  }
+  for (const data of ['2026-02-30', '15/03/2026', '', 'ontem', 20260315, ['2026-03-15'], null]) {
+    assert400(() => servico.validarCorpo({ ...base, registrar_financeiro: true, data_compra: data }, { criacao: true }));
+  }
+  for (const valor of [0, -100, 12.5, '1000', null, 100000000001]) {
+    assert400(() => servico.validarCorpo({ ...base, registrar_financeiro: true, valor_compra_centavos: valor }, { criacao: true }));
+  }
+  // Preço 0 sem valor_compra_centavos exige valor > 0 ao registrar no financeiro.
+  assert400(() => servico.validarCorpo({ ...base, preco: '0,00', registrar_financeiro: true }, { criacao: true }));
+});

@@ -1,24 +1,27 @@
 'use strict';
 
 const express = require('express');
-const { criarExigeLogin } = require('../../middlewares/auth');
+const rateLimit = require('express-rate-limit');
+const { ipKeyGenerator } = require('express-rate-limit');
+const { criarExigeLogin, exigePapel } = require('../../middlewares/auth');
 const { escopo, idDoParametro } = require('../../middlewares/tenant');
+const { responderErro } = require('../../utils/http');
 const servico = require('./servico');
 const publico = require('./publico');
 const painel = require('./painel');
 
-function responder(res, erro) {
-  if (erro && erro.status) return res.status(erro.status).json({ error: erro.message });
-  throw erro;
-}
+const JANELA_PUBLICA_MS = 15 * 60 * 1000;
+const LIMITE_PUBLICO_PADRAO = 120;
+const MENSAGEM_429 = { error: 'Muitas requisições. Aguarde alguns minutos e tente novamente.' };
+const somenteGestao = exigePapel('owner', 'manager');
 
-/** Envolve um handler async: erros de regra viram JSON com status; o resto sobe. */
+/** Envolve um handler async: erros de regra viram JSON com status; o resto vira 500 genérico. */
 function rota(fn) {
   return async (req, res) => {
     try {
       await fn(req, res);
     } catch (erro) {
-      responder(res, erro);
+      responderErro(res, erro);
     }
   };
 }
@@ -26,24 +29,45 @@ function rota(fn) {
 function tokenDe(req) {
   const auth = req.get('authorization') || '';
   if (/^Bearer /i.test(auth)) return auth.slice(7).trim();
-  return req.get('x-cartao-token') || '';
+  const fidelidade = req.get('x-fidelidade-token');
+  if (fidelidade) return fidelidade.trim();
+  const cartao = req.get('x-cartao-token');
+  return cartao ? cartao.trim() : '';
 }
 
-function criarRotasFidelidade({ pool } = {}) {
+function criarLimitePublico(limites) {
+  const janelaMs = (limites && limites.janelaMs) ?? JANELA_PUBLICA_MS;
+  const max = (limites && (limites.publicoIpMax ?? limites.ipMax)) ?? LIMITE_PUBLICO_PADRAO;
+  return rateLimit({
+    windowMs: janelaMs,
+    limit: max,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: (req) => `fid-pub:${ipKeyGenerator(req.ip)}`,
+    message: MENSAGEM_429,
+  });
+}
+
+function criarRotasFidelidade({ pool, limites } = {}) {
   if (!pool || typeof pool.query !== 'function') {
     throw new TypeError('criarRotasFidelidade({ pool }): informe o pool do Postgres');
   }
   const router = express.Router();
   const exigeLogin = criarExigeLogin(pool);
+  const limitePublico = criarLimitePublico(limites);
 
-  // --- Públicas (QR da embalagem). Cache proibido: dados do cliente. ---
-  router.use('/publico', (_req, res, next) => {
+  // --- Públicas (QR da embalagem / portal do cliente). Cache proibido: dados do cliente e estoque vivo. ---
+  router.use('/publico', limitePublico, (_req, res, next) => {
     res.set('Cache-Control', 'no-store');
     next();
   });
 
   router.get('/publico/config', rota(async (req, res) => {
     res.json(await publico.consultarConfig(pool, req.query.l));
+  }));
+
+  router.get('/publico/cardapio', rota(async (req, res) => {
+    res.json(await publico.listarCardapio(pool, req.query.l));
   }));
 
   router.post('/publico/cadastro', rota(async (req, res) => {
@@ -53,6 +77,10 @@ function criarRotasFidelidade({ pool } = {}) {
 
   router.get('/publico/cartao', rota(async (req, res) => {
     res.json(await publico.cartao(pool, tokenDe(req), req.ip));
+  }));
+
+  router.get('/publico/pedidos', rota(async (req, res) => {
+    res.json(await publico.listarPedidosCliente(pool, tokenDe(req), req.ip));
   }));
 
   router.post('/publico/validar', rota(async (req, res) => {
@@ -70,9 +98,12 @@ function criarRotasFidelidade({ pool } = {}) {
   router.get('/config', rota(async (req, res) => {
     res.json({ config: await servico.obterOuCriarConfig(pool, org(req)) });
   }));
-  router.put('/config', rota(async (req, res) => {
+
+  const salvarConfig = rota(async (req, res) => {
     res.json({ config: await servico.atualizarConfig(pool, org(req), req.body || {}) });
-  }));
+  });
+  router.put('/config', somenteGestao, salvarConfig);
+  router.patch('/config', somenteGestao, salvarConfig);
 
   router.get('/codigos', rota(async (req, res) => {
     res.json({ codigos: await servico.listarCodigos(pool, org(req), { status: req.query.status, dia: req.query.dia }) });

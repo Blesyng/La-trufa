@@ -854,6 +854,16 @@ describe('pedidos: /api/pedidos', () => {
       assert.equal(porNumero.json.items[0].id, criado.id);
     });
 
+    it('status aceita vários valores separados por vírgula e ordena por entrega', async () => {
+      const dona = cookieDe(ids.donaA);
+      const r = await api.listar(dona, '?status=entregue,cancelado&ordem=entrega&direcao=desc&limit=100');
+      assert.equal(r.status, 200);
+      assert.ok(r.json.items.every((p) => ['entregue', 'cancelado'].includes(p.status)));
+      const abertos = await api.listar(dona, '?status=recebido,sinal_pago,em_producao,pronto&limit=100');
+      assert.ok(abertos.json.items.every((p) => !['entregue', 'cancelado'].includes(p.status)));
+      assert.equal((await api.listar(dona, '?status=recebido,voando')).status, 400);
+    });
+
     it('ordenação só por lista fixa: campo fora da lista é 400', async () => {
       assert.equal((await api.listar(cookieDe(ids.donaA), '?ordem=total_centavos%3B%20DROP')).status, 400);
       assert.equal((await api.listar(cookieDe(ids.donaA), '?ordem=numero&direcao=asc&limit=5')).status, 200);

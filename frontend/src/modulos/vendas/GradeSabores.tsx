@@ -1,5 +1,5 @@
 import React from 'react';
-import { Minus, Plus } from 'lucide-react';
+import { Minus, Plus, Snowflake } from 'lucide-react';
 import {
   ajustarQuantidade,
   formatarReais,
@@ -44,6 +44,15 @@ const GradeSabores: React.FC<GradeSaboresProps> = ({ produtos, quantidades, cana
               <div className="min-w-0">
                 <p className="text-sm font-bold leading-tight text-text-main">{produto.nome}</p>
                 <p className="text-sm font-semibold text-titulo">{formatarReais(precoNoCanal(produto, canal))}</p>
+                {typeof produto.saldo_unidades === 'number' && produto.saldo_unidades > 0 && (
+                  <span
+                    className="mt-1 inline-flex items-center rounded-pilula border border-border-subtle bg-background px-2 py-0.5 text-[11px] font-bold text-text-main"
+                    aria-label={`${produto.saldo_unidades} unidades no freezer`}
+                  >
+                    <Snowflake size={11} aria-hidden="true" className="mr-1" />
+                    {produto.saldo_unidades} un
+                  </span>
+                )}
               </div>
             </div>
             <div className="flex items-center justify-between rounded-pilula bg-creme-claro px-1">

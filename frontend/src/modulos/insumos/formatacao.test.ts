@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { custoEstimadoTexto, custoPorUnidadeParaExibir, exibirQuantidadeBase, formatarEmbalagem } from './formatacao';
+import {
+  custoEstimadoTexto,
+  custoPorUnidadeParaExibir,
+  estimarValorCompraCentavos,
+  exibirQuantidadeBase,
+  formatarEmbalagem,
+} from './formatacao';
 import {
   agruparMilhares,
   centavosDoPreco,
@@ -168,5 +174,21 @@ describe('domínio: famílias e alérgenos', () => {
     expect(rotuloAlergeno('gluten')).toBe('Glúten');
     expect(rotuloAlergeno('castanhas')).toBe('Castanhas');
     expect(rotuloAlergeno('peixe')).toBe('peixe');
+  });
+});
+
+describe('estimativa de valor da compra em centavos inteiros', () => {
+  it('2 embalagens de 1,5 kg a R$ 12,50 dão exatamente 2500 centavos', () => {
+    expect(estimarValorCompraCentavos(1250n, 1_500_000n, 3_000_000n)).toBe(2500);
+  });
+
+  it('arredonda meio para cima sem float: 1/3 de R$ 10,00 dá 333 centavos; 2/3 dão 667 centavos', () => {
+    expect(estimarValorCompraCentavos(1000n, 3000n, 1000n)).toBe(333);
+    expect(estimarValorCompraCentavos(1000n, 3000n, 2000n)).toBe(667);
+  });
+
+  it('retorna 0 para preço ou quantidade não positiva', () => {
+    expect(estimarValorCompraCentavos(0n, 1000n, 1000n)).toBe(0);
+    expect(estimarValorCompraCentavos(1000n, 1000n, 0n)).toBe(0);
   });
 });

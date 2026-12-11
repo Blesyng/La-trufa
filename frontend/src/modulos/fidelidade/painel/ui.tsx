@@ -23,9 +23,11 @@ export function Chip({ ativo, onClick, children }: { ativo: boolean; onClick: ()
 }
 
 export function BotaoWhats({ whatsapp, texto, rotulo = 'WhatsApp' }: { whatsapp: string; texto?: string; rotulo?: string }) {
+  const href = linkWhatsapp(whatsapp, texto);
+  if (!href) return null;
   return (
     <a
-      href={linkWhatsapp(whatsapp, texto)}
+      href={href}
       target="_blank"
       rel="noopener noreferrer"
       className="inline-flex min-h-12 items-center justify-center gap-2 rounded-pilula bg-vinho px-5 text-sm font-bold text-white shadow-marca"

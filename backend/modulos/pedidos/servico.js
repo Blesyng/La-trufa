@@ -87,6 +87,7 @@ const MSG_ENCOMENDA_SEM_DATA = 'Encomenda exige data e hora de entrega.';
 const MSG_ANTECEDENCIA = 'Prazo insuficiente para esta encomenda.';
 const MSG_DESCONTO = 'Desconto inválido: informe em reais como texto, sem passar do subtotal.';
 const MSG_SINAL = 'Sinal inválido: informe um percentual de 0 a 100.';
+const MAX_PRECO_PRATICADO = 1000000; // R$ 10 mil por unidade
 const MSG_PRECO_PRATICADO = 'Preço praticado inválido: informe em reais como texto (ex.: "6,50"), só em vendas de balcão, WhatsApp, 99Food, iFood ou manual.';
 const MSG_CODIGO_EXTERNO = 'Número do pedido externo inválido: use texto de até 60 caracteres.';
 const MAX_CODIGO_EXTERNO = 60;
@@ -241,7 +242,9 @@ function parseCodigoExterno(valor) {
 function parsePrecoPraticado(valor) {
   if (valor === undefined || valor === null) return null;
   const centavos = typeof valor === 'string' ? precoParaCentavos(valor) : null;
-  if (centavos === null) throw regraDeNegocio(MSG_PRECO_PRATICADO);
+  if (centavos === null || !Number.isSafeInteger(centavos) || centavos < 1 || centavos > MAX_PRECO_PRATICADO) {
+    throw regraDeNegocio(MSG_PRECO_PRATICADO);
+  }
   return centavos;
 }
 
@@ -290,6 +293,13 @@ function exigirPrazo(itens, entregaEm, agora) {
     erro.corpo = { error: MSG_ANTECEDENCIA, entrega_minima: minimo.toISOString() };
     throw erro;
   }
+}
+
+/** Preço praticado (preço diferente do cadastro) é só de owner e manager, como o desconto. */
+function exigirPapelPrecoPraticado(obj, papel) {
+  if (!Array.isArray(obj.itens)) return;
+  const usa = obj.itens.some((i) => i && typeof i === 'object' && i.preco_praticado !== undefined && i.preco_praticado !== null);
+  if (usa && papel !== 'owner' && papel !== 'manager') throw regraDeNegocio(MSG_PERMISSAO, 403);
 }
 
 /** Desconto é só de owner e manager. Qualquer outro papel (inclusive desconhecido) recebe 403. */
@@ -615,6 +625,7 @@ async function criarPedido(pool, organizationId, corpo, { usuarioId = null, pape
   if (!obj) throw regraDeNegocio(MSG_DADOS);
   recusarCamposDesconhecidos(obj, CAMPOS_PEDIDO);
   exigirPapelDesconto(obj, papel);
+  exigirPapelPrecoPraticado(obj, papel);
 
   const entrada = {
     clienteId: idOpcional(obj.customer_id, MSG_CLIENTE),
@@ -713,7 +724,17 @@ async function criarPedido(pool, organizationId, corpo, { usuarioId = null, pape
       organizationId,
       usuarioId,
       acao: 'pedido_criado',
-      detalhes: { pedido_id: pedidoId, numero, total_centavos: total },
+      detalhes: {
+        pedido_id: pedidoId, numero, total_centavos: total,
+        ...(linhas.some((l) => l.item.precoPraticado !== null) ? {
+          precos_praticados: linhas.filter((l) => l.item.precoPraticado !== null).map((l) => ({
+            product_id: l.item.productId,
+            preco_cadastro_centavos: Number(l.produto.preco_centavos),
+            preco_praticado_centavos: l.item.precoPraticado,
+            diferenca_centavos: l.item.precoPraticado - Number(l.produto.preco_centavos),
+          })),
+        } : {}),
+      },
     });
     return montarVisivel(cliente, organizationId, pedidoId, papel);
   });
@@ -734,6 +755,14 @@ function validarConsulta(query = {}) {
     if (valor === undefined) return null;
     if (typeof valor !== 'string' || !lista.includes(valor)) throw regraDeNegocio(mensagem);
     return valor;
+  };
+  // status aceita um valor ou vários separados por vírgula (ex.: entregue,cancelado).
+  const statusLista = (valor) => {
+    if (valor === undefined) return null;
+    if (typeof valor !== 'string') throw regraDeNegocio('Filtro de status inválido.');
+    const partes = [...new Set(valor.split(','))];
+    if (!partes.every((s) => STATUS.includes(s))) throw regraDeNegocio('Filtro de status inválido.');
+    return partes;
   };
   const data = (valor, mensagem) => {
     if (valor === undefined) return null;
@@ -758,7 +787,7 @@ function validarConsulta(query = {}) {
   if (direcao !== 'asc' && direcao !== 'desc') throw regraDeNegocio('Direção inválida.');
 
   return {
-    status: filtroLista(query.status, STATUS, 'Filtro de status inválido.'),
+    status: statusLista(query.status),
     canal: filtroLista(query.canal, CANAIS, 'Filtro de canal inválido.'),
     clienteId,
     entregaDe: data(query.entrega_de, 'Data inicial inválida.'),
@@ -773,7 +802,7 @@ function validarConsulta(query = {}) {
 
 async function listarPedidos(pool, organizationId, consulta) {
   const filtro = `o.organization_id = $1
-    AND ($2::text IS NULL OR o.status = $2)
+    AND ($2::text[] IS NULL OR o.status = ANY($2::text[]))
     AND ($3::text IS NULL OR o.canal = $3)
     AND ($4::bigint IS NULL OR o.customer_id = $4)
     AND ($5::timestamptz IS NULL OR o.entrega_em >= $5)
@@ -1115,69 +1144,58 @@ async function registrarPagamento(pool, organizationId, pedidoId, corpo, { usuar
 }
 
 // ---------------------------------------------------------------------------
-// B8b: baixa de estoque (R-030 e R-031)
+// B8b: baixa de estoque (R-030 e R-031) e baixa automática de produtos prontos
 // ---------------------------------------------------------------------------
 
-/** Meio para cima, a 3 casas, de uma fração positiva. Devolve milésimos BigInt (um único arredondamento). */
-function arredondarMilesimos(fracao) {
-  return (2n * fracao.n * 1000n + fracao.d) / (2n * fracao.d);
-}
+const { arredondarMilesimos } = estoque;
 
 /** Falta em milésimos como texto para a mensagem ('60', '0,5'). */
 function formatarFalta(milesimos) {
   return Number(formatarMilesimos(milesimos)).toLocaleString('pt-BR', { maximumFractionDigits: 3 });
 }
 
-/**
- * Necessidade de insumos do pedido, por (insumo, unidade da receita). Para cada item com produto
- * que tem receita: quantidade × (1 + perda%) × quantidade do item ÷ rendimento, em fração exata
- * (embalagem é por unidade: sem dividir pelo rendimento).
- * A soma é feita ANTES do arredondamento, que acontece uma vez por grupo, a 3 casas, na unidade
- * do recipe_item. Grupo que arredonda para zero não entra.
- */
-async function necessidadesDoPedido(q, organizationId, pedidoId) {
-  const { rows: linhas } = await q.query(
-    `SELECT oi.quantidade, p.receita_id
+/** Itens do pedido vinculados a produtos da loja (com receita_id opcional). */
+async function itensDeProdutoDoPedido(q, organizationId, pedidoId) {
+  const { rows } = await q.query(
+    `SELECT oi.product_id, oi.quantidade, p.receita_id
        FROM order_items oi
        JOIN products p ON p.id = oi.product_id AND p.organization_id = oi.organization_id
-      WHERE oi.organization_id = $1 AND oi.order_id = $2 AND p.receita_id IS NOT NULL
+      WHERE oi.organization_id = $1 AND oi.order_id = $2 AND oi.product_id IS NOT NULL
       ORDER BY oi.id`,
     [organizationId, pedidoId]
   );
-  if (linhas.length === 0) return [];
+  return rows.map((r) => ({
+    productId: Number(r.product_id),
+    quantidade: Number(r.quantidade),
+    receitaId: r.receita_id === null ? null : Number(r.receita_id),
+  }));
+}
 
-  const ctx = await custo.carregarContexto(q, organizationId, linhas.map((l) => Number(l.receita_id)));
-  const acumulado = new Map();
-  for (const linha of linhas) {
-    const receitaId = Number(linha.receita_id);
-    const receita = ctx.receitas.get(receitaId);
-    if (!receita) continue;
-    const rendimento = racional.decimal(String(receita.rendimento_unidades), 'Rendimento');
-    for (const ri of ctx.itens.get(receitaId) ?? []) {
-      const usada = racional.decimal(String(ri.quantidade), 'Quantidade da receita');
-      const perda = racional.decimal(String(ri.perda_percentual), 'Perda');
-      const fator = racional.soma(racional.criar(1n), racional.divide(perda, racional.criar(100n)));
-      const bruta = racional.produto(usada, fator, racional.criar(BigInt(linha.quantidade)));
-      // Embalagem é por unidade produzida (1 saquinho por dindin): não se divide pelo rendimento.
-      const necessaria = ri.tipo === 'embalagem' ? bruta : racional.divide(bruta, rendimento);
-      const chave = `${ri.ingredient_id}|${ri.unidade}`;
-      const atual = acumulado.get(chave) ?? {
-        insumoId: Number(ri.ingredient_id),
-        unidade: ri.unidade,
-        total: racional.criar(0n),
-      };
-      atual.total = racional.soma(atual.total, necessaria);
-      acumulado.set(chave, atual);
-    }
-  }
+/**
+ * Baixa automática do estoque de produtos prontos (item_tipo = 'produto', tipo = 'venda').
+ * Nunca bloqueia quando o produto tem saldo 0; idempotente por pedido.
+ */
+async function baixarProdutosProntosDoPedido(cliente, organizationId, pedidoId, usuarioId, linhasProdutos) {
+  const linhas = linhasProdutos ?? await itensDeProdutoDoPedido(cliente, organizationId, pedidoId);
+  if (linhas.length === 0) return new Map();
+  const resultado = await estoque.baixarProdutosProntos(cliente, organizationId, {
+    origemTipo: ORIGEM_PEDIDO,
+    origemId: pedidoId,
+    itens: linhas.map((l) => ({ productId: l.productId, quantidade: l.quantidade })),
+    criadoPor: usuarioId,
+  });
+  return resultado.baixados;
+}
 
-  const grupos = [];
-  for (const g of acumulado.values()) {
-    const milesimos = arredondarMilesimos(g.total);
-    if (milesimos === 0n) continue;
-    grupos.push({ insumoId: g.insumoId, unidade: g.unidade, quantidade: formatarMilesimos(milesimos) });
-  }
-  return grupos;
+/** O pedido já passou por 'em_producao' no histórico? Evita nova baixa no 'entregue'. */
+async function jaEntrouEmProducao(q, organizationId, pedidoId) {
+  const { rows } = await q.query(
+    `SELECT 1 FROM order_status_history
+      WHERE organization_id = $1 AND order_id = $2 AND para = 'em_producao'
+      LIMIT 1`,
+    [organizationId, pedidoId]
+  );
+  return rows.length > 0;
 }
 
 /** Há baixa desta origem ainda sem estorno? (Pedido que nunca produziu não tem baixa.) */
@@ -1192,12 +1210,39 @@ async function temBaixaDoPedido(q, organizationId, pedidoId) {
 }
 
 /**
- * Baixa os insumos do pedido na transação do status 'em_producao'. Trava os insumos e confere o
- * saldo ANTES de gravar qualquer movimento: se faltar algum, 409 listando os insumos pelo nome
- * (a transação inteira é desfeita pelo chamador). Produto sem receita não baixa nada.
+ * Baixa o estoque do pedido na transação do status 'em_producao':
+ * 1) Para cada produto com saldo pronto em stock_movements (item_tipo = 'produto') > 0, baixa
+ *    Math.min(saldoPronto, quantidade) como 'venda' (sem bloquear se saldo === 0).
+ * 2) Para o restante que ainda precisa ser produzido (quantidade - baixadoPronto) de produtos com
+ *    receita, baixa os insumos proporcionalmente. Se faltar insumo, 409 listando pelo nome
+ *    (desfazendo toda a transação). Produto sem receita não baixa insumos.
  */
 async function darBaixaDeEstoque(cliente, organizationId, pedidoId, usuarioId) {
-  const grupos = await necessidadesDoPedido(cliente, organizationId, pedidoId);
+  const linhasProdutos = await itensDeProdutoDoPedido(cliente, organizationId, pedidoId);
+  if (linhasProdutos.length === 0) return;
+
+  const baixadosPorProduto = await baixarProdutosProntosDoPedido(
+    cliente, organizationId, pedidoId, usuarioId, linhasProdutos
+  );
+
+  const porProduto = new Map();
+  for (const l of linhasProdutos) {
+    if (l.receitaId === null) continue;
+    const atual = porProduto.get(l.productId) ?? { receitaId: l.receitaId, quantidade: 0 };
+    atual.quantidade += l.quantidade;
+    porProduto.set(l.productId, atual);
+  }
+
+  const itensParaProduzir = [];
+  for (const [productId, info] of porProduto) {
+    const baixadoPronto = baixadosPorProduto.get(productId) ?? 0;
+    const restante = info.quantidade - baixadoPronto;
+    if (restante > 0) {
+      itensParaProduzir.push({ receitaId: info.receitaId, quantidade: restante });
+    }
+  }
+
+  const grupos = await estoque.consumoDeReceita(cliente, organizationId, itensParaProduzir);
   if (grupos.length === 0) return;
 
   const travados = await estoque.travarInsumos(cliente, organizationId, grupos.map((g) => g.insumoId));
@@ -1272,7 +1317,11 @@ async function mudarStatusPedido(pool, organizationId, pedidoId, corpo, { usuari
       if (pago < pedido.sinal_exigido) throw regraDeNegocio(MSG_SINAL_PENDENTE, 409);
     }
     if (para === 'entregue' && pago < pedido.total) throw regraDeNegocio(MSG_PAGAMENTO_PENDENTE, 409);
-    if (para === 'em_producao') await darBaixaDeEstoque(cliente, organizationId, pedidoId, usuarioId);
+    if (para === 'em_producao') {
+      await darBaixaDeEstoque(cliente, organizationId, pedidoId, usuarioId);
+    } else if (para === 'entregue' && !(await jaEntrouEmProducao(cliente, organizationId, pedidoId))) {
+      await baixarProdutosProntosDoPedido(cliente, organizationId, pedidoId, usuarioId);
+    }
 
     await gravarPago(cliente, organizationId, pedidoId, pago);
     await registrarTransicao(cliente, { organizationId, pedidoId, de, para, usuarioId, motivo });

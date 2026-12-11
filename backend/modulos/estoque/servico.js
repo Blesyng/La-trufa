@@ -22,12 +22,16 @@
  * BigInt em milésimos da unidade base. Nenhum float entra no saldo.
  */
 const unidades = require('../../dominio/precificacao/unidades');
+const racional = require('../../dominio/precificacao/racional');
+const custo = require('../../servicos/custo');
 const { regraDeNegocio } = require('../../utils/http');
 const { milesimosDeTexto, formatarMilesimos } = require('../../utils/quantidade');
+const { diaValido } = require('../relatorios/calculo');
 
-const ITENS_SUPORTADOS = ['insumo'];
+const ITENS_SUPORTADOS = ['insumo', 'produto'];
 const TIPOS = ['entrada', 'producao', 'venda', 'consumo', 'perda', 'ajuste', 'estorno'];
 const TIPOS_MANUAIS = ['entrada', 'perda', 'ajuste'];
+const TIPOS_MANUAIS_PRODUTO = ['producao', 'perda', 'ajuste'];
 const TIPOS_BAIXA = ['consumo', 'venda'];
 /** Sinal de cada tipo. Ajuste pode ir para cima ou para baixo. */
 const SINAL = { entrada: 1, producao: 1, estorno: 1, venda: -1, consumo: -1, perda: -1, ajuste: 0 };
@@ -38,11 +42,15 @@ const TAMANHO_MAX_BUSCA = 100;
 const ITENS_MAX_BAIXA = 200;
 const LIMITE_PADRAO = 20;
 const LIMITE_TETO = 100;
+const MAX_VALOR_FINANCEIRO = 100000000000;
+const MAX_QUANTIDADE_PRODUTO = 100000;
+const MAX_ESTOQUE_MINIMO_PRODUTO = 100000;
 // numeric(14,3) na unidade base: até 11 dígitos inteiros.
 const LIMITE_MILESIMOS = 10n ** 14n - 1n;
 
 const MSG_DADOS = 'Dados inválidos';
 const MSG_ITEM_NAO_ENCONTRADO = 'Insumo não encontrado';
+const MSG_PRODUTO_NAO_ENCONTRADO = 'Produto não encontrado';
 const MSG_ITEM_TIPO = 'Tipo de item não suportado.';
 const MSG_TIPO = 'Tipo de movimento inválido.';
 const MSG_TIPO_MANUAL = 'Tipo de movimento não permitido por esta tela.';
@@ -52,11 +60,17 @@ const MSG_UNIDADE_INCOMPATIVEL = 'Unidade incompatível com o insumo: massa (g, 
 const MSG_QUANTIDADE = 'Quantidade inválida: use número com até 3 casas decimais, por exemplo "1,5".';
 const MSG_QUANTIDADE_POSITIVA = 'Quantidade deve ser maior que zero.';
 const MSG_QUANTIDADE_CASAS = 'Quantidade com mais de 3 casas decimais na unidade base.';
+const MSG_QUANTIDADE_PRODUTO = 'Quantidade inválida: informe um número inteiro de 1 a 100000.';
+const MSG_MINIMO_PRODUTO = 'Estoque mínimo inválido: informe um número inteiro de 0 a 100000.';
 const MSG_AJUSTE_MOTIVO = 'Ajuste exige motivo (de 1 a 200 caracteres).';
+const MSG_MOTIVO_TAMANHO = 'Motivo inválido: use texto de até 200 caracteres.';
 const MSG_SENTIDO = 'Ajuste exige o sentido: acrescimo ou reducao.';
 const MSG_ORIGEM = 'Origem inválida.';
 const MSG_ORIGEM_SEM_BAIXA = 'Esta origem não tem baixa de estoque.';
 const MSG_ITENS = 'Informe ao menos um insumo para a baixa.';
+const MSG_VALOR_FINANCEIRO_OBRIGATORIO = 'Informe o valor da compra para lançar no financeiro.';
+const MSG_VALOR_FINANCEIRO_INVALIDO = 'Valor inválido: informe centavos inteiros maiores que zero.';
+const MSG_DATA_COMPRA_INVALIDA = 'Data de compra inválida: use AAAA-MM-DD.';
 
 const COLUNAS_MOVIMENTO = [
   'id', 'item_tipo', 'item_id', 'tipo', 'delta_milesimos', 'origem_tipo', 'origem_id',
@@ -186,11 +200,30 @@ async function travarInsumos(cliente, organizationId, ids) {
   const travados = new Map();
   for (const id of ordenados) {
     const { rows } = await cliente.query(
-      `SELECT id, nome, unidade_base, estoque_minimo_base
+      `SELECT id, nome, tipo, unidade_base, tamanho_embalagem_base, preco_embalagem_centavos, estoque_minimo_base
          FROM ingredients WHERE id = $1 AND organization_id = $2 FOR UPDATE`,
       [id, organizationId]
     );
     if (!rows[0]) throw regraDeNegocio(MSG_ITEM_NAO_ENCONTRADO, 404);
+    travados.set(id, rows[0]);
+  }
+  return travados;
+}
+
+/**
+ * Trava os produtos da loja, um a um, em ordem crescente de id (evita deadlock).
+ * Produto de outra loja ou inexistente: 404, igual. Devolve Map id -> linha.
+ */
+async function travarProdutos(cliente, organizationId, ids) {
+  const ordenados = [...new Set(ids)].sort((a, b) => a - b);
+  const travados = new Map();
+  for (const id of ordenados) {
+    const { rows } = await cliente.query(
+      `SELECT id, nome, receita_id, estoque_minimo, ativo
+         FROM products WHERE id = $1 AND organization_id = $2 FOR UPDATE`,
+      [id, organizationId]
+    );
+    if (!rows[0]) throw regraDeNegocio(MSG_PRODUTO_NAO_ENCONTRADO, 404);
     travados.set(id, rows[0]);
   }
   return travados;
@@ -224,8 +257,8 @@ async function permiteNegativo(cliente, organizationId) {
 }
 
 /** Recusa a gravação que deixaria o saldo negativo, salvo se a loja permitir (409). */
-async function conferirSaldo(cliente, organizationId, itemId, deltaMilesimos) {
-  const saldo = await saldoDe(cliente, organizationId, 'insumo', itemId);
+async function conferirSaldo(cliente, organizationId, itemId, deltaMilesimos, itemTipo = 'insumo') {
+  const saldo = await saldoDe(cliente, organizationId, itemTipo, itemId);
   if (saldo + deltaMilesimos < 0n && !(await permiteNegativo(cliente, organizationId))) {
     throw regraDeNegocio(MSG_ESTOQUE_INSUFICIENTE, 409);
   }
@@ -314,8 +347,12 @@ async function registrarMovimento(cliente, organizationId, dados = {}) {
     throw regraDeNegocio(MSG_DADOS);
   }
 
-  await travarInsumos(cliente, organizationId, [itemId]);
-  if (deltaMilesimos < 0n) await conferirSaldo(cliente, organizationId, itemId, deltaMilesimos);
+  if (itemTipo === 'produto') {
+    await travarProdutos(cliente, organizationId, [itemId]);
+  } else {
+    await travarInsumos(cliente, organizationId, [itemId]);
+  }
+  if (deltaMilesimos < 0n) await conferirSaldo(cliente, organizationId, itemId, deltaMilesimos, itemTipo);
 
   return inserirMovimento(cliente, organizationId, {
     itemTipo,
@@ -358,16 +395,66 @@ async function listarBaixas(cliente, organizationId, origemTipo, origemId, somen
   return rows;
 }
 
-/** Já existe baixa desta origem na loja? Trava de idempotência (chamar com os itens travados). */
-async function origemJaBaixada(cliente, organizationId, origemTipo, origemId) {
+/** Já existe baixa desta origem e tipo de item na loja? Trava de idempotência (chamar com os itens travados). */
+async function origemJaBaixada(cliente, organizationId, origemTipo, origemId, itemTipo = 'insumo') {
   const { rows } = await cliente.query(
     `SELECT 1 FROM stock_movements
       WHERE organization_id = $1 AND origem_tipo = $2 AND origem_id = $3
-        AND tipo = ANY($4::text[])
+        AND tipo = ANY($4::text[]) AND item_tipo = $5
       LIMIT 1`,
-    [organizationId, origemTipo, origemId, TIPOS_BAIXA]
+    [organizationId, origemTipo, origemId, TIPOS_BAIXA, itemTipo]
   );
   return rows.length > 0;
+}
+
+/** Meio para cima, a 3 casas, de uma fração positiva. Devolve milésimos BigInt (um único arredondamento). */
+function arredondarMilesimos(fracao) {
+  return (2n * fracao.n * 1000n + fracao.d) / (2n * fracao.d);
+}
+
+/**
+ * Calcula o consumo proporcional de insumos para `itensProducao`: [{ receitaId, quantidade }].
+ * Ingredientes dividem pelo rendimento; embalagens (`tipo = 'embalagem'`) valem por unidade produzida.
+ * Soma em frações exatas antes de arredondar uma única vez a 3 casas por (insumo, unidade).
+ */
+async function consumoDeReceita(q, organizationId, itensProducao) {
+  const validos = itensProducao.filter(
+    (it) => it && it.receitaId !== null && it.receitaId !== undefined && it.quantidade > 0
+  );
+  if (validos.length === 0) return [];
+
+  const ctx = await custo.carregarContexto(q, organizationId, validos.map((it) => Number(it.receitaId)));
+  const acumulado = new Map();
+  for (const linha of validos) {
+    const receitaId = Number(linha.receitaId);
+    const receita = ctx.receitas.get(receitaId);
+    if (!receita) continue;
+    const rendimento = racional.decimal(String(receita.rendimento_unidades), 'Rendimento');
+    for (const ri of ctx.itens.get(receitaId) ?? []) {
+      const usada = racional.decimal(String(ri.quantidade), 'Quantidade da receita');
+      const perda = racional.decimal(String(ri.perda_percentual), 'Perda');
+      const fator = racional.soma(racional.criar(1n), racional.divide(perda, racional.criar(100n)));
+      const bruta = racional.produto(usada, fator, racional.criar(BigInt(linha.quantidade)));
+      // Embalagem é por unidade produzida (1 saquinho por dindin): não se divide pelo rendimento.
+      const necessaria = ri.tipo === 'embalagem' ? bruta : racional.divide(bruta, rendimento);
+      const chave = `${ri.ingredient_id}|${ri.unidade}`;
+      const atual = acumulado.get(chave) ?? {
+        insumoId: Number(ri.ingredient_id),
+        unidade: ri.unidade,
+        total: racional.criar(0n),
+      };
+      atual.total = racional.soma(atual.total, necessaria);
+      acumulado.set(chave, atual);
+    }
+  }
+
+  const grupos = [];
+  for (const g of acumulado.values()) {
+    const milesimos = arredondarMilesimos(g.total);
+    if (milesimos === 0n) continue;
+    grupos.push({ insumoId: g.insumoId, unidade: g.unidade, quantidade: formatarMilesimos(milesimos) });
+  }
+  return grupos;
 }
 
 /**
@@ -390,7 +477,7 @@ async function baixarInsumos(cliente, organizationId, { origemTipo, origemId, it
   });
   const insumos = await travarInsumos(cliente, organizationId, ids);
 
-  if (await origemJaBaixada(cliente, organizationId, origemTipo, origemId)) {
+  if (await origemJaBaixada(cliente, organizationId, origemTipo, origemId, 'insumo')) {
     return { repetido: true };
   }
 
@@ -420,8 +507,61 @@ async function baixarInsumos(cliente, organizationId, { origemTipo, origemId, it
 }
 
 /**
+ * Baixa automática de produtos prontos (ex.: dindins no freezer) para uma origem (ex.: pedido).
+ * Para cada produto com saldo pronto > 0, baixa `Math.min(saldoPronto, quantidade)` com tipo 'venda'.
+ * Nunca bloqueia quando saldo <= 0. Idempotente por (origem_tipo, origem_id, item_tipo = 'produto').
+ */
+async function baixarProdutosProntos(cliente, organizationId, { origemTipo, origemId, itens, criadoPor = null } = {}) {
+  validarOrigem(origemTipo, origemId);
+  if (!Array.isArray(itens) || itens.length === 0) {
+    return { repetido: false, baixados: new Map(), movimentos: [] };
+  }
+
+  const pedidasPorProduto = new Map();
+  for (const item of itens) {
+    const productId = item && typeof item === 'object' ? idValido(item.productId) : null;
+    if (productId === null) throw regraDeNegocio(MSG_DADOS);
+    if (!Number.isSafeInteger(item.quantidade) || item.quantidade <= 0) throw regraDeNegocio(MSG_DADOS);
+    pedidasPorProduto.set(productId, (pedidasPorProduto.get(productId) ?? 0) + item.quantidade);
+  }
+
+  const idsOrdenados = [...pedidasPorProduto.keys()].sort((a, b) => a - b);
+  await travarProdutos(cliente, organizationId, idsOrdenados);
+
+  if (await origemJaBaixada(cliente, organizationId, origemTipo, origemId, 'produto')) {
+    return { repetido: true, baixados: new Map(), movimentos: [] };
+  }
+
+  const baixados = new Map();
+  const movimentos = [];
+  for (const productId of idsOrdenados) {
+    const qtdPedida = pedidasPorProduto.get(productId);
+    const saldoMilesimos = await saldoDe(cliente, organizationId, 'produto', productId);
+    const saldoPronto = Number(saldoMilesimos / 1000n);
+    if (saldoPronto <= 0) {
+      baixados.set(productId, 0);
+      continue;
+    }
+    const qtdBaixar = Math.min(saldoPronto, qtdPedida);
+    baixados.set(productId, qtdBaixar);
+    movimentos.push(await inserirMovimento(cliente, organizationId, {
+      itemTipo: 'produto',
+      itemId: productId,
+      tipo: 'venda',
+      deltaMilesimos: -BigInt(qtdBaixar) * 1000n,
+      origemTipo,
+      origemId,
+      estornaId: null,
+      motivo: null,
+      criadoPor,
+    }));
+  }
+  return { repetido: false, baixados, movimentos };
+}
+
+/**
  * Estorno de uma origem: grava um movimento 'estorno' (positivo) para cada baixa ainda não
- * estornada. Estorno de origem que nunca baixou: 404. Repetir: { repetido: true }.
+ * estornada (insumos e/ou produtos prontos). Estorno de origem que nunca baixou: 404. Repetir: { repetido: true }.
  */
 async function estornarOrigem(cliente, organizationId, { origemTipo, origemId, criadoPor = null } = {}) {
   validarOrigem(origemTipo, origemId);
@@ -429,8 +569,11 @@ async function estornarOrigem(cliente, organizationId, { origemTipo, origemId, c
   const previstas = await listarBaixas(cliente, organizationId, origemTipo, origemId, false);
   if (previstas.length === 0) throw regraDeNegocio(MSG_ORIGEM_SEM_BAIXA, 404);
 
-  const ids = previstas.map((linha) => Number(linha.item_id));
-  await travarInsumos(cliente, organizationId, ids);
+  // Ordem global de travas: produtos antes de insumos (evita deadlock com produção e baixa de pedidos).
+  const produtoIds = previstas.filter((l) => l.item_tipo === 'produto').map((l) => Number(l.item_id));
+  const insumoIds = previstas.filter((l) => l.item_tipo === 'insumo').map((l) => Number(l.item_id));
+  if (produtoIds.length > 0) await travarProdutos(cliente, organizationId, produtoIds);
+  if (insumoIds.length > 0) await travarInsumos(cliente, organizationId, insumoIds);
 
   // Relido depois de travar: outra transação pode ter estornado enquanto esperávamos.
   const pendentes = await listarBaixas(cliente, organizationId, origemTipo, origemId, true);
@@ -454,25 +597,96 @@ async function estornarOrigem(cliente, organizationId, { origemTipo, origemId, c
 }
 
 // ---------------------------------------------------------------------------
-// Entrada manual (rotas) e configuração
+// Entrada manual (rotas), lançamento financeiro opcional e produtos prontos
 // ---------------------------------------------------------------------------
+
+function categoriaFinanceiraDoInsumo(tipoInsumo) {
+  if (tipoInsumo === 'utensilio') return 'Utensílios';
+  if (tipoInsumo === 'embalagem') return 'Embalagem';
+  return 'Insumos';
+}
+
+function calcularValorCompraCentavos(insumo, magnitudeMilesimos, valorInformado) {
+  if (valorInformado !== undefined && valorInformado !== null) {
+    if (!Number.isSafeInteger(valorInformado) || valorInformado <= 0 || valorInformado > MAX_VALOR_FINANCEIRO) {
+      throw regraDeNegocio(MSG_VALOR_FINANCEIRO_INVALIDO);
+    }
+    return valorInformado;
+  }
+  const tamanhoMilesimos = milesimosDeTexto(insumo.tamanho_embalagem_base);
+  const precoEmbalagem = BigInt(insumo.preco_embalagem_centavos);
+  if (tamanhoMilesimos <= 0n || precoEmbalagem <= 0n) {
+    throw regraDeNegocio(MSG_VALOR_FINANCEIRO_OBRIGATORIO);
+  }
+  // Arredondamento meio para cima em BigInt (sem float).
+  const valorBig = (2n * precoEmbalagem * magnitudeMilesimos + tamanhoMilesimos) / (2n * tamanhoMilesimos);
+  if (valorBig <= 0n) throw regraDeNegocio(MSG_VALOR_FINANCEIRO_OBRIGATORIO);
+  if (valorBig > BigInt(MAX_VALOR_FINANCEIRO)) throw regraDeNegocio(MSG_VALOR_FINANCEIRO_INVALIDO);
+  return Number(valorBig);
+}
 
 /**
  * Movimento manual: entrada (+), perda (-) ou ajuste (sentido 'acrescimo' ou 'reducao', exige motivo).
  * A quantidade vem sempre positiva; o sinal sai do tipo e do sentido. Não aceita tipo de sistema.
+ * Quando tipo === 'entrada' e registrar_financeiro === true, grava o gasto em gastos_extras na mesma transação.
  */
-async function registrarManual(pool, organizationId, { itemId, tipo, quantidade, unidade, sentido, motivo, usuarioId = null }) {
+async function registrarManual(pool, organizationId, {
+  itemId,
+  tipo,
+  quantidade,
+  unidade,
+  sentido,
+  motivo,
+  usuarioId = null,
+  registrar_financeiro,
+  registrarFinanceiro,
+  valor_centavos,
+  valorCentavos,
+  data_compra,
+  dataCompra,
+}) {
   if (!TIPOS_MANUAIS.includes(tipo)) throw regraDeNegocio(MSG_TIPO_MANUAL);
+  if (motivo !== undefined && motivo !== null && typeof motivo !== 'string') throw regraDeNegocio(MSG_MOTIVO_TAMANHO);
   const motivoLimpo = typeof motivo === 'string' ? motivo.trim() : '';
+  if (motivoLimpo.length > TAMANHO_MAX_MOTIVO) throw regraDeNegocio(MSG_MOTIVO_TAMANHO);
   if (tipo === 'ajuste') {
     if (!motivoValido(motivoLimpo)) throw regraDeNegocio(MSG_AJUSTE_MOTIVO);
     if (sentido !== 'acrescimo' && sentido !== 'reducao') throw regraDeNegocio(MSG_SENTIDO);
   }
   if (idValido(itemId) === null) throw regraDeNegocio(MSG_DADOS);
 
+  const flagFinanceiro = registrar_financeiro !== undefined ? registrar_financeiro : registrarFinanceiro;
+  if (flagFinanceiro !== undefined && typeof flagFinanceiro !== 'boolean') {
+    throw regraDeNegocio('Campo registrar_financeiro inválido.');
+  }
+  const lancarNoFinanceiro = tipo === 'entrada' && flagFinanceiro === true;
+  const valorInformado = valor_centavos !== undefined ? valor_centavos : valorCentavos;
+  const dataInformada = data_compra !== undefined ? data_compra : dataCompra;
+
+  let dataCompraParam = null;
+  if (lancarNoFinanceiro) {
+    if (dataInformada !== undefined && dataInformada !== null) {
+      if (typeof dataInformada !== 'string' || !diaValido(dataInformada)) {
+        throw regraDeNegocio(MSG_DATA_COMPRA_INVALIDA);
+      }
+      dataCompraParam = dataInformada;
+    }
+    if (valorInformado !== undefined && valorInformado !== null) {
+      if (!Number.isSafeInteger(valorInformado) || valorInformado <= 0 || valorInformado > MAX_VALOR_FINANCEIRO) {
+        throw regraDeNegocio(MSG_VALOR_FINANCEIRO_INVALIDO);
+      }
+    }
+  }
+
   return emTransacao(pool, async (cliente) => {
     const travados = await travarInsumos(cliente, organizationId, [itemId]);
-    const magnitude = milesimosDaBase(quantidade, unidade, travados.get(itemId).unidade_base);
+    const insumo = travados.get(itemId);
+    const magnitude = milesimosDaBase(quantidade, unidade, insumo.unidade_base);
+
+    let valorFinal = null;
+    if (lancarNoFinanceiro) {
+      valorFinal = calcularValorCompraCentavos(insumo, magnitude, valorInformado);
+    }
 
     let delta = magnitude;
     if (tipo === 'perda' || (tipo === 'ajuste' && sentido === 'reducao')) delta = -magnitude;
@@ -485,12 +699,155 @@ async function registrarManual(pool, organizationId, { itemId, tipo, quantidade,
       motivo: motivoLimpo || null,
       criadoPor: usuarioId,
     });
-    await registrarAtividade(cliente, organizationId, usuarioId, 'estoque_movimento', {
+
+    let gastoRegistrado = null;
+    if (lancarNoFinanceiro) {
+      const categoria = categoriaFinanceiraDoInsumo(insumo.tipo);
+      const descricao = `Reposição: ${insumo.nome}`.slice(0, 120).trim();
+      const { rows } = await cliente.query(
+        `INSERT INTO gastos_extras
+           (organization_id, data, descricao, categoria, valor_centavos, criado_por, origem_tipo, origem_id)
+         VALUES (
+           $1,
+           COALESCE($2::date, (now() AT TIME ZONE 'America/Sao_Paulo')::date),
+           $3, $4, $5, $6, 'estoque_movimento', $7
+         )
+         RETURNING id, data::text AS data, descricao, categoria, valor_centavos, origem_tipo, origem_id`,
+        [organizationId, dataCompraParam, descricao, categoria, valorFinal, usuarioId, movimento.id]
+      );
+      const g = rows[0];
+      gastoRegistrado = {
+        id: Number(g.id),
+        data: g.data,
+        descricao: g.descricao,
+        categoria: g.categoria,
+        valor_centavos: Number(g.valor_centavos),
+        origem_tipo: g.origem_tipo,
+        origem_id: Number(g.origem_id),
+      };
+    }
+
+    const detalhesAtividade = {
       item_id: itemId,
       tipo,
       movimento_id: movimento.id,
+    };
+    if (gastoRegistrado) detalhesAtividade.gasto_id = gastoRegistrado.id;
+    await registrarAtividade(cliente, organizationId, usuarioId, 'estoque_movimento', detalhesAtividade);
+
+    return gastoRegistrado ? { ...movimento, gasto_registrado: gastoRegistrado } : movimento;
+  });
+}
+
+/**
+ * Movimento manual de produto pronto (ex.: dindin): 'producao' (+), 'perda' (-) ou 'ajuste' (sentido + motivo).
+ * Se tipo === 'producao' e baixar_insumos === true e o produto tem receita, deduz os insumos na mesma transação.
+ */
+async function registrarMovimentoProduto(pool, organizationId, {
+  productId,
+  product_id,
+  tipo,
+  quantidade,
+  sentido,
+  motivo,
+  baixarInsumos: baixarInsumosFlag,
+  baixar_insumos,
+  usuarioId = null,
+} = {}) {
+  const prodId = productId !== undefined ? productId : product_id;
+  if (idValido(prodId) === null) throw regraDeNegocio(MSG_DADOS);
+  if (!TIPOS_MANUAIS_PRODUTO.includes(tipo)) throw regraDeNegocio(MSG_TIPO_MANUAL);
+  if (!Number.isSafeInteger(quantidade) || quantidade <= 0 || quantidade > MAX_QUANTIDADE_PRODUTO) {
+    throw regraDeNegocio(MSG_QUANTIDADE_PRODUTO);
+  }
+  if (motivo !== undefined && motivo !== null && typeof motivo !== 'string') throw regraDeNegocio(MSG_MOTIVO_TAMANHO);
+  const motivoLimpo = typeof motivo === 'string' ? motivo.trim() : '';
+  if (motivoLimpo.length > TAMANHO_MAX_MOTIVO) throw regraDeNegocio(MSG_MOTIVO_TAMANHO);
+  if (tipo === 'ajuste') {
+    if (!motivoValido(motivoLimpo)) throw regraDeNegocio(MSG_AJUSTE_MOTIVO);
+    if (sentido !== 'acrescimo' && sentido !== 'reducao') throw regraDeNegocio(MSG_SENTIDO);
+  }
+  const flagBaixar = baixar_insumos !== undefined ? baixar_insumos : baixarInsumosFlag;
+  if (flagBaixar !== undefined && typeof flagBaixar !== 'boolean') {
+    throw regraDeNegocio('Campo baixar_insumos inválido.');
+  }
+  const deveBaixarInsumos = tipo === 'producao' && flagBaixar === true;
+
+  return emTransacao(pool, async (cliente) => {
+    const travados = await travarProdutos(cliente, organizationId, [prodId]);
+    const produto = travados.get(prodId);
+
+    const magnitude = BigInt(quantidade) * 1000n;
+    let delta = magnitude;
+    if (tipo === 'perda' || (tipo === 'ajuste' && sentido === 'reducao')) delta = -magnitude;
+
+    if (delta < 0n) await conferirSaldo(cliente, organizationId, prodId, delta, 'produto');
+
+    const movimento = await inserirMovimento(cliente, organizationId, {
+      itemTipo: 'produto',
+      itemId: prodId,
+      tipo,
+      deltaMilesimos: delta,
+      origemTipo: null,
+      origemId: null,
+      estornaId: null,
+      motivo: motivoLimpo || null,
+      criadoPor: usuarioId,
     });
-    return movimento;
+
+    if (deveBaixarInsumos && produto.receita_id !== null) {
+      const grupos = await consumoDeReceita(cliente, organizationId, [
+        { receitaId: Number(produto.receita_id), quantidade },
+      ]);
+      if (grupos.length > 0) {
+        await baixarInsumos(cliente, organizationId, {
+          origemTipo: 'producao_produto',
+          origemId: movimento.id,
+          itens: grupos,
+          criadoPor: usuarioId,
+          tipo: 'consumo',
+        });
+      }
+    }
+
+    const saldoMilesimos = await saldoDe(cliente, organizationId, 'produto', prodId);
+    const saldoUnidades = Number(saldoMilesimos / 1000n);
+
+    await registrarAtividade(cliente, organizationId, usuarioId, 'estoque_produto_movimento', {
+      product_id: prodId,
+      tipo,
+      quantidade,
+      movimento_id: movimento.id,
+      baixar_insumos: deveBaixarInsumos,
+    });
+
+    return { movimento, saldo_unidades: saldoUnidades };
+  });
+}
+
+/** Atualiza o estoque mínimo de um produto da loja (inteiro de 0 a 100000). Outra loja ou inexistente: 404. */
+async function atualizarMinimoProduto(pool, organizationId, productId, estoqueMinimo, usuarioId = null) {
+  if (idValido(productId) === null) throw regraDeNegocio(MSG_DADOS);
+  if (!Number.isSafeInteger(estoqueMinimo) || estoqueMinimo < 0 || estoqueMinimo > MAX_ESTOQUE_MINIMO_PRODUTO) {
+    throw regraDeNegocio(MSG_MINIMO_PRODUTO);
+  }
+  return emTransacao(pool, async (cliente) => {
+    const { rows } = await cliente.query(
+      `UPDATE products
+          SET estoque_minimo = $3, updated_at = now()
+        WHERE organization_id = $1 AND id = $2
+        RETURNING id, estoque_minimo`,
+      [organizationId, productId, estoqueMinimo]
+    );
+    if (!rows[0]) throw regraDeNegocio(MSG_PRODUTO_NAO_ENCONTRADO, 404);
+    await registrarAtividade(cliente, organizationId, usuarioId, 'estoque_produto_minimo', {
+      product_id: productId,
+      estoque_minimo: estoqueMinimo,
+    });
+    return {
+      id: Number(rows[0].id),
+      estoque_minimo: Number(rows[0].estoque_minimo),
+    };
   });
 }
 
@@ -572,19 +929,66 @@ async function saldos(pool, organizationId, filtros = {}) {
   };
 }
 
-/** Extrato (movimentos) da loja, do mais novo para o mais antigo. Filtro opcional por item. */
-async function listarMovimentos(pool, organizationId, { itemId = null, page = 1, limit = LIMITE_PADRAO } = {}) {
+/** Lista todos os produtos ativos da loja com saldo pronto em unidades inteiras e alerta de estoque baixo. */
+async function listarProdutosProntos(pool, organizationId) {
+  const { rows } = await pool.query(
+    `WITH saldo AS (
+       SELECT item_id, SUM(delta_milesimos) AS milesimos
+         FROM stock_movements
+        WHERE organization_id = $1 AND item_tipo = 'produto'
+        GROUP BY item_id
+     )
+     SELECT p.id, p.nome,
+            CASE WHEN p.categoria IS NOT NULL AND p.categoria <> 'Outros'
+                 THEN p.categoria
+                 ELSE COALESCE(r.categoria, p.categoria)
+            END AS categoria,
+            p.preco_centavos, p.preco_99food_centavos, p.foto, p.receita_id, p.estoque_minimo,
+            COALESCE(s.milesimos, 0)::text AS milesimos
+       FROM products p
+       LEFT JOIN recipes r ON r.id = p.receita_id AND r.organization_id = p.organization_id
+       LEFT JOIN saldo s ON s.item_id = p.id
+      WHERE p.organization_id = $1 AND p.ativo = true
+      ORDER BY lower(p.nome), p.id`,
+    [organizationId]
+  );
+  const items = rows.map((linha) => {
+    const estoqueMinimo = Number(linha.estoque_minimo);
+    const saldoUnidades = Number(BigInt(linha.milesimos) / 1000n);
+    return {
+      id: Number(linha.id),
+      nome: linha.nome,
+      categoria: linha.categoria,
+      preco_centavos: Number(linha.preco_centavos),
+      preco_99food_centavos: linha.preco_99food_centavos === null ? null : Number(linha.preco_99food_centavos),
+      foto: linha.foto ?? null,
+      recipe_id: linha.receita_id === null ? null : Number(linha.receita_id),
+      estoque_minimo: estoqueMinimo,
+      saldo_unidades: saldoUnidades,
+      estoque_baixo: estoqueMinimo > 0 && saldoUnidades <= estoqueMinimo,
+    };
+  });
+  return { items, total: items.length };
+}
+
+/** Extrato (movimentos) da loja, do mais novo para o mais antigo. Filtros opcionais por item e tipo de item. */
+async function listarMovimentos(pool, organizationId, { itemId = null, itemTipo = null, page = 1, limit = LIMITE_PADRAO } = {}) {
+  if (itemTipo !== null) validarItemTipo(itemTipo);
   const { rows: contagem } = await pool.query(
     `SELECT count(*)::int AS total FROM stock_movements
-      WHERE organization_id = $1 AND ($2::bigint IS NULL OR item_id = $2)`,
-    [organizationId, itemId]
+      WHERE organization_id = $1
+        AND ($2::bigint IS NULL OR item_id = $2)
+        AND ($3::text IS NULL OR item_tipo = $3)`,
+    [organizationId, itemId, itemTipo]
   );
   const { rows } = await pool.query(
     `SELECT ${COLUNAS_MOVIMENTO} FROM stock_movements
-      WHERE organization_id = $1 AND ($2::bigint IS NULL OR item_id = $2)
+      WHERE organization_id = $1
+        AND ($2::bigint IS NULL OR item_id = $2)
+        AND ($3::text IS NULL OR item_tipo = $3)
       ORDER BY id DESC
-      LIMIT $3 OFFSET $4`,
-    [organizationId, itemId, limit, (page - 1) * limit]
+      LIMIT $4 OFFSET $5`,
+    [organizationId, itemId, itemTipo, limit, (page - 1) * limit]
   );
   return { items: rows.map(montarMovimento), total: contagem[0].total, page, limit };
 }
@@ -594,27 +998,35 @@ module.exports = {
   milesimosDeTexto,
   formatarMilesimos,
   milesimosDaBase,
+  arredondarMilesimos,
   validarPaginacao,
   validarFiltrosSaldos,
   escaparLike,
   // Transação e travas
   emTransacao,
   travarInsumos,
+  travarProdutos,
   // Saldo e gravação
   saldoDe,
+  consumoDeReceita,
   registrarMovimento,
   baixarInsumos,
+  baixarProdutosProntos,
   estornarOrigem,
-  // Manual e configuração
+  // Manual, produtos prontos e configuração
   registrarManual,
+  registrarMovimentoProduto,
+  atualizarMinimoProduto,
   definirPermiteNegativo,
   // Consultas
   saldos,
+  listarProdutosProntos,
   listarMovimentos,
   // Constantes usadas pelas rotas
   MSG_DADOS,
   TIPOS,
   TIPOS_MANUAIS,
+  TIPOS_MANUAIS_PRODUTO,
   TIPOS_BAIXA,
   LIMITE_TETO,
 };

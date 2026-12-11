@@ -124,11 +124,11 @@ export function definirDesktop(desktop: boolean): void {
 }
 
 /** Prepara o ambiente (casca e celular) e monta a tela de insumos numa rota de memória. */
-export function prepararTela(roteiro: Roteiro, desktop = false): Chamada[] {
+export function prepararTela(roteiro: Roteiro, desktop = false, rota = '/despensa'): Chamada[] {
   prepararAmbiente();
   definirDesktop(desktop);
   const registro = instalarApi(roteiro);
-  renderizarCasca({ rotas: rotasInsumos, rota: '/despensa' });
+  renderizarCasca({ rotas: rotasInsumos, rota });
   return registro;
 }
 

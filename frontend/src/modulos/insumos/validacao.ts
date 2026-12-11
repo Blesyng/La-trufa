@@ -3,10 +3,12 @@ import {
   LIMITE_BASE_MILESIMOS,
   TAMANHO_MAX_NOME,
   unidadeBaseDe,
+  type TipoInsumo,
   type UnidadeEmbalagem,
 } from './dominio';
 import { tamanhoBaseMilesimos } from './formatacao';
 import {
+  centavosDoPreco,
   decimalParaMilesimos,
   milesimosParaTexto,
   MSG_MILHAR_AMBIGUO,
@@ -19,7 +21,7 @@ import {
 
 export interface CamposInsumo {
   nome: string;
-  tipo: 'ingrediente' | 'embalagem';
+  tipo: TipoInsumo;
   /** Estoque atual contado (texto). Vazio = não mexer. */
   quantidadeAtual: string;
   quantidadeEmbalagem: string;
@@ -29,19 +31,28 @@ export interface CamposInsumo {
   alergenos: string[];
   quantidadeEstoque: string;
   unidadeEstoque: UnidadeEmbalagem;
+  /** Lançar compra no financeiro ao criar item novo. */
+  registrarFinanceiro?: boolean;
+  /** Data da compra (AAAA-MM-DD) quando registrarFinanceiro é true. */
+  dataCompra?: string;
+  /** Valor da compra em centavos inteiros quando registrarFinanceiro é true. */
+  valorCompraCentavos?: number;
 }
 
-export type CampoErro = 'nome' | 'quantidade' | 'preco' | 'estoque' | 'atual';
+export type CampoErro = 'nome' | 'quantidade' | 'preco' | 'estoque' | 'atual' | 'dataCompra' | 'valorCompra';
 export type ErrosInsumo = Partial<Record<CampoErro, string>>;
 
 /** Corpo enviado à API. Preço e quantidades vão como TEXTO, nunca como número. */
 export interface CorpoInsumo {
   nome: string;
-  tipo: 'ingrediente' | 'embalagem';
+  tipo: TipoInsumo;
   embalagem: { quantidade: string; unidade: UnidadeEmbalagem };
   preco: string;
   alergenos: string[];
   estoque_minimo?: { quantidade: string; unidade: UnidadeEmbalagem };
+  registrar_financeiro?: boolean;
+  data_compra?: string;
+  valor_compra_centavos?: number;
 }
 
 export interface ResultadoValidacao {
@@ -58,6 +69,8 @@ export const MSG_QUANTIDADE_GRANDE = 'Quantidade grande demais para esta unidade
 export const MSG_PRECO_VAZIO = 'Informe o preço da embalagem, em reais.';
 export const MSG_ESTOQUE_INVALIDO = 'Use um número com até 3 casas decimais, como 500 ou 0,5. Não use separador de milhar.';
 export const MSG_ESTOQUE_OUTRA_FAMILIA = 'Escolha uma unidade da mesma família da embalagem (massa, volume ou unidades).';
+export const MSG_DATA_COMPRA_INVALIDA = 'Informe a data da compra.';
+export const MSG_VALOR_COMPRA_INVALIDO = 'Para lançar no financeiro, informe um valor de compra maior que zero.';
 
 /**
  * Valida o formulário. Na edição, estoque vazio vira 0 (é assim que se limpa o estoque
@@ -103,6 +116,27 @@ export function validarInsumo(campos: CamposInsumo, { edicao }: { edicao: boolea
     else if (tamanhoBaseMilesimos(atualMilesimos, campos.unidadeEstoque) > LIMITE_BASE_MILESIMOS) erros.atual = MSG_QUANTIDADE_GRANDE;
   }
 
+  const registrarFinanceiro = !edicao && campos.registrarFinanceiro === true;
+  let valorCompraFinal: number | undefined;
+  let dataCompraFinal: string | undefined;
+  if (registrarFinanceiro) {
+    const dataTexto = (campos.dataCompra ?? '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dataTexto)) {
+      erros.dataCompra = MSG_DATA_COMPRA_INVALIDA;
+    } else {
+      dataCompraFinal = dataTexto;
+    }
+    const valorCentavos =
+      campos.valorCompraCentavos !== undefined
+        ? campos.valorCompraCentavos
+        : Number(centavosDoPreco(campos.precoDigitos));
+    if (!Number.isSafeInteger(valorCentavos) || valorCentavos <= 0) {
+      erros.valorCompra = MSG_VALOR_COMPRA_INVALIDO;
+    } else {
+      valorCompraFinal = valorCentavos;
+    }
+  }
+
   if (Object.keys(erros).length > 0 || quantidadeEmbalagem === null) {
     return { erros, corpo: null, atualMilesimos: null };
   }
@@ -112,10 +146,18 @@ export function validarInsumo(campos: CamposInsumo, { edicao }: { edicao: boolea
     tipo: campos.tipo,
     embalagem: { quantidade: milesimosParaTexto(quantidadeEmbalagem, '.'), unidade: campos.unidadeEmbalagem },
     preco: precoParaEnvio(campos.precoDigitos),
-    alergenos: ALERGENOS.map((alergeno) => alergeno.chave).filter((chave) => campos.alergenos.includes(chave)),
+    alergenos:
+      campos.tipo === 'utensilio'
+        ? []
+        : ALERGENOS.map((alergeno) => alergeno.chave).filter((chave) => campos.alergenos.includes(chave)),
   };
   if (edicao || estoqueTexto !== '') {
     corpo.estoque_minimo = { quantidade: milesimosParaTexto(estoque ?? 0n, '.'), unidade: campos.unidadeEstoque };
+  }
+  if (registrarFinanceiro && dataCompraFinal !== undefined && valorCompraFinal !== undefined) {
+    corpo.registrar_financeiro = true;
+    corpo.data_compra = dataCompraFinal;
+    corpo.valor_compra_centavos = valorCompraFinal;
   }
   return { erros, corpo, atualMilesimos };
 }

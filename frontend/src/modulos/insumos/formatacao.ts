@@ -66,3 +66,23 @@ export function custoEstimadoTexto(centavos: bigint, tamanhoMilesimos: bigint): 
 export function tamanhoBaseMilesimos(quantidadeMilesimos: bigint, unidade: UnidadeEmbalagem): bigint {
   return quantidadeMilesimos * fatorParaBase(unidade);
 }
+
+/**
+ * Estima o valor de uma compra em centavos inteiros a partir do preço da embalagem
+ * e da quantidade comprada (ambas na unidade base em milésimos), sem ponto flutuante
+ * e com arredondamento meio para cima (mesma fórmula do backend).
+ */
+export function estimarValorCompraCentavos(
+  precoEmbalagemCentavos: bigint,
+  tamanhoEmbalagemBaseMilesimos: bigint,
+  quantidadeBaseMilesimos: bigint
+): number {
+  if (precoEmbalagemCentavos <= 0n || tamanhoEmbalagemBaseMilesimos <= 0n || quantidadeBaseMilesimos <= 0n) {
+    return 0;
+  }
+  const valorBig =
+    (2n * precoEmbalagemCentavos * quantidadeBaseMilesimos + tamanhoEmbalagemBaseMilesimos) /
+    (2n * tamanhoEmbalagemBaseMilesimos);
+  if (valorBig > BigInt(Number.MAX_SAFE_INTEGER)) return 0;
+  return Number(valorBig);
+}

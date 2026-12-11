@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import Encomendas from './Encomendas';
 import { CascaContext, type ValorCasca } from '../casca/contextos';
 import { api as clienteHttp } from '../../services/apiClient';
@@ -56,11 +57,13 @@ beforeEach(() => {
 
 const casca = { rotas: [], papel: 'owner', tema: {}, abrirPlanos: () => {} } as unknown as ValorCasca;
 
-function abrir() {
+function abrir(url = '/encomendas') {
   render(
-    <CascaContext.Provider value={casca}>
-      <Encomendas />
-    </CascaContext.Provider>
+    <MemoryRouter initialEntries={[url]}>
+      <CascaContext.Provider value={casca}>
+        <Encomendas />
+      </CascaContext.Provider>
+    </MemoryRouter>
   );
 }
 
@@ -78,8 +81,38 @@ describe('encomendas: lista', () => {
   it('só traz encomendas com data de entrega (filtro) e vazio mostra a orientação', async () => {
     lista = [];
     abrir();
-    expect(await screen.findByText(/Nenhuma encomenda ainda/)).toBeInTheDocument();
+    expect(await screen.findByText(/Nenhuma entrega para hoje/)).toBeInTheDocument();
     expect(http.get).toHaveBeenCalledWith('/pedidos', { params: expect.objectContaining({ entrega_de: expect.any(String) }) });
+  });
+
+  it('Hoje vazio ensina e leva para Próximas; cada aba pede o status e o intervalo certos', async () => {
+    lista = [];
+    abrir();
+    fireEvent.click(await screen.findByRole('button', { name: 'Ver as próximas' }));
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Próximas' })).toHaveAttribute('aria-checked', 'true'));
+    const chamadas = http.get.mock.calls.filter((c) => c[0] === '/pedidos').map((c) => (c[1] as { params: Record<string, string> }).params);
+    expect(chamadas[0]).toMatchObject({ status: 'recebido,sinal_pago,em_producao,pronto', direcao: 'asc', entrega_ate: expect.stringContaining('-03:00') });
+    expect(chamadas.at(-1)).toMatchObject({ status: 'recebido,sinal_pago,em_producao,pronto', direcao: 'asc', entrega_de: expect.stringContaining('-03:00') });
+    fireEvent.click(screen.getByRole('radio', { name: 'Concluídas' }));
+    await waitFor(() => {
+      const ultima = http.get.mock.calls.filter((c) => c[0] === '/pedidos').at(-1)![1] as { params: Record<string, string> };
+      expect(ultima.params).toMatchObject({ status: 'entregue,cancelado', direcao: 'desc' });
+    });
+  });
+
+  it('lê ?filtro=concluidas da URL e Carregar mais busca a próxima página', async () => {
+    http.get.mockImplementation(((url: string, cfg?: { params?: { page?: number } }) => {
+      if (url !== '/pedidos') return Promise.reject({ response: { status: 404, data: {} } });
+      const pagina = cfg?.params?.page ?? 1;
+      const item = { ...RESUMO, id: pagina, numero: pagina, status: 'entregue' };
+      return Promise.resolve({ data: { items: [item], total: 2, page: pagina, limit: 20 } });
+    }) as never);
+    abrir('/encomendas?filtro=concluidas');
+    expect(await screen.findByText('#1 · Maria')).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Concluídas' })).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(screen.getByRole('button', { name: /Carregar mais/ }));
+    expect(await screen.findByText('#2 · Maria')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Carregar mais/ })).not.toBeInTheDocument();
   });
 
   it('receber o sinal lança o pagamento do sinal na forma escolhida', async () => {

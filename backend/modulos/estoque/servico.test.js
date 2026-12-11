@@ -30,14 +30,49 @@ async function assertErro(promessa, status) {
 }
 
 /** Insumo direto no banco (o cadastro é do módulo insumos). Unidade base g, ml ou un. */
-async function criarInsumo(org, { nome, unidade = 'g', tamanho = 1000, minimo = 0 }) {
+async function criarInsumo(org, { nome, unidade = 'g', tamanho = 1000, minimo = 0, preco = 1000, tipo = 'ingrediente' }) {
   const { rows } = await banco.pool.query(
     `INSERT INTO ingredients
-       (organization_id, nome, unidade_base, tamanho_embalagem_base, preco_embalagem_centavos, estoque_minimo_base)
-     VALUES ($1, $2, $3, $4, 1000, $5) RETURNING id`,
-    [org, nome, unidade, tamanho, minimo]
+       (organization_id, nome, tipo, unidade_base, tamanho_embalagem_base, preco_embalagem_centavos, estoque_minimo_base)
+     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+    [org, nome, tipo, unidade, tamanho, preco, minimo]
   );
   return Number(rows[0].id);
+}
+
+async function criarProdutoBanco(org, {
+  nome,
+  precoCentavos = 600,
+  preco99Centavos = null,
+  receitaId = null,
+  categoria = 'Dindin Gourmet',
+  estoqueMinimo = 0,
+  ativo = true,
+}) {
+  const { rows } = await banco.pool.query(
+    `INSERT INTO products
+       (organization_id, nome, receita_id, preco_centavos, preco_99food_centavos, categoria, estoque_minimo, ativo)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+    [org, nome, receitaId, precoCentavos, preco99Centavos, categoria, estoqueMinimo, ativo]
+  );
+  return Number(rows[0].id);
+}
+
+async function criarReceitaBanco(org, { nome, rendimento = '20', itens = [] }) {
+  const { rows } = await banco.pool.query(
+    `INSERT INTO recipes (organization_id, nome, rendimento_unidades, categoria)
+     VALUES ($1, $2, $3, 'Dindin Gourmet') RETURNING id`,
+    [org, nome, rendimento]
+  );
+  const receitaId = Number(rows[0].id);
+  for (const it of itens) {
+    await banco.pool.query(
+      `INSERT INTO recipe_items (organization_id, recipe_id, ingredient_id, quantidade, unidade, perda_percentual)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [org, receitaId, it.ingredientId, it.quantidade, it.unidade, it.perda ?? '0']
+    );
+  }
+  return receitaId;
 }
 
 /** Entrada manual de quantidade positiva (usa o caminho público do serviço). */
@@ -478,5 +513,204 @@ describe('estoque: isolamento, saldos e paginação', () => {
     assert.equal(pagina.items.length, 2);
     assert.ok(pagina.items[0].id > pagina.items[1].id);
     assert.equal(pagina.items.every((m) => m.item_id === item), true);
+  });
+});
+
+describe('estoque: entrada com lançamento automático no financeiro', () => {
+  it('com registrar_financeiro e valor_centavos/data_compra explícitos grava movimento e gasto na mesma transação', async () => {
+    const item = await criarInsumo(ids.orgA, { nome: 'Leite condensado Fin', unidade: 'g', tamanho: 395, preco: 650 });
+    const mov = await S.registrarManual(banco.pool, ids.orgA, {
+      itemId: item,
+      tipo: 'entrada',
+      quantidade: '790',
+      unidade: 'g',
+      registrar_financeiro: true,
+      valor_centavos: 1290,
+      data_compra: '2026-04-10',
+      usuarioId: ids.donoA,
+    });
+    assert.equal(mov.delta_base, 790);
+    assert.ok(mov.gasto_registrado);
+    assert.equal(mov.gasto_registrado.valor_centavos, 1290);
+    assert.equal(mov.gasto_registrado.data, '2026-04-10');
+    assert.equal(mov.gasto_registrado.categoria, 'Insumos');
+    assert.equal(mov.gasto_registrado.descricao, 'Reposição: Leite condensado Fin');
+    assert.equal(mov.gasto_registrado.origem_tipo, 'estoque_movimento');
+    assert.equal(mov.gasto_registrado.origem_id, mov.id);
+
+    const { rows } = await banco.pool.query(
+      'SELECT data::text AS data, descricao, categoria, valor_centavos, origem_tipo, origem_id FROM gastos_extras WHERE id = $1 AND organization_id = $2',
+      [mov.gasto_registrado.id, ids.orgA]
+    );
+    assert.equal(rows.length, 1);
+    assert.equal(Number(rows[0].valor_centavos), 1290);
+    assert.equal(rows[0].categoria, 'Insumos');
+    assert.equal(Number(rows[0].origem_id), mov.id);
+  });
+
+  it('sem valor_centavos calcula proporcionalmente em centavos inteiros e define categoria por tipo do insumo', async () => {
+    // Ingrediente: R$ 10,00 / 1 kg -> 2,5 kg = 2500 centavos, categoria Insumos
+    const ing = await criarInsumo(ids.orgA, { nome: 'Ninho Prop', tipo: 'ingrediente', unidade: 'g', tamanho: 1000, preco: 1000 });
+    const mIng = await S.registrarManual(banco.pool, ids.orgA, {
+      itemId: ing, tipo: 'entrada', quantidade: '2,5', unidade: 'kg', registrar_financeiro: true, usuarioId: ids.donoA,
+    });
+    assert.equal(mIng.gasto_registrado.valor_centavos, 2500);
+    assert.equal(mIng.gasto_registrado.categoria, 'Insumos');
+    assert.match(mIng.gasto_registrado.data, /^\d{4}-\d{2}-\d{2}$/);
+
+    // Embalagem: R$ 5,00 / 100 un -> 50 un = 250 centavos, categoria Embalagem
+    const emb = await criarInsumo(ids.orgA, { nome: 'Saquinho Prop', tipo: 'embalagem', unidade: 'un', tamanho: 100, preco: 500 });
+    const mEmb = await S.registrarManual(banco.pool, ids.orgA, {
+      itemId: emb, tipo: 'entrada', quantidade: '50', unidade: 'un', registrar_financeiro: true, usuarioId: ids.donoA,
+    });
+    assert.equal(mEmb.gasto_registrado.valor_centavos, 250);
+    assert.equal(mEmb.gasto_registrado.categoria, 'Embalagem');
+
+    // Utensílio: R$ 35,00 / 1 un -> 2 un = 7000 centavos, categoria Utensílios
+    const ute = await criarInsumo(ids.orgA, { nome: 'Funil Inox Prop', tipo: 'utensilio', unidade: 'un', tamanho: 1, preco: 3500 });
+    const mUte = await S.registrarManual(banco.pool, ids.orgA, {
+      itemId: ute, tipo: 'entrada', quantidade: '2', unidade: 'un', registrar_financeiro: true, usuarioId: ids.donoA,
+    });
+    assert.equal(mUte.gasto_registrado.valor_centavos, 7000);
+    assert.equal(mUte.gasto_registrado.categoria, 'Utensílios');
+  });
+
+  it('insumo sem preço cadastrado (0 centavos) e sem valor_centavos dá 400 e desfaz toda a transação', async () => {
+    const item = await criarInsumo(ids.orgA, { nome: 'Sem Preço Fin', unidade: 'g', tamanho: 1000, preco: 0 });
+    await assert.rejects(
+      S.registrarManual(banco.pool, ids.orgA, {
+        itemId: item, tipo: 'entrada', quantidade: '500', unidade: 'g', registrar_financeiro: true, usuarioId: ids.donoA,
+      }),
+      (e) => e.status === 400 && e.message === 'Informe o valor da compra para lançar no financeiro.'
+    );
+    assert.equal(await contarMovimentos(ids.orgA, item), 0);
+  });
+
+  it('valor_centavos ou data_compra inválidos dão 400 e nada é gravado; sem registrar_financeiro não cria gasto', async () => {
+    const item = await criarInsumo(ids.orgA, { nome: 'Validação Fin', unidade: 'g', tamanho: 1000, preco: 1000 });
+    for (const valor of [0, -50, 12.5, '500', 100000000001]) {
+      await assertErro(S.registrarManual(banco.pool, ids.orgA, {
+        itemId: item, tipo: 'entrada', quantidade: '100', unidade: 'g',
+        registrar_financeiro: true, valor_centavos: valor, usuarioId: ids.donoA,
+      }), 400);
+    }
+    for (const data of ['2026-02-31', '10/04/2026', 20260410]) {
+      await assertErro(S.registrarManual(banco.pool, ids.orgA, {
+        itemId: item, tipo: 'entrada', quantidade: '100', unidade: 'g',
+        registrar_financeiro: true, data_compra: data, usuarioId: ids.donoA,
+      }), 400);
+    }
+    assert.equal(await contarMovimentos(ids.orgA, item), 0);
+
+    const semFin = await S.registrarManual(banco.pool, ids.orgA, {
+      itemId: item, tipo: 'entrada', quantidade: '100', unidade: 'g', usuarioId: ids.donoA,
+    });
+    assert.equal('gasto_registrado' in semFin, false);
+  });
+});
+
+describe('estoque: produtos prontos (dindins)', () => {
+  it('produção sem baixar_insumos soma unidades; perda e ajuste alteram saldo e respeitam saldo negativo', async () => {
+    const prod = await criarProdutoBanco(ids.orgA, { nome: 'Dindin Ninho Serv', estoqueMinimo: 5 });
+    const r1 = await S.registrarMovimentoProduto(banco.pool, ids.orgA, {
+      productId: prod, tipo: 'producao', quantidade: 10, usuarioId: ids.donoA,
+    });
+    assert.equal(r1.movimento.item_tipo, 'produto');
+    assert.equal(r1.movimento.delta_base, 10);
+    assert.equal(r1.saldo_unidades, 10);
+
+    const r2 = await S.registrarMovimentoProduto(banco.pool, ids.orgA, {
+      productId: prod, tipo: 'perda', quantidade: 3, motivo: 'Derreteu', usuarioId: ids.donoA,
+    });
+    assert.equal(r2.saldo_unidades, 7);
+
+    const r3 = await S.registrarMovimentoProduto(banco.pool, ids.orgA, {
+      productId: prod, tipo: 'ajuste', quantidade: 2, sentido: 'reducao', motivo: 'Contagem freezer', usuarioId: ids.donoA,
+    });
+    assert.equal(r3.saldo_unidades, 5);
+
+    const r4 = await S.registrarMovimentoProduto(banco.pool, ids.orgA, {
+      productId: prod, tipo: 'ajuste', quantidade: 1, sentido: 'acrescimo', motivo: 'Encontrado', usuarioId: ids.donoA,
+    });
+    assert.equal(r4.saldo_unidades, 6);
+
+    // Perda acima do saldo sem permite_negativo: 409 e nada muda
+    await assertErro(S.registrarMovimentoProduto(banco.pool, ids.orgA, {
+      productId: prod, tipo: 'perda', quantidade: 10, usuarioId: ids.donoA,
+    }), 409);
+    assert.equal(await tx((c) => S.saldoDe(c, ids.orgA, 'produto', prod)), 6000n);
+  });
+
+  it('produção com baixar_insumos deduz ingredientes proporcionalmente e embalagem por unidade na mesma transação', async () => {
+    const leitePo = await criarInsumo(ids.orgA, { nome: 'Leite Pó Prod', tipo: 'ingrediente', unidade: 'g', tamanho: 1000, preco: 2000 });
+    const saquinho = await criarInsumo(ids.orgA, { nome: 'Saquinho Prod', tipo: 'embalagem', unidade: 'un', tamanho: 100, preco: 300 });
+    await entrar(ids.orgA, leitePo, '1000', 'g');
+    await entrar(ids.orgA, saquinho, '50', 'un');
+
+    // Receita rende 20 dindins: 400 g de leite em pó + 1 saquinho por unidade
+    const rec = await criarReceitaBanco(ids.orgA, {
+      nome: 'Receita Dindin Prod',
+      rendimento: '20',
+      itens: [
+        { ingredientId: leitePo, quantidade: '400', unidade: 'g' },
+        { ingredientId: saquinho, quantidade: '1', unidade: 'un' },
+      ],
+    });
+    const prod = await criarProdutoBanco(ids.orgA, { nome: 'Dindin com Receita Prod', receitaId: rec });
+
+    // Produzir 10 dindins -> baixa 200 g de leite em pó (400 * 10 / 20) e 10 saquinhos (1 * 10, sem dividir por 20!)
+    const res = await S.registrarMovimentoProduto(banco.pool, ids.orgA, {
+      productId: prod, tipo: 'producao', quantidade: 10, baixarInsumos: true, usuarioId: ids.donoA,
+    });
+    assert.equal(res.saldo_unidades, 10);
+    assert.equal(await saldoDe(ids.orgA, leitePo), 800000n);
+    assert.equal(await saldoDe(ids.orgA, saquinho), 40000n);
+
+    // Se faltar insumo na produção seguinte (pedir 50 dindins exige 50 saquinhos, só tem 40): 409 e rollback TOTAL!
+    await assertErro(S.registrarMovimentoProduto(banco.pool, ids.orgA, {
+      productId: prod, tipo: 'producao', quantidade: 50, baixarInsumos: true, usuarioId: ids.donoA,
+    }), 409);
+    assert.equal(await tx((c) => S.saldoDe(c, ids.orgA, 'produto', prod)), 10000n);
+    assert.equal(await saldoDe(ids.orgA, leitePo), 800000n);
+    assert.equal(await saldoDe(ids.orgA, saquinho), 40000n);
+  });
+
+  it('listarProdutosProntos marca estoque_baixo (saldo <= minimo quando minimo > 0), ignora inativos e isola lojas', async () => {
+    const lojaProd = await criarOrganizacao(banco.pool, { nome: 'Loja Dindin', slug: 'loja-dindin' });
+    const donaP = await criarUsuario(banco.pool, { org: lojaProd, email: 'dona@loja-dindin.test', papel: 'owner', nome: 'Dona Dindin' });
+    const pBaixo = await criarProdutoBanco(lojaProd, { nome: 'Morango', estoqueMinimo: 5, precoCentavos: 600, preco99Centavos: 750 });
+    const pOk = await criarProdutoBanco(lojaProd, { nome: 'Abacaxi', estoqueMinimo: 5 });
+    const pSemMin = await criarProdutoBanco(lojaProd, { nome: 'Chocolate', estoqueMinimo: 0 });
+    await criarProdutoBanco(lojaProd, { nome: 'Desativado', ativo: false });
+
+    await S.registrarMovimentoProduto(banco.pool, lojaProd, { productId: pBaixo, tipo: 'producao', quantidade: 5, usuarioId: donaP });
+    await S.registrarMovimentoProduto(banco.pool, lojaProd, { productId: pOk, tipo: 'producao', quantidade: 6, usuarioId: donaP });
+
+    const lista = await S.listarProdutosProntos(banco.pool, lojaProd);
+    assert.equal(lista.total, 3);
+    assert.deepEqual(lista.items.map((p) => p.nome), ['Abacaxi', 'Chocolate', 'Morango']);
+    const porId = new Map(lista.items.map((p) => [p.id, p]));
+    assert.equal(porId.get(pBaixo).saldo_unidades, 5);
+    assert.equal(porId.get(pBaixo).estoque_baixo, true, 'saldo igual ao mínimo marca estoque_baixo');
+    assert.equal(porId.get(pBaixo).preco_99food_centavos, 750);
+    assert.equal(porId.get(pOk).estoque_baixo, false);
+    assert.equal(porId.get(pSemMin).estoque_baixo, false);
+
+    // Outra loja não vê e não altera (404)
+    const listaB = await S.listarProdutosProntos(banco.pool, ids.orgB);
+    assert.equal(listaB.items.some((p) => p.id === pBaixo), false);
+    await assertErro(S.registrarMovimentoProduto(banco.pool, ids.orgB, {
+      productId: pBaixo, tipo: 'producao', quantidade: 1, usuarioId: ids.donoB,
+    }), 404);
+    await assertErro(S.atualizarMinimoProduto(banco.pool, ids.orgB, pBaixo, 10, ids.donoB), 404);
+  });
+
+  it('atualizarMinimoProduto atualiza mínimo e valida faixa 0..100000', async () => {
+    const prod = await criarProdutoBanco(ids.orgA, { nome: 'Dindin Minimo', estoqueMinimo: 0 });
+    const ok = await S.atualizarMinimoProduto(banco.pool, ids.orgA, prod, 12, ids.donoA);
+    assert.deepEqual(ok, { id: prod, estoque_minimo: 12 });
+    await assertErro(S.atualizarMinimoProduto(banco.pool, ids.orgA, prod, -1, ids.donoA), 400);
+    await assertErro(S.atualizarMinimoProduto(banco.pool, ids.orgA, prod, 1.5, ids.donoA), 400);
+    await assertErro(S.atualizarMinimoProduto(banco.pool, ids.orgA, prod, 100001, ids.donoA), 400);
   });
 });

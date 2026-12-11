@@ -44,6 +44,7 @@ const MAX_NOME = 120;
 const MAX_DESCRICAO = 1000;
 const MAX_CODIGO_EXTERNO = 100;
 const MAX_ANTECEDENCIA_HORAS = 8760;
+const MAX_ESTOQUE_MINIMO = 100000;
 const MAX_FOTO = 400000;
 const PADRAO_FOTO = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 const MARGEM_MAXIMA_CADASTRO = 99.99;
@@ -83,7 +84,15 @@ const MSG_SUGESTAO_ALTA = 'Sugestão alta demais: passa do dobro do preço atual
 // Colunas do produto devolvidas à API (organization_id nunca sai daqui).
 const COLUNAS = `p.id, p.nome, p.descricao, p.receita_id, p.custo_manual_centavos, p.preco_centavos,
   p.margem_minima_percentual, p.tipo_venda, p.antecedencia_horas, p.publicado_loja, p.publicado_pdv,
-  p.publicado_delivery, p.preco_99food_centavos, p.foto, p.ativo, p.created_at, p.updated_at`;
+  p.publicado_delivery, p.preco_99food_centavos, p.foto, p.estoque_minimo, p.ativo, p.created_at, p.updated_at`;
+const SQL_SALDO_MILESIMOS = `COALESCE((
+  SELECT SUM(sm.delta_milesimos)
+    FROM stock_movements sm
+   WHERE sm.organization_id = p.organization_id
+     AND sm.item_tipo = 'produto'
+     AND sm.item_id = p.id
+), 0)::text AS saldo_milesimos`;
+const COLUNAS_COM_SALDO = `${COLUNAS}, ${SQL_SALDO_MILESIMOS}`;
 
 // ---------------------------------------------------------------------------
 // Validação e conversões puras
@@ -149,6 +158,16 @@ function antecedenciaValida(valor) {
   return horas;
 }
 
+function estoqueMinimoValido(valor) {
+  let n = NaN;
+  if (typeof valor === 'number') n = valor;
+  else if (typeof valor === 'string' && /^\d{1,6}$/.test(valor.trim())) n = Number(valor.trim());
+  if (!Number.isSafeInteger(n) || n < 0 || n > MAX_ESTOQUE_MINIMO) {
+    throw regraDeNegocio('Estoque mínimo inválido: informe um número inteiro de 0 a 100000.');
+  }
+  return n;
+}
+
 function tipoVendaValido(valor) {
   if (valor === null) return null;
   if (typeof valor !== 'string' || !TIPOS_VENDA.includes(valor)) {
@@ -195,6 +214,8 @@ function validarCampos(corpo, { criacao }) {
   else if (criacao) campos.tipo_venda = null;
   if (obj.antecedencia_horas !== undefined) campos.antecedencia_horas = antecedenciaValida(obj.antecedencia_horas);
   else if (criacao) campos.antecedencia_horas = 0;
+  if (obj.estoque_minimo !== undefined) campos.estoque_minimo = estoqueMinimoValido(obj.estoque_minimo);
+  else if (criacao) campos.estoque_minimo = 0;
   for (const flag of FLAGS) {
     if (obj[flag] !== undefined) campos[flag] = booleanoValido(obj[flag], flag);
     else if (criacao) campos[flag] = false;
@@ -507,6 +528,8 @@ function normalizarLinha(linha) {
     publicado_delivery: linha.publicado_delivery,
     preco_99food_centavos: linha.preco_99food_centavos === null ? null : Number(linha.preco_99food_centavos),
     foto: linha.foto ?? null,
+    estoque_minimo: Number(linha.estoque_minimo ?? 0),
+    saldo_unidades: linha.saldo_milesimos !== undefined ? Number(BigInt(linha.saldo_milesimos) / 1000n) : 0,
     ativo: linha.ativo,
     created_at: linha.created_at,
     updated_at: linha.updated_at,
@@ -552,6 +575,8 @@ function resumo(linha, avaliacao) {
     preco_99food_centavos: linha.preco_99food_centavos,
     preco_99food_efetivo_centavos: linha.preco_99food_centavos ?? linha.preco_centavos,
     foto: linha.foto,
+    estoque_minimo: linha.estoque_minimo ?? 0,
+    saldo_unidades: linha.saldo_unidades ?? 0,
     categoria: avaliacao.categoria ?? null,
     lucro_whatsapp_centavos: avaliacao.ficha?.canais?.whatsapp.lucro_centavos ?? null,
     lucro_99food_centavos: avaliacao.ficha?.canais?.food99.lucro_centavos ?? null,
@@ -600,7 +625,7 @@ async function montarDetalhe(q, organizationId, linha) {
 
 async function buscarNaTransacao(cliente, organizationId, id) {
   const { rows } = await cliente.query(
-    `SELECT ${COLUNAS} FROM products p WHERE p.id = $1 AND p.organization_id = $2`,
+    `SELECT ${COLUNAS_COM_SALDO} FROM products p WHERE p.id = $1 AND p.organization_id = $2`,
     [id, organizationId]
   );
   if (!rows[0]) return null;
@@ -631,7 +656,7 @@ async function listarProdutos(pool, organizationId, consulta) {
   // ORDENACOES[ordem] vem de lista fixa (validarConsulta), nunca da entrada crua.
   const ordenacao = `${ORDENACOES[ordem]} ${direcao === 'desc' ? 'DESC' : 'ASC'}, p.id ASC`;
   const { rows } = await pool.query(
-    `SELECT ${COLUNAS} FROM products p WHERE ${filtro}
+    `SELECT ${COLUNAS_COM_SALDO} FROM products p WHERE ${filtro}
      ORDER BY ${ordenacao}
      LIMIT $5 OFFSET $6`,
     [...parametros, limit, (page - 1) * limit]
@@ -676,7 +701,7 @@ async function simularFicha(pool, organizationId, corpo) {
 /** Um produto da loja com custo, canais e faixa de preço com opções, ou null. */
 async function buscarProduto(pool, organizationId, id) {
   const { rows } = await pool.query(
-    `SELECT ${COLUNAS} FROM products p WHERE p.id = $1 AND p.organization_id = $2`,
+    `SELECT ${COLUNAS_COM_SALDO} FROM products p WHERE p.id = $1 AND p.organization_id = $2`,
     [id, organizationId]
   );
   if (!rows[0]) return null;
@@ -702,14 +727,16 @@ async function criarProduto(pool, organizationId, corpo, usuarioId) {
         `INSERT INTO products
            (organization_id, nome, descricao, receita_id, custo_manual_centavos, preco_centavos,
             margem_minima_percentual, tipo_venda, antecedencia_horas,
-            publicado_loja, publicado_pdv, publicado_delivery, preco_99food_centavos, foto, ativo)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, true)
+            publicado_loja, publicado_pdv, publicado_delivery, preco_99food_centavos, foto,
+            estoque_minimo, ativo)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, true)
          RETURNING id`,
         [
           organizationId, estado.nome, estado.descricao ?? null, estado.receita_id ?? null,
           estado.custo_manual_centavos ?? null, estado.preco_centavos, estado.margem_minima_percentual,
           estado.tipo_venda, estado.antecedencia_horas, estado.publicado_loja, estado.publicado_pdv,
           estado.publicado_delivery, estado.preco_99food_centavos ?? null, estado.foto ?? null,
+          estado.estoque_minimo ?? 0,
         ]
       );
       id = Number(rows[0].id);
@@ -760,14 +787,14 @@ async function atualizarProduto(pool, organizationId, id, corpo, usuarioId) {
                 preco_centavos = $5, margem_minima_percentual = $6, tipo_venda = $7,
                 antecedencia_horas = $8, publicado_loja = $9, publicado_pdv = $10,
                 publicado_delivery = $11, ativo = $12, preco_99food_centavos = $15, foto = $16,
-                updated_at = now()
+                estoque_minimo = $17, updated_at = now()
           WHERE id = $13 AND organization_id = $14`,
         [
           estado.nome, estado.descricao, estado.receita_id, estado.custo_manual_centavos,
           estado.preco_centavos, estado.margem_minima_percentual, estado.tipo_venda,
           estado.antecedencia_horas, estado.publicado_loja, estado.publicado_pdv,
           estado.publicado_delivery, estado.ativo, id, organizationId,
-          estado.preco_99food_centavos, estado.foto,
+          estado.preco_99food_centavos, estado.foto, estado.estoque_minimo,
         ]
       );
     } catch (erro) {

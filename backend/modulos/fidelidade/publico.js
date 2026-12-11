@@ -17,6 +17,9 @@ const JANELA_MIN = 15;
 
 /** slug -> organização ativa. Sem slug: a única loja ativa (ou FIDELIDADE_LOJA_PADRAO). */
 async function resolverLoja(pool, slug) {
+  if (slug !== undefined && slug !== null && typeof slug !== 'string') {
+    throw new ErroFidelidade('Parâmetro de loja inválido.', 400);
+  }
   const pedido = String(slug || process.env.FIDELIDADE_LOJA_PADRAO || '').trim().toLowerCase();
   if (pedido) {
     const { rows } = await pool.query(
@@ -40,7 +43,7 @@ async function verificarLimite(pool, chaves) {
       [chave, JANELA_MIN]
     );
     if (rows[0].n >= MAX_FALHAS) {
-      throw new ErroFidelidade('Muitas tentativas erradas. Aguarde 15 minutos e tente de novo.', 429);
+      throw new ErroFidelidade('Muitas tentativas erradas seguidas. Por segurança, aguarde 15 minutos e tente de novo.', 429);
     }
   }
 }
@@ -67,6 +70,11 @@ function configPublica(config) {
     descricao_premio: config.descricao_premio,
     validade_codigo_dias: config.validade_codigo_dias,
     ativo: config.ativo,
+    whatsapp_loja: config.whatsapp_loja ?? null,
+    instagram_loja: config.instagram_loja ?? null,
+    avaliacao_google_url: config.avaliacao_google_url ?? null,
+    horario_funcionamento: config.horario_funcionamento ?? null,
+    mensagem_cliente: config.mensagem_cliente ?? null,
   };
 }
 
@@ -160,13 +168,139 @@ async function clientePorToken(pool, token, ip) {
     await registrarFalha(pool, chavesIp(ip));
     throw new ErroFidelidade('Cadastro não encontrado neste aparelho. Cadastre-se de novo.', 401);
   }
-  return { ...rows[0], organization_id: Number(rows[0].organization_id) };
+  return {
+    ...rows[0],
+    id: Number(rows[0].id),
+    organization_id: Number(rows[0].organization_id),
+    customer_id: rows[0].customer_id === null ? null : Number(rows[0].customer_id),
+  };
 }
 
 async function cartao(pool, token, ip) {
   const cliente = await clientePorToken(pool, token, ip);
   const config = await obterOuCriarConfig(pool, cliente.organization_id);
   return montarCartao(cliente, config, await resgateEmAberto(pool, cliente.id));
+}
+
+// ---------------------------------------------------------------------------
+// Cardápio público e histórico de pedidos do cliente
+// ---------------------------------------------------------------------------
+
+/**
+ * Cardápio público do portal do cliente.
+ *
+ * Regra de visibilidade: na v1.2, novos sabores cadastrados na tela de produtos nascem com
+ * `publicado_loja = false` por padrão. Para que todos os sabores ativos com preço definidos
+ * pela confeiteira apareçam no cardápio sem depender de um toggle manual de publicação, esta
+ * consulta retorna todos os produtos com `ativo = true` e `preco_centavos > 0` da loja,
+ * priorizando na ordenação os marcados com `publicado_loja = true`.
+ *
+ * Nenhum dado interno de custo, margem, receita ou canal externo é exposto.
+ * `disponivel_agora` (saldo > 0, calculado a partir de `stock_movements`, item_tipo = 'produto'); o saldo exato não é exposto. Antes: soma dos movimentos em `stock_movements` (item_tipo = 'produto'), sempre >= 0.
+ */
+async function listarCardapio(pool, slug) {
+  const loja = await resolverLoja(pool, slug);
+  const config = await obterOuCriarConfig(pool, loja.id);
+  const { rows } = await pool.query(
+    `SELECT p.id, p.nome, p.descricao,
+            COALESCE(NULLIF(r.categoria, 'Outros'), NULLIF(p.categoria, 'Outros'), r.categoria, p.categoria, 'Outros') AS categoria,
+            p.preco_centavos, p.foto,
+            FLOOR(GREATEST(0, COALESCE(sm.saldo_milesimos, 0)) / 1000)::int AS saldo_unidades
+       FROM products p
+       LEFT JOIN recipes r
+         ON r.id = p.receita_id AND r.organization_id = p.organization_id
+       LEFT JOIN (
+         SELECT item_id, SUM(delta_milesimos) AS saldo_milesimos
+           FROM stock_movements
+          WHERE organization_id = $1 AND item_tipo = 'produto'
+          GROUP BY item_id
+       ) sm ON sm.item_id = p.id
+      WHERE p.organization_id = $1 AND p.ativo = true AND p.preco_centavos > 0
+      ORDER BY p.publicado_loja DESC, categoria ASC, lower(p.nome) ASC, p.id ASC`,
+    [loja.id]
+  );
+
+  return {
+    loja: loja.nome,
+    config: {
+      nome_promocao: config.nome_promocao,
+      whatsapp_loja: config.whatsapp_loja ?? null,
+      instagram_loja: config.instagram_loja ?? null,
+      avaliacao_google_url: config.avaliacao_google_url ?? null,
+      horario_funcionamento: config.horario_funcionamento ?? null,
+      mensagem_cliente: config.mensagem_cliente ?? null,
+    },
+    produtos: rows.map((p) => ({
+      id: Number(p.id),
+      nome: p.nome,
+      descricao: p.descricao ?? null,
+      categoria: p.categoria,
+      preco_centavos: Number(p.preco_centavos),
+      foto: p.foto ?? null,
+      disponivel_agora: Number(p.saldo_unidades) > 0,
+    })),
+  };
+}
+
+/**
+ * Últimos 20 pedidos do cliente autenticado exclusivamente pelo token opaco.
+ * Só pedidos ligados a códigos validados por ESTE cartão (usado_por_cliente_id). NÃO usa customer_id:
+ * o WhatsApp digitado no cadastro pode ser de outra pessoa. Sempre restritos à `organization_id` do token. Nenhum dado de custo ou de outros clientes sai daqui.
+ */
+async function listarPedidosCliente(pool, token, ip) {
+  const cliente = await clientePorToken(pool, token, ip);
+  const { rows: pedidos } = await pool.query(
+    `SELECT o.id, o.numero, o.created_at AS criado_em, o.status, o.canal, o.total_centavos
+       FROM orders o
+      WHERE o.organization_id = $1
+        AND EXISTS (
+          SELECT 1
+            FROM fidelidade_codigos c
+           WHERE c.organization_id = o.organization_id
+             AND c.pedido_id = o.id
+             AND c.usado_por_cliente_id = $2
+        )
+      ORDER BY o.created_at DESC, o.id DESC
+      LIMIT 20`,
+    [cliente.organization_id, cliente.id]
+  );
+
+  if (pedidos.length === 0) return { pedidos: [] };
+
+  const ids = pedidos.map((p) => Number(p.id));
+  const { rows: itens } = await pool.query(
+    `SELECT order_id, nome_produto, quantidade, preco_unitario_centavos
+       FROM order_items
+      WHERE organization_id = $1 AND order_id = ANY($2::bigint[])
+      ORDER BY order_id ASC, id ASC`,
+    [cliente.organization_id, ids]
+  );
+
+  const itensPorPedido = new Map();
+  for (const item of itens) {
+    const orderId = Number(item.order_id);
+    if (!itensPorPedido.has(orderId)) itensPorPedido.set(orderId, []);
+    itensPorPedido.get(orderId).push({
+      nome_produto: item.nome_produto,
+      quantidade: Number(item.quantidade),
+      preco_unitario_centavos: Number(item.preco_unitario_centavos),
+    });
+  }
+
+  return {
+    pedidos: pedidos.map((p) => {
+      const id = Number(p.id);
+      return {
+        id,
+        numero: Number(p.numero),
+        criado_em: p.criado_em,
+        status: p.status,
+        canal: p.canal,
+        total_centavos: Number(p.total_centavos),
+        itens: itensPorPedido.get(id) || [],
+      };
+    }),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -184,7 +318,7 @@ async function validarCodigo(pool, token, codigoBruto, ip) {
   const codigo = String(codigoBruto || '').trim().toUpperCase();
   if (!/^[A-Z0-9]{4}$/.test(codigo)) {
     await registrarFalha(pool, chaves);
-    throw new ErroFidelidade('Código inválido. Digite os 4 caracteres anotados na sua compra.', 400);
+    throw new ErroFidelidade('O código precisa ter 4 letras ou números (sem espaços ou símbolos). Confira o que está anotado na sua compra.', 400);
   }
 
   const client = await pool.connect();
@@ -207,11 +341,11 @@ async function validarCodigo(pool, token, codigoBruto, ip) {
            FROM fidelidade_codigos WHERE organization_id = $1 AND codigo = $2`,
         [cliente.organization_id, codigo]
       );
-      let msg = 'Código não encontrado. Confira os 4 caracteres e tente de novo.';
+      let msg = 'Código não encontrado. Confira os 4 caracteres anotados na sua compra e tente de novo.';
       if (motivo[0]) {
-        if (motivo[0].usado_em) msg = 'Este código já foi usado.';
-        else if (motivo[0].cancelado_em) msg = 'Este código foi cancelado pela loja.';
-        else if (motivo[0].expirado) msg = 'Este código expirou. A validade é de 15 dias.';
+        if (motivo[0].usado_em) msg = 'Este código já foi usado e não vale mais um selo. Cada código vale uma única vez.';
+        else if (motivo[0].cancelado_em) msg = 'Este código foi cancelado pela loja. Fale com a loja se achar que é um engano.';
+        else if (motivo[0].expirado) msg = `Este código expirou. A validade é de ${config.validade_codigo_dias} dias após a compra.`;
       }
       falha = new ErroFidelidade(msg, 400);
     } else {
@@ -303,4 +437,13 @@ async function resgatar(pool, token, ip) {
   }
 }
 
-module.exports = { resolverLoja, consultarConfig, cadastrar, cartao, validarCodigo, resgatar };
+module.exports = {
+  resolverLoja,
+  consultarConfig,
+  cadastrar,
+  cartao,
+  listarCardapio,
+  listarPedidosCliente,
+  validarCodigo,
+  resgatar,
+};

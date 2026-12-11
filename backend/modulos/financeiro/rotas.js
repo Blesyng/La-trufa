@@ -2,7 +2,8 @@
 /**
  * Gastos extras (/api/financeiro/gastos): owner e manager. Dinheiro em centavos inteiros.
  *
- *  GET    /gastos?mes=AAAA-MM   lista do mês (sem mês: mês atual)
+ *  GET    /gastos?mes=AAAA-MM   lista do mês (sem mês: mês atual), cada item com `grupo`
+ *                        (ingredientes | utensilios | contas) e `subtotais` por grupo
  *  POST   /gastos               { data, descricao, categoria?, valor_centavos }
  *  PATCH  /gastos/:id           corpo parcial (PUT também aceito)
  *  DELETE /gastos/:id
@@ -11,10 +12,12 @@ const express = require('express');
 const { criarExigeLogin, exigePapel } = require('../../middlewares/auth');
 const { escopo, idDoParametro } = require('../../middlewares/tenant');
 const { responderErro, regraDeNegocio } = require('../../utils/http');
-const { diaValido, mesValido, limitesDoMes } = require('../relatorios/calculo');
+const { diaValido, mesValido, limitesDoMes, gastosVazios } = require('../relatorios/calculo');
+const { gastosDoPeriodo } = require('../relatorios/servico');
 
-const COLUNAS = "id, data::text AS data, descricao, categoria, valor_centavos, criado_por, created_at, updated_at";
+const COLUNAS = "id, data::text AS data, descricao, categoria, valor_centavos, criado_por, origem_tipo, origem_id, created_at, updated_at";
 const MAX_VALOR = 100000000000; // R$ 1 bilhão em centavos: limite de sanidade
+const MSG_DESPENSA = 'Este lançamento veio da Despensa. Para corrigir, ajuste pela Despensa.';
 
 function validar(corpo, parcial) {
   if (!corpo || typeof corpo !== 'object' || Array.isArray(corpo)) throw regraDeNegocio('Corpo inválido.');
@@ -65,8 +68,22 @@ function criarRotasFinanceiro({ pool } = {}) {
           ORDER BY data DESC, id DESC`,
         [organizationId, de, ate]
       );
-      const total = rows.reduce((s, l) => s + Number(l.valor_centavos), 0);
-      return res.status(200).json({ mes, total_centavos: total, itens: rows.map(saida) });
+      // O grupo vem do MESMO cálculo do relatório (categoria + tipo do item da Despensa).
+      const grupoPorId = new Map((await gastosDoPeriodo(pool, organizationId, de, ate)).map((g) => [g.id, g.grupo]));
+      const subtotais = gastosVazios();
+      const itens = rows.map((l) => {
+        const item = { ...saida(l), grupo: grupoPorId.get(Number(l.id)) || 'contas' };
+        subtotais[item.grupo] += item.valor_centavos;
+        return item;
+      });
+      const total = itens.reduce((s, l) => s + l.valor_centavos, 0);
+      return res.status(200).json({
+        mes,
+        total_centavos: total,
+        total_compras_insumos_centavos: subtotais.ingredientes,
+        subtotais,
+        itens,
+      });
     } catch (erro) {
       return responderErro(res, erro);
     }
@@ -93,10 +110,13 @@ function criarRotasFinanceiro({ pool } = {}) {
       const id = idDoParametro(req.params.id);
       if (id === null) return res.status(404).json({ error: 'Gasto não encontrado.' });
       const d = validar(req.body, true);
+      const atual = await pool.query('SELECT origem_tipo FROM gastos_extras WHERE organization_id = $1 AND id = $2', [organizationId, id]);
+      if (!atual.rows[0]) return res.status(404).json({ error: 'Gasto não encontrado.' });
+      if (atual.rows[0].origem_tipo !== null && atual.rows[0].origem_tipo !== undefined) return res.status(409).json({ error: MSG_DESPENSA });
       const campos = Object.keys(d);
       const sets = campos.map((c, i) => `${c} = $${i + 3}`).join(', ');
       const { rows } = await pool.query(
-        `UPDATE gastos_extras SET ${sets}, updated_at = now() WHERE organization_id = $1 AND id = $2 RETURNING ${COLUNAS}`,
+        `UPDATE gastos_extras SET ${sets}, updated_at = now() WHERE organization_id = $1 AND id = $2 AND origem_tipo IS NULL RETURNING ${COLUNAS}`,
         [organizationId, id, ...campos.map((c) => d[c])]
       );
       if (!rows[0]) return res.status(404).json({ error: 'Gasto não encontrado.' });
@@ -113,7 +133,10 @@ function criarRotasFinanceiro({ pool } = {}) {
       const { organizationId } = escopo(req);
       const id = idDoParametro(req.params.id);
       if (id === null) return res.status(404).json({ error: 'Gasto não encontrado.' });
-      const r = await pool.query('DELETE FROM gastos_extras WHERE organization_id = $1 AND id = $2', [organizationId, id]);
+      const atual = await pool.query('SELECT origem_tipo FROM gastos_extras WHERE organization_id = $1 AND id = $2', [organizationId, id]);
+      if (!atual.rows[0]) return res.status(404).json({ error: 'Gasto não encontrado.' });
+      if (atual.rows[0].origem_tipo !== null && atual.rows[0].origem_tipo !== undefined) return res.status(409).json({ error: MSG_DESPENSA });
+      const r = await pool.query('DELETE FROM gastos_extras WHERE organization_id = $1 AND id = $2 AND origem_tipo IS NULL', [organizationId, id]);
       if (r.rowCount === 0) return res.status(404).json({ error: 'Gasto não encontrado.' });
       return res.status(204).end();
     } catch (erro) {
@@ -128,6 +151,8 @@ function saida(l) {
   return {
     id: Number(l.id), data: l.data, descricao: l.descricao, categoria: l.categoria,
     valor_centavos: Number(l.valor_centavos), criado_por: l.criado_por === null ? null : Number(l.criado_por),
+    origem_tipo: l.origem_tipo ?? null,
+    origem_id: l.origem_id === null || l.origem_id === undefined ? null : Number(l.origem_id),
     created_at: l.created_at, updated_at: l.updated_at,
   };
 }

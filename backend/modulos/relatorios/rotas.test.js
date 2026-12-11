@@ -201,7 +201,7 @@ describe('relatórios, financeiro (gastos) e backup', () => {
     it('veredito com números para o front: WhatsApp ganha e preço de empate na 99', async () => {
       const r = await chamar(base, 'GET', MARCO, { cookies: dona() });
       assert.deepEqual(r.json.veredito, {
-        tipo: 'whatsapp_ganha', lucro_unidade_whatsapp_centavos: 222, lucro_unidade_99_centavos: -668,
+        tipo: 'diretas_ganha', lucro_unidade_diretas_centavos: 222, lucro_unidade_99_centavos: -668,
         diferenca_centavos: 890, preco_medio_99_centavos: 833, preco_empate_99_centavos: 2127,
       });
     });
@@ -213,7 +213,7 @@ describe('relatórios, financeiro (gastos) e backup', () => {
       assert.equal(so99.json.canais.whatsapp.pedidos, 1);
       assert.equal(so99.json.canais['99food'].pedidos, 1);
       const soW = await chamar(base, 'GET', '/api/relatorios/canais?de=2026-04-01&ate=2026-04-30', { cookies: dona() });
-      assert.equal(soW.json.veredito.tipo, 'so_whatsapp');
+      assert.equal(soW.json.veredito.tipo, 'so_diretas');
       const { pool } = banco;
       await pool.query('UPDATE cost_settings SET comissao_99_bp = 0, taxa_pagamento_99_bp = 0, cupom_99_bp = 0, taxa_fixa_99_centavos = 0, mensalidade_99_centavos = 0 WHERE organization_id = $1', [ids.orgA]);
       const ganha = await chamar(base, 'GET', MARCO, { cookies: dona() });
@@ -222,7 +222,62 @@ describe('relatórios, financeiro (gastos) e backup', () => {
       await pool.query('UPDATE cost_settings SET comissao_99_bp = 2300, taxa_pagamento_99_bp = 320, cupom_99_bp = 500, taxa_fixa_99_centavos = 100, mensalidade_99_centavos = 3100 WHERE organization_id = $1', [ids.orgA]);
       // Loja B só tem WhatsApp e nenhuma configuração: só_whatsapp; um pedido só da 99 em A (dia 12 tem os dois).
       const soB = await chamar(base, 'GET', MARCO, { cookies: cookieDe(ids.donoB) });
-      assert.equal(soB.json.veredito.tipo, 'so_whatsapp');
+      assert.equal(soB.json.veredito.tipo, 'so_diretas');
+    });
+  });
+
+  describe('canal Balcão e "a 99 compensa?" contra vendas diretas', () => {
+    const MAIO = '/api/relatorios/canais?de=2026-05-01&ate=2026-05-31';
+    before(async () => {
+      const o = ids.orgA;
+      const ninho = (qtd, preco) => ({ nome: 'Ninho', qtd, preco, custo: 137 });
+      const oreo = (qtd, preco) => ({ nome: 'Oreo', qtd, preco, custo: 150 });
+      await pedido(o, { canal: 'balcao', quando: '2026-05-10T12:00:00-03:00', itens: [ninho(2, 600)], pagamentos: [{ forma: 'cartao', valor: 1200 }] });
+      await pedido(o, { canal: 'loja', quando: '2026-05-11T12:00:00-03:00', itens: [oreo(1, 700)], pagamentos: [{ forma: 'pix', valor: 700 }] });
+      await pedido(o, { canal: 'whatsapp', quando: '2026-05-12T12:00:00-03:00', itens: [ninho(1, 600)], pagamentos: [{ forma: 'pix', valor: 600 }] });
+      await pedido(o, { canal: '99food', quando: '2026-05-13T12:00:00-03:00', itens: [ninho(2, 800)] });
+    });
+
+    it('Balcão (balcao + loja) é canal próprio: sem entrega própria e sem taxa da 99, cartão como nas vendas diretas', async () => {
+      const r = await chamar(base, 'GET', MAIO, { cookies: dona() });
+      const b = r.json.canais.balcao;
+      assert.equal(b.pedidos, 2);
+      assert.equal(b.unidades, 3);
+      assert.equal(b.faturamento_centavos, 1200 + 700);
+      assert.equal(b.custo_producao_centavos, 274 + 150);
+      assert.equal(b.taxa_cartao_centavos, 36); // 3% de R$ 12,00 pago no cartão; o Pix da loja não paga taxa
+      assert.equal(b.entrega_propria_centavos, 0);
+      assert.equal(b.taxas_99_centavos, 0);
+      assert.equal(b.mensalidade_99_centavos, 0);
+      assert.equal(b.lucro_liquido_centavos, 1900 - 424 - 36); // 1440
+      assert.equal(b.lucro_por_unidade_centavos, 480);
+      // O WhatsApp do mesmo mês continua pagando a entrega própria (R$ 5,00): 600 - 137 - 500 = -37.
+      const w = r.json.canais.whatsapp;
+      assert.equal(w.entrega_propria_centavos, 500);
+      assert.equal(w.lucro_liquido_centavos, -37);
+      assert.equal(r.json.canais.outros, undefined);
+    });
+
+    it('veredito compara a 99Food com WhatsApp + Balcão juntos', async () => {
+      const r = await chamar(base, 'GET', MAIO, { cookies: dona() });
+      // 99Food: 2 un. a R$ 8,00 = 1600; custo 274; taxas 368+51+80+100 = 599; mensalidade 3100 => -2373 (-1187 por un.).
+      const n = r.json.canais['99food'];
+      assert.equal(n.taxas_99_centavos, 599);
+      assert.equal(n.lucro_liquido_centavos, 1600 - 274 - 599 - 3100);
+      assert.equal(n.lucro_por_unidade_centavos, -1187);
+      // Diretas: (1440 + -37) = 1403 em 4 un. = 350,75 => 351 por un.
+      assert.equal(r.json.veredito.tipo, 'diretas_ganha');
+      assert.equal(r.json.veredito.lucro_unidade_diretas_centavos, 351);
+      assert.equal(r.json.veredito.lucro_unidade_99_centavos, -1187);
+      assert.equal(r.json.veredito.diferenca_centavos, 351 + 1187);
+      // Empate: (351 + custo médio 137 + fixa 50 + mensalidade 1550) = 2088 / (1 - 31,2%) = 3034,88 => 3035.
+      assert.equal(r.json.veredito.preco_empate_99_centavos, 3035);
+    });
+
+    it('só Balcão no período já é "só vendas diretas"', async () => {
+      const r = await chamar(base, 'GET', '/api/relatorios/canais?de=2026-05-10&ate=2026-05-11', { cookies: dona() });
+      assert.equal(r.json.veredito.tipo, 'so_diretas');
+      assert.equal(r.json.veredito.lucro_unidade_diretas_centavos, 480);
     });
   });
 
@@ -294,6 +349,56 @@ describe('relatórios, financeiro (gastos) e backup', () => {
       }
     });
 
+    it('encomendas de hoje e amanhã: não canceladas nem entregues, no fuso de São Paulo, com cliente, horário e itens', async () => {
+      const { pool } = banco;
+      const cli = await pool.query("INSERT INTO customers (organization_id, nome) VALUES ($1, 'Maria Souza') RETURNING id", [ids.orgA]);
+      const agendar = async (id, entrega, cliente = null) => {
+        await pool.query('UPDATE orders SET entrega_em = $2::timestamptz, customer_id = $3 WHERE id = $1', [id, entrega, cliente]);
+        return id;
+      };
+      const o = ids.orgA;
+      const ninho = (qtd) => ({ nome: 'Ninho', qtd, preco: 600, custo: 137 });
+      const oreo = (qtd) => ({ nome: 'Oreo', qtd, preco: 700, custo: 150 });
+      // Hoje = 10/12 em São Paulo. 23:30 de São Paulo de 11/12 já é 02:30 UTC do dia 12: ainda é "amanhã" aqui.
+      await agendar(await pedido(o, { canal: 'whatsapp', status: 'recebido', quando: '2026-12-01T12:00:00-03:00', itens: [ninho(3), oreo(2)] }), '2026-12-10T14:30:00-03:00', cli.rows[0].id);
+      await agendar(await pedido(o, { canal: 'whatsapp', status: 'em_producao', quando: '2026-12-01T12:00:00-03:00', itens: [oreo(1)] }), '2026-12-11T09:00:00-03:00');
+      await agendar(await pedido(o, { canal: 'whatsapp', status: 'recebido', quando: '2026-12-01T12:00:00-03:00', itens: [ninho(1)] }), '2026-12-11T23:30:00-03:00');
+      // Fora: entregue, cancelado, depois de amanhã, ontem (23:30 SP = 02:30 UTC de hoje) e sem data.
+      await agendar(await pedido(o, { canal: 'whatsapp', status: 'entregue', quando: '2026-12-01T12:00:00-03:00', itens: [ninho(1)] }), '2026-12-10T10:00:00-03:00');
+      await agendar(await pedido(o, { canal: 'whatsapp', status: 'cancelado', quando: '2026-12-01T12:00:00-03:00', itens: [ninho(1)] }), '2026-12-10T11:00:00-03:00');
+      await agendar(await pedido(o, { canal: 'whatsapp', status: 'recebido', quando: '2026-12-01T12:00:00-03:00', itens: [ninho(1)] }), '2026-12-12T08:00:00-03:00');
+      await agendar(await pedido(o, { canal: 'whatsapp', status: 'recebido', quando: '2026-12-01T12:00:00-03:00', itens: [ninho(1)] }), '2026-12-09T23:30:00-03:00');
+      await pedido(o, { canal: 'balcao', status: 'recebido', quando: '2026-12-10T08:00:00-03:00', itens: [ninho(1)] });
+      await agendar(await pedido(ids.orgB, { canal: 'whatsapp', status: 'recebido', quando: '2026-12-01T12:00:00-03:00', itens: [ninho(1)] }), '2026-12-10T16:00:00-03:00');
+
+      const r = await inicio(dona(), '?dia=2026-12-10');
+      assert.equal(r.status, 200, r.texto);
+      assert.equal(r.json.encomendas.total, 3);
+      assert.deepEqual(r.json.encomendas.itens.map((e) => [e.quando, e.dia, e.hora, e.cliente, e.resumo]), [
+        ['hoje', '2026-12-10', '14:30', 'Maria Souza', '3x Ninho, 2x Oreo'],
+        ['amanha', '2026-12-11', '09:00', 'Cliente sem nome', '1x Oreo'],
+        ['amanha', '2026-12-11', '23:30', 'Cliente sem nome', '1x Ninho'],
+      ]);
+      // Atendente vê as encomendas (sem valores em nenhum campo); outra loja só vê a própria.
+      const staff = await inicio(cookieDe(ids.staffA), '?dia=2026-12-10');
+      assert.equal(staff.json.encomendas.total, 3);
+      assert.equal(JSON.stringify(staff.json.encomendas).includes('centavos'), false);
+      const b = await inicio(cookieDe(ids.donoB), '?dia=2026-12-10');
+      assert.equal(b.json.encomendas.total, 1);
+      assert.equal(JSON.stringify(b.json.encomendas).includes('Maria'), false);
+    });
+
+    it('lista de encomendas mostra no máximo 5, mas conta todas', async () => {
+      const { pool } = banco;
+      for (let k = 0; k < 4; k += 1) {
+        const id = await pedido(ids.orgA, { canal: 'whatsapp', status: 'recebido', quando: '2026-12-01T12:00:00-03:00', itens: [{ nome: 'Ninho', qtd: 1, preco: 600, custo: 137 }] });
+        await pool.query("UPDATE orders SET entrega_em = '2026-12-10T18:00:00-03:00' WHERE id = $1", [id]);
+      }
+      const r = await inicio(dona(), '?dia=2026-12-10');
+      assert.equal(r.json.encomendas.total, 7);
+      assert.equal(r.json.encomendas.itens.length, 5);
+    });
+
     it('sem dia usa hoje; dia inválido dá 400; outra loja não vê os números da A', async () => {
       assert.equal((await inicio(dona(), '')).status, 200);
       assert.equal((await inicio(dona(), '?dia=ontem')).status, 400);
@@ -355,12 +460,129 @@ describe('relatórios, financeiro (gastos) e backup', () => {
       assert.equal(mar.custo_producao_centavos, 1259);
       assert.equal(mar.taxas_centavos, 780 + 200 + 36 + 1500 + 3100);
       assert.equal(mar.gastos_extras_centavos, 5000);
+      assert.equal(mar.compras_insumos_centavos, 0);
+      assert.equal('gastos_insumos_centavos' in mar, false);
+      assert.equal('gastos_outros_centavos' in mar, false);
       assert.equal(mar.custos_centavos, 1259 + 5616 + 5000);
       assert.equal(mar.lucro_centavos, 6200 - 11875);
       const fev = r.json.serie[1];
       assert.equal(fev.gastos_extras_centavos, 1000);
+      assert.equal(fev.compras_insumos_centavos, 0);
       assert.equal(fev.faturamento_centavos, 0);
       assert.equal(fev.taxas_centavos, 3100);
+    });
+
+    it('financeiro: compra de ingrediente/embalagem fica fora do lucro (compras_insumos_centavos), utensílio entra, na série e no resumo, isolando lojas', async () => {
+      // Compra registrada pela despensa (utensílio -> categoria Utensílios, 4500 centavos) em 2026-04.
+      const compra = await chamar(base, 'POST', '/api/insumos', {
+        cookies: dona(),
+        corpo: {
+          nome: 'Balança digital',
+          tipo: 'utensilio',
+          embalagem: { quantidade: '1', unidade: 'un' },
+          preco: '45,00',
+          registrar_financeiro: true,
+          data_compra: '2026-04-05',
+        },
+      });
+      assert.equal(compra.status, 201, compra.texto);
+
+      // Gastos variados em 2026-04 na loja A:
+      // Compras de insumo (fora do lucro): 1200 + 800 + 550 = 2550
+      // Entram no lucro: utensílios 4500 + 350 + 100 = 4950, Aluguel 2500 = 7450
+      for (const item of [
+        { data: '2026-04-06', descricao: 'Açúcar', categoria: 'Insumos', valor_centavos: 1200 },
+        { data: '2026-04-07', descricao: 'Cacau', categoria: 'Ingredientes', valor_centavos: 800 },
+        { data: '2026-04-08', descricao: 'Fitas', categoria: 'Embalagem', valor_centavos: 550 },
+        { data: '2026-04-09', descricao: 'Colher', categoria: 'utensilios', valor_centavos: 350 },
+        { data: '2026-04-10', descricao: 'Espátula', categoria: 'UTENSÍLIOS', valor_centavos: 100 },
+        { data: '2026-04-11', descricao: 'Aluguel abril', categoria: 'Aluguel', valor_centavos: 2500 },
+      ]) {
+        const res = await g('POST', '', item);
+        assert.equal(res.status, 201, res.texto);
+      }
+
+      // Gasto na loja B no mesmo mês não pode interferir na loja A.
+      const gastoB = await g(
+        'POST',
+        '',
+        { data: '2026-04-10', descricao: 'Compra loja B', categoria: 'Insumos', valor_centavos: 99900 },
+        cookieDe(ids.donoB)
+      );
+      assert.equal(gastoB.status, 201);
+
+      const relA = await chamar(base, 'GET', '/api/relatorios/financeiro?mes=2026-04&meses=3', { cookies: dona() });
+      assert.equal(relA.status, 200, relA.texto);
+      assert.deepEqual(relA.json.serie.map((s) => s.mes), ['2026-02', '2026-03', '2026-04']);
+
+      const abr = relA.json.resumo;
+      assert.equal(abr.mes, '2026-04');
+      assert.equal(abr.gastos_extras_centavos, 7450);
+      assert.equal(abr.compras_insumos_centavos, 2550);
+      assert.equal(abr.custos_centavos, abr.custo_producao_centavos + abr.taxas_centavos + 7450);
+
+      // Conferir que meses anteriores da série também expõem o breakdown exato.
+      const mar = relA.json.serie[1];
+      assert.equal(mar.gastos_extras_centavos, 5000);
+      assert.equal(mar.compras_insumos_centavos, 0);
+      assert.equal('gastos_insumos_centavos' in mar, false);
+      assert.equal('gastos_outros_centavos' in mar, false);
+
+      // Loja B enxerga apenas os próprios gastos.
+      const relB = await chamar(base, 'GET', '/api/relatorios/financeiro?mes=2026-04&meses=1', { cookies: cookieDe(ids.donoB) });
+      assert.equal(relB.status, 200);
+      assert.equal(relB.json.resumo.gastos_extras_centavos, 0);
+      assert.equal(relB.json.resumo.compras_insumos_centavos, 99900);
+    });
+
+    it('financeiro: compra de ingrediente não conta duas vezes (faturamento 10000, CMV 3000, ingrediente 2000, utensílio 500, outro 300 => lucro 6200)', async () => {
+      await pedido(ids.orgA, { canal: 'whatsapp', quando: '2026-10-10T12:00:00-03:00', itens: [{ nome: 'Oreo', qtd: 10, preco: 1000, custo: 300 }], pagamentos: [{ forma: 'pix', valor: 10000 }] });
+      for (const item of [
+        { data: '2026-10-02', descricao: 'Cacau', categoria: 'Ingredientes', valor_centavos: 2000 },
+        { data: '2026-10-03', descricao: 'Espátula', categoria: 'Utensílios', valor_centavos: 500 },
+        { data: '2026-10-04', descricao: 'Gás', categoria: 'outros', valor_centavos: 300 },
+      ]) assert.equal((await g('POST', '', item)).status, 201);
+      const r = await chamar(base, 'GET', '/api/relatorios/financeiro?mes=2026-10&meses=1', { cookies: dona() });
+      const m = r.json.resumo;
+      assert.equal(m.faturamento_centavos, 10000);
+      assert.equal(m.custo_producao_centavos, 3000);
+      // taxas da config de teste (entrega própria + mensalidade 99) existem à parte; o resto é a regra nova.
+      assert.equal(m.gastos_extras_centavos, 800);
+      assert.equal(m.compras_insumos_centavos, 2000);
+      assert.equal(m.custos_centavos, 3000 + m.taxas_centavos + 800);
+      assert.equal(m.lucro_centavos + m.taxas_centavos, 6200);
+    });
+
+    it('lucro do mês é UM número só: Início = Financeiro (utensílios e contas descontam; ingredientes não)', async () => {
+      // Out/2026 (pedido e gastos do teste anterior): faturamento 10000, produção 3000, entrega 500 + mensalidade 99 3100,
+      // utensílio 500 + conta 300 = 800 (ingrediente 2000 só informa). Lucro = 10000 - 3000 - 3600 - 800 = 2600.
+      const fin = await chamar(base, 'GET', '/api/relatorios/financeiro?mes=2026-10&meses=1', { cookies: dona() });
+      const ini = await chamar(base, 'GET', '/api/relatorios/inicio?dia=2026-10-20', { cookies: dona() });
+      assert.equal(fin.json.resumo.lucro_centavos, 2600);
+      assert.equal(ini.json.lucro_liquido_mes_centavos, 2600);
+      assert.equal(ini.json.lucro_liquido_mes_centavos, fin.json.resumo.lucro_centavos);
+      // Lucro por hora usa o mesmo lucro (sem receita nas Oreo: sem horas => null).
+      assert.equal(ini.json.lucro_por_hora_centavos, null);
+      assert.equal(fin.json.resumo.utensilios_centavos, 500);
+      assert.equal(fin.json.resumo.contas_centavos, 300);
+      assert.equal(fin.json.resumo.compras_insumos_centavos, 2000);
+    });
+
+    it('utensílio comprado na Despensa desconta mesmo com outra categoria; ingrediente da Despensa não', async () => {
+      const { pool } = banco;
+      const ut = await pool.query("INSERT INTO ingredients (organization_id, nome, unidade_base, tamanho_embalagem_base, preco_embalagem_centavos, tipo) VALUES ($1, 'Forma', 'un', 1, 4000, 'utensilio') RETURNING id", [ids.orgA]);
+      const ing = await pool.query("INSERT INTO ingredients (organization_id, nome, unidade_base, tamanho_embalagem_base, preco_embalagem_centavos, tipo) VALUES ($1, 'Cacau', 'g', 1000, 4000, 'ingrediente') RETURNING id", [ids.orgA]);
+      for (const [descricao, categoria, valor, origem] of [['Forma (Despensa)', 'Insumos', 4000, ut.rows[0].id], ['Cacau (Despensa)', 'Outros', 3000, ing.rows[0].id]]) {
+        await pool.query(
+          "INSERT INTO gastos_extras (organization_id, data, descricao, categoria, valor_centavos, origem_tipo, origem_id) VALUES ($1, '2026-09-05', $2, $3, $4, 'insumo', $5)",
+          [ids.orgA, descricao, categoria, valor, origem]
+        );
+      }
+      const lista = await chamar(base, 'GET', '/api/financeiro/gastos?mes=2026-09', { cookies: dona() });
+      assert.deepEqual(lista.json.subtotais, { ingredientes: 3000, utensilios: 4000, contas: 0 });
+      const fin = await chamar(base, 'GET', '/api/relatorios/financeiro?mes=2026-09&meses=1', { cookies: dona() });
+      assert.equal(fin.json.resumo.gastos_extras_centavos, 4000);
+      assert.equal(fin.json.resumo.compras_insumos_centavos, 3000);
     });
 
     it('financeiro valida mês e quantidade, e exige gestão', async () => {
@@ -380,8 +602,8 @@ describe('relatórios, financeiro (gastos) e backup', () => {
         'fidelidade_clientes', 'fidelidade_codigos', 'gastos_extras', 'configuracao_custos']) {
         assert.ok(Array.isArray(r.json.dados[chave]), chave);
       }
-      assert.equal(r.json.dados.pedidos.length, 8);
-      assert.equal(r.json.dados.clientes.length, 1);
+      assert.equal(r.json.dados.pedidos.length, 25);
+      assert.equal(r.json.dados.clientes.length, 2);
       assert.equal(r.json.dados.clientes[0].nome, 'Cliente da A');
       assert.equal(r.json.dados.fidelidade_clientes.length, 1);
       assert.equal('token_hash' in r.json.dados.fidelidade_clientes[0], false);

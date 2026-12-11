@@ -75,7 +75,7 @@ describe('Sabores (lista de produtos)', () => {
     expect(within(bom).getByText('lucro R$ 4,51')).toBeInTheDocument();
     expect(within(bom).getByText('lucro R$ 4,79')).toBeInTheDocument();
     const mau = screen.getByRole('link', { name: 'Abrir ficha de Dindin de Oreo' });
-    expect(within(mau).getByText('⚠️ lucro -R$ 0,22')).toBeInTheDocument();
+    expect(within(mau).getByText('lucro -R$ 0,22')).toBeInTheDocument();
   });
 
   it('a busca filtra pelo nome e há atalho para Novo sabor', async () => {
@@ -87,6 +87,26 @@ describe('Sabores (lista de produtos)', () => {
     fireEvent.change(screen.getByLabelText('Buscar sabor'), { target: { value: 'morango' } });
     expect(screen.queryByRole('link', { name: 'Abrir ficha de Dindin de Ninho' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Abrir ficha de Dindin de Morango' })).toBeInTheDocument();
+  });
+
+  it('mostra badge de estoque no freezer e destaca alerta quando está abaixo ou igual ao mínimo', async () => {
+    const baixo = { ...PRODUTO, id: 10, nome: 'Dindin de Paçoca', saldo_unidades: 3, estoque_minimo: 5 };
+    const semMinimo = { ...PRODUTO, id: 11, nome: 'Dindin de Uva', saldo_unidades: 0, estoque_minimo: 0 };
+    abrir('/sabores', {
+      'GET /produtos': { status: 200, corpo: { items: [PRODUTO, baixo, semMinimo], total: 3, page: 1, limit: 100 } },
+    });
+
+    const normal = await screen.findByRole('link', { name: 'Abrir ficha de Dindin de Ninho' });
+    expect(within(normal).getByText('12 no freezer')).toBeInTheDocument();
+    expect(within(normal).queryByText(/repor/i)).not.toBeInTheDocument();
+
+    const alertaCard = screen.getByRole('link', { name: 'Abrir ficha de Dindin de Paçoca' });
+    expect(within(alertaCard).getByText('3 no freezer')).toBeInTheDocument();
+    expect(within(alertaCard).getByText(/repor/i)).toBeInTheDocument();
+
+    const zeroSemMinimo = screen.getByRole('link', { name: 'Abrir ficha de Dindin de Uva' });
+    expect(within(zeroSemMinimo).getByText('0 no freezer')).toBeInTheDocument();
+    expect(within(zeroSemMinimo).queryByText(/repor/i)).not.toBeInTheDocument();
   });
 });
 
@@ -218,5 +238,96 @@ describe('Ficha do produto', () => {
     await screen.findByLabelText('Seu preço no WhatsApp');
     expect(screen.queryByRole('button', { name: 'Salvar sabor' })).not.toBeInTheDocument();
     expect(screen.getByLabelText('Seu preço no WhatsApp')).toBeDisabled();
+  });
+
+  it('trocar de receita atualiza o nome automaticamente até o usuário editar manualmente', async () => {
+    const receitaMorango = { ...RECEITA, id: 2, nome: 'Dindin de Morango' };
+    abrir('/sabores/novo', {
+      ...roteiro,
+      'GET /receitas': { status: 200, corpo: { items: [RECEITA, receitaMorango], total: 2, page: 1, limit: 100 } },
+      'GET /receitas/2': { status: 200, corpo: receitaMorango },
+    });
+    const seletor = await screen.findByLabelText('Receita');
+    const campoNome = screen.getByLabelText('Nome do sabor');
+
+    fireEvent.change(seletor, { target: { value: '1' } });
+    await waitFor(() => expect(campoNome).toHaveValue('Dindin de Ninho'));
+
+    fireEvent.change(seletor, { target: { value: '2' } });
+    await waitFor(() => expect(campoNome).toHaveValue('Dindin de Morango'));
+
+    fireEvent.change(campoNome, { target: { value: 'Dindin Gourmet de Morango' } });
+    fireEvent.change(seletor, { target: { value: '1' } });
+    await waitFor(() => expect(seletor).toHaveValue('1'));
+    expect(campoNome).toHaveValue('Dindin Gourmet de Morango');
+  });
+
+  it('autocomplete de sabor mostra chips rápidos quando vazio e filtra sem acento ao digitar', async () => {
+    abrir('/sabores/novo', roteiro);
+    const campoNome = await screen.findByLabelText('Nome do sabor');
+    const regiaoChips = screen.getByRole('region', { name: 'Sugestões rápidas de sabor' });
+    expect(within(regiaoChips).getByRole('button', { name: 'Dindin de Ninho' })).toBeInTheDocument();
+
+    fireEvent.change(campoNome, { target: { value: 'maracuja' } });
+    const lista = screen.getByRole('listbox', { name: 'Sugestões de sabor' });
+    fireEvent.click(within(lista).getByRole('option', { name: /Maracujá/ }));
+    expect(campoNome).toHaveValue('Maracujá');
+  });
+
+  it('assistente IA preenche nome, receita vinculada e preços do WhatsApp e da 99Food', async () => {
+    const registro = abrir('/sabores/novo', {
+      ...roteiro,
+      'POST /ia/preencher': {
+        status: 200,
+        corpo: {
+          modo: 'local',
+          aviso: null,
+          tipo: 'sabor',
+          sugestao: {
+            nome: 'Dindin de Ninho Gourmet',
+            categoria: 'Dindins — Especiais',
+            preco_whatsapp_centavos: 800,
+            preco_99_centavos: 1100,
+            descricao: null,
+            receita_id: 1,
+            receita_nome: 'Dindin de Ninho',
+          },
+        },
+      },
+    });
+    await screen.findByLabelText('Nome do sabor');
+    fireEvent.click(screen.getByRole('button', { name: 'Preencher com IA' }));
+    fireEvent.change(screen.getByLabelText('Descreva o sabor para venda'), {
+      target: { value: 'Dindin de Ninho Gourmet R$ 8,00 no WhatsApp e R$ 11,00 na 99' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Preencher campos' }));
+
+    await waitFor(() => expect(screen.getByLabelText('Nome do sabor')).toHaveValue('Dindin de Ninho Gourmet'));
+    expect(screen.getByLabelText('Receita')).toHaveValue('1');
+    expect(screen.getByLabelText('Seu preço no WhatsApp')).toHaveValue('8,00');
+    expect(screen.getByLabelText('Seu preço na 99')).toHaveValue('11,00');
+    expect(ultimaChamadaDe(registro, 'POST', '/ia/preencher')?.corpo).toEqual({
+      tipo: 'sabor',
+      texto: 'Dindin de Ninho Gourmet R$ 8,00 no WhatsApp e R$ 11,00 na 99',
+    });
+  });
+
+  it('mostra o saldo no freezer e envia estoque_minimo quando preenchido', async () => {
+    const registro = abrir('/sabores/7', {
+      ...roteiro,
+      'PATCH /produtos/7': { status: 200, corpo: { ...PRODUTO, estoque_minimo: 15 } },
+    });
+    expect(await screen.findByText('12 unidades no freezer')).toBeInTheDocument();
+    const campoMinimo = screen.getByLabelText('Estoque mínimo no freezer');
+    expect(campoMinimo).toHaveValue('5');
+
+    fireEvent.change(campoMinimo, { target: { value: '15' } });
+    expect(screen.getByText('Abaixo do mínimo (15)')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar sabor' }));
+    await waitFor(() => expect(ultimaChamadaDe(registro, 'PATCH', '/produtos/7')).toBeDefined());
+    expect(ultimaChamadaDe(registro, 'PATCH', '/produtos/7')?.corpo).toMatchObject({
+      estoque_minimo: 15,
+    });
   });
 });

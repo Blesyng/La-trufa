@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link2 } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { CartaoMarca } from '../../../componentes/marca';
 import { mensagemDeErro } from '../../../utils/apiError';
-import { gerarLinkAcesso, lerLead, listarLeads, type Lead, type LeadDetalhe } from '../api';
-import { dataCurta, dataHora, dinheiro, exibirWhatsapp, nomeCanal } from '../formatacao';
+import { gerarLinkAcesso, lerConfigPainel, lerLead, listarLeads, type Lead, type LeadDetalhe } from '../api';
+import { dataCurta, dataHora, dinheiro, exibirWhatsapp, mensagemWhatsappCliente, nomeCanal } from '../formatacao';
 import AjusteSelos from './AjusteSelos';
 import { BotaoWhats, Estado, classeCampo } from './ui';
 import { useCarga } from './useCarga';
@@ -59,16 +60,51 @@ function Detalhe({ lead, aoMudar }: { lead: Lead; aoMudar: () => void }) {
   );
 }
 
-export default function Clientes({ aoMudar }: { aoMudar: () => void }) {
+interface ClientesProps {
+  aoMudar: () => void;
+  selosNecessarios?: number;
+  descricaoPremio?: string;
+}
+
+const SELOS_PADRAO = 10;
+const PREMIO_PADRAO = '1 Dindin Gourmet Grátis';
+
+export default function Clientes({ aoMudar, selosNecessarios, descricaoPremio }: ClientesProps) {
   const { dados, erro, carregando, recarregar } = useCarga(listarLeads);
   const [busca, setBusca] = useState('');
   const [aberto, setAberto] = useState<number | null>(null);
+  const [config, setConfig] = useState<{ selosNecessarios: number; descricaoPremio: string } | null>(null);
+
+  useEffect(() => {
+    if (selosNecessarios !== undefined && descricaoPremio !== undefined) return;
+    let vivo = true;
+    lerConfigPainel()
+      .then((c) => {
+        if (vivo) {
+          setConfig({
+            selosNecessarios: c.selos_necessarios,
+            descricaoPremio: c.descricao_premio,
+          });
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      vivo = false;
+    };
+  }, [selosNecessarios, descricaoPremio]);
+
+  const metaSelos = selosNecessarios ?? config?.selosNecessarios ?? SELOS_PADRAO;
+  const premioTexto = descricaoPremio ?? config?.descricaoPremio ?? PREMIO_PADRAO;
 
   const termo = busca.trim().toLowerCase();
   const lista = (dados ?? []).filter((l) => !termo || l.nome.toLowerCase().includes(termo) || l.whatsapp.includes(termo.replace(/\D/g, '') || '§'));
 
   return (
     <div className="space-y-3">
+      <p className="text-sm text-text-muted">
+        Aqui você vê e ajusta os selos de quem participa do cartão. O cadastro completo fica em{' '}
+        <Link to="/clientes" className="font-bold text-titulo underline">Clientes</Link>.
+      </p>
       <label className="block">
         <span className="sr-only">Buscar cliente</span>
         <input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar por nome ou WhatsApp" className={classeCampo} />
@@ -91,7 +127,16 @@ export default function Clientes({ aoMudar }: { aoMudar: () => void }) {
                   <div><dt className="text-text-muted">Sabor favorito</dt><dd className="font-bold">{l.sabor_favorito ?? '—'}</dd></div>
                 </dl>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <BotaoWhats whatsapp={l.whatsapp} texto={`Oi, ${l.nome.split(' ')[0]}! `} />
+                  <BotaoWhats
+                    whatsapp={l.whatsapp}
+                    texto={mensagemWhatsappCliente({
+                      nome: l.nome,
+                      selosAtuais: l.selos_atuais,
+                      selosNecessarios: metaSelos,
+                      saborFavorito: l.sabor_favorito,
+                      descricaoPremio: premioTexto,
+                    })}
+                  />
                   <button
                     type="button"
                     aria-expanded={aberto === l.id}

@@ -1,15 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Download, LogOut, Share, Smartphone } from 'lucide-react';
+import { Download, Share, Smartphone } from 'lucide-react';
 import { BotaoPilula, CampoPilula, CartaoMarca, TituloMarca } from '../../componentes/marca';
 import { useToast } from '../../context/ToastContextValue';
 import { api } from '../../services/apiClient';
 import { mensagemDeErro } from '../../utils/apiError';
-import { useCasca } from '../casca/contextos';
-import { encerrarSessao } from '../casca/sessao';
+import Impressora from './Impressora';
 import { UNIDADES, converter, lerNumero, numeroParaExibir } from './conversor';
 
-// Ferramentas: instalar o app (PWA), conversor de unidades, backup em JSON, tema e sair.
+// Ferramentas: instalar o app (PWA), impressora, conversor de unidades e backup em JSON.
+// Tema e Sair ficam só em Minha conta.
 
 interface EventoInstalacao extends Event {
   prompt: () => Promise<void>;
@@ -20,12 +19,6 @@ const ehIphone = () => /iphone|ipad|ipod/i.test(navigator.userAgent);
 const jaInstalado = () =>
   window.matchMedia?.('(display-mode: standalone)').matches === true ||
   (navigator as Navigator & { standalone?: boolean }).standalone === true;
-
-const TEMAS = [
-  { valor: 'light', rotulo: 'Claro' },
-  { valor: 'dark', rotulo: 'Escuro' },
-  { valor: 'contrast', rotulo: 'Alto contraste' },
-] as const;
 
 function baixarJson(nome: string, dados: unknown) {
   const blob = new Blob([JSON.stringify(dados, null, 2)], { type: 'application/json' });
@@ -47,10 +40,9 @@ const Ferramentas: React.FC = () => {
         <p className="text-sm text-text-muted">Pequenos ajudantes para o dia a dia.</p>
       </header>
       <InstalarApp />
+      <Impressora />
       <Conversor />
       <Backup />
-      <Tema />
-      <Sair />
     </div>
   );
 };
@@ -178,37 +170,6 @@ const Backup: React.FC = () => {
         Baixar backup (JSON)
       </BotaoPilula>
     </CartaoMarca>
-  );
-};
-
-const Tema: React.FC = () => {
-  const { tema } = useCasca();
-  return (
-    <CartaoMarca aria-labelledby="ferr-tema" className="space-y-3">
-      <TituloMarca como="h2" tamanho="md" id="ferr-tema">Tema</TituloMarca>
-      <div role="group" aria-label="Escolha o tema" className="grid grid-cols-3 gap-2">
-        {TEMAS.map((o) => {
-          const ativo = tema.theme === o.valor;
-          return (
-            <button key={o.valor} type="button" aria-pressed={ativo} onClick={() => tema.setTheme(o.valor)}
-              className={`min-h-12 rounded-pilula border-2 px-2 text-sm font-bold ${ativo ? 'border-vinho bg-vinho text-white' : 'border-coral-claro bg-surface text-titulo'}`}>
-              {o.rotulo}
-            </button>
-          );
-        })}
-      </div>
-    </CartaoMarca>
-  );
-};
-
-const Sair: React.FC = () => {
-  const navigate = useNavigate();
-  const sair = async () => {
-    await encerrarSessao();
-    navigate('/entrar', { replace: true });
-  };
-  return (
-    <BotaoPilula variante="secundaria" seta={false} icone={<LogOut size={20} aria-hidden="true" />} onClick={() => void sair()}>Sair</BotaoPilula>
   );
 };
 

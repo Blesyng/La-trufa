@@ -30,6 +30,10 @@ const CAMPOS_MOVIMENTO = [
 ].sort();
 
 const CAMPOS_SALDO = ['abaixo_do_minimo', 'estoque_minimo_base', 'id', 'nome', 'saldo_base', 'unidade_base'].sort();
+const CAMPOS_PRODUTO_PRONTO = [
+  'categoria', 'estoque_baixo', 'estoque_minimo', 'foto', 'id', 'nome',
+  'preco_99food_centavos', 'preco_centavos', 'recipe_id', 'saldo_unidades',
+].sort();
 
 function cookieDe(id) {
   return { ladoces_access: emitirAccess({ id }) };
@@ -51,14 +55,52 @@ function configurar(cookies, corpo) {
   return chamar(base, 'PUT', '/api/estoque/configuracao', { cookies, corpo });
 }
 
-async function criarInsumo(org, { nome, unidade = 'g', tamanho = 1000, minimo = 0 }) {
+function produtosProntos(cookies) {
+  return chamar(base, 'GET', '/api/estoque/produtos', { cookies });
+}
+
+function movimentarProduto(cookies, corpo) {
+  return chamar(base, 'POST', '/api/estoque/produtos/movimentos', { cookies, corpo });
+}
+
+function atualizarMinimo(cookies, id, corpo) {
+  return chamar(base, 'PATCH', `/api/estoque/produtos/${id}/minimo`, { cookies, corpo });
+}
+
+async function criarInsumo(org, { nome, unidade = 'g', tamanho = 1000, minimo = 0, preco = 1000, tipo = 'ingrediente' }) {
   const { rows } = await banco.pool.query(
     `INSERT INTO ingredients
-       (organization_id, nome, unidade_base, tamanho_embalagem_base, preco_embalagem_centavos, estoque_minimo_base)
-     VALUES ($1, $2, $3, $4, 1000, $5) RETURNING id`,
-    [org, nome, unidade, tamanho, minimo]
+       (organization_id, nome, tipo, unidade_base, tamanho_embalagem_base, preco_embalagem_centavos, estoque_minimo_base)
+     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+    [org, nome, tipo, unidade, tamanho, preco, minimo]
   );
   return Number(rows[0].id);
+}
+
+async function criarProdutoBanco(org, { nome, receitaId = null, precoCentavos = 600, estoqueMinimo = 0 }) {
+  const { rows } = await banco.pool.query(
+    `INSERT INTO products (organization_id, nome, receita_id, preco_centavos, estoque_minimo)
+     VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+    [org, nome, receitaId, precoCentavos, estoqueMinimo]
+  );
+  return Number(rows[0].id);
+}
+
+async function criarReceitaBanco(org, { nome, rendimento = '10', itens = [] }) {
+  const { rows } = await banco.pool.query(
+    `INSERT INTO recipes (organization_id, nome, rendimento_unidades, categoria)
+     VALUES ($1, $2, $3, 'Dindin Gourmet') RETURNING id`,
+    [org, nome, rendimento]
+  );
+  const receitaId = Number(rows[0].id);
+  for (const it of itens) {
+    await banco.pool.query(
+      `INSERT INTO recipe_items (organization_id, recipe_id, ingredient_id, quantidade, unidade, perda_percentual)
+       VALUES ($1, $2, $3, $4, $5, '0')`,
+      [org, receitaId, it.ingredientId, it.quantidade, it.unidade]
+    );
+  }
+  return receitaId;
 }
 
 async function contarMovimentos(org) {
@@ -281,6 +323,203 @@ describe('estoque: /api/estoque', () => {
       assert.equal((await configurar(cookieDe(ids.donaA), { permite_negativo: false })).status, 200);
       const r = await manual(cookieDe(ids.donaA), { item_id: ids.insumoA, tipo: 'perda', quantidade: '1', unidade: 'kg' });
       assert.equal(r.status, 409);
+    });
+  });
+
+  describe('entrada com lançamento no financeiro (POST /movimentos)', () => {
+    it('entrada com registrar_financeiro=true grava gasto em gastos_extras e devolve gasto_registrado', async () => {
+      const ute = await criarInsumo(ids.orgA, {
+        nome: 'Espátula Silicone', tipo: 'utensilio', unidade: 'un', tamanho: 1, preco: 2500,
+      });
+      const r = await manual(cookieDe(ids.gerenteA), {
+        item_id: ute,
+        tipo: 'entrada',
+        quantidade: '2',
+        unidade: 'un',
+        registrar_financeiro: true,
+        data_compra: '2026-04-12',
+      });
+      assert.equal(r.status, 201, r.texto);
+      assert.equal(r.json.delta_base, 2);
+      assert.ok(r.json.gasto_registrado);
+      assert.equal(r.json.gasto_registrado.valor_centavos, 5000);
+      assert.equal(r.json.gasto_registrado.categoria, 'Utensílios');
+      assert.equal(r.json.gasto_registrado.data, '2026-04-12');
+      assert.equal(r.json.gasto_registrado.descricao, 'Reposição: Espátula Silicone');
+      assert.equal(r.json.gasto_registrado.origem_tipo, 'estoque_movimento');
+      assert.equal(r.json.gasto_registrado.origem_id, r.json.id);
+
+      const { rows } = await banco.pool.query(
+        'SELECT valor_centavos, categoria FROM gastos_extras WHERE id = $1 AND organization_id = $2',
+        [r.json.gasto_registrado.id, ids.orgA]
+      );
+      assert.equal(rows.length, 1);
+      assert.equal(Number(rows[0].valor_centavos), 5000);
+      assert.equal(rows[0].categoria, 'Utensílios');
+    });
+
+    it('entrada com valor_centavos explícito usa o valor informado; valor ou data inválidos dão 400', async () => {
+      const r = await manual(cookieDe(ids.donaA), {
+        item_id: ids.insumoA,
+        tipo: 'entrada',
+        quantidade: '500',
+        unidade: 'g',
+        registrar_financeiro: true,
+        valor_centavos: 1850,
+      });
+      assert.equal(r.status, 201, r.texto);
+      assert.equal(r.json.gasto_registrado.valor_centavos, 1850);
+      assert.equal(r.json.gasto_registrado.categoria, 'Insumos');
+
+      const ruimValor = await manual(cookieDe(ids.donaA), {
+        item_id: ids.insumoA,
+        tipo: 'entrada',
+        quantidade: '100',
+        unidade: 'g',
+        registrar_financeiro: true,
+        valor_centavos: -10,
+      });
+      assert.equal(ruimValor.status, 400);
+
+      const ruimData = await manual(cookieDe(ids.donaA), {
+        item_id: ids.insumoA,
+        tipo: 'entrada',
+        quantidade: '100',
+        unidade: 'g',
+        registrar_financeiro: true,
+        data_compra: '2026-02-30',
+      });
+      assert.equal(ruimData.status, 400);
+    });
+  });
+
+  describe('estoque de produtos prontos (/api/estoque/produtos)', () => {
+    let prodA;
+    let prodReceitaA;
+    let prodB;
+    let acucarA;
+    let saquinhoA;
+
+    before(async () => {
+      acucarA = await criarInsumo(ids.orgA, { nome: 'Açúcar Dindin', unidade: 'g', tamanho: 1000, preco: 400 });
+      saquinhoA = await criarInsumo(ids.orgA, { nome: 'Saquinho Dindin', tipo: 'embalagem', unidade: 'un', tamanho: 100, preco: 250 });
+      await manual(cookieDe(ids.donaA), { item_id: acucarA, tipo: 'entrada', quantidade: '1000', unidade: 'g' });
+      await manual(cookieDe(ids.donaA), { item_id: saquinhoA, tipo: 'entrada', quantidade: '100', unidade: 'un' });
+      const rec = await criarReceitaBanco(ids.orgA, {
+        nome: 'Dindin Ninho Rec',
+        rendimento: '10',
+        itens: [
+          { ingredientId: acucarA, quantidade: '200', unidade: 'g' },
+          { ingredientId: saquinhoA, quantidade: '1', unidade: 'un' },
+        ],
+      });
+      prodA = await criarProdutoBanco(ids.orgA, { nome: 'Dindin Morango', precoCentavos: 600, estoqueMinimo: 4 });
+      prodReceitaA = await criarProdutoBanco(ids.orgA, { nome: 'Dindin Ninho', receitaId: rec, precoCentavos: 700, estoqueMinimo: 0 });
+      prodB = await criarProdutoBanco(ids.orgB, { nome: 'Dindin Loja B', precoCentavos: 600 });
+    });
+
+    it('sem login responde 401 nas rotas de produtos prontos', async () => {
+      assert.equal((await produtosProntos({})).status, 401);
+      assert.equal((await movimentarProduto({}, { product_id: prodA, tipo: 'producao', quantidade: 1 })).status, 401);
+      assert.equal((await atualizarMinimo({}, prodA, { estoque_minimo: 5 })).status, 401);
+    });
+
+    it('staff lê GET /produtos (200, formato exato, sem organization_id), mas só ajuste, perda e mínimo dão 403', async () => {
+      const lista = await produtosProntos(cookieDe(ids.atendenteA));
+      assert.equal(lista.status, 200, lista.texto);
+      assert.equal(lista.texto.includes('organization_id'), false);
+      const item = lista.json.items.find((p) => p.id === prodA);
+      assert.ok(item);
+      assert.deepEqual(Object.keys(item).sort(), CAMPOS_PRODUTO_PRONTO);
+      assert.equal(item.saldo_unidades, 0);
+      assert.equal(item.estoque_baixo, true);
+
+      const ajuste = await movimentarProduto(cookieDe(ids.atendenteA), { product_id: prodA, tipo: 'ajuste', quantidade: 5, sentido: 'entrada', motivo: 'contagem' });
+      assert.equal(ajuste.status, 403);
+      const perda = await movimentarProduto(cookieDe(ids.atendenteA), { product_id: prodA, tipo: 'perda', quantidade: 1, motivo: 'caiu' });
+      assert.equal(perda.status, 403);
+      const min = await atualizarMinimo(cookieDe(ids.atendenteA), prodA, { estoque_minimo: 2 });
+      assert.equal(min.status, 403);
+    });
+
+    it('staff lança produção de dindin (201) e o saldo sobe', async () => {
+      const novo = await criarProdutoBanco(ids.orgA, { nome: 'Dindin Staff', precoCentavos: 600, estoqueMinimo: 0 });
+      const mov = await movimentarProduto(cookieDe(ids.atendenteA), { product_id: novo, tipo: 'producao', quantidade: 3 });
+      assert.equal(mov.status, 201, mov.texto);
+      assert.equal(mov.json.saldo_unidades, 3);
+    });
+
+    it('gerente produz dindin sem baixar insumos, registra perda e ajuste, e filtro item_tipo=produto funciona no extrato', async () => {
+      const prod = await movimentarProduto(cookieDe(ids.gerenteA), {
+        product_id: prodA, tipo: 'producao', quantidade: 10,
+      });
+      assert.equal(prod.status, 201, prod.texto);
+      assert.equal(prod.json.saldo_unidades, 10);
+      assert.equal(prod.json.movimento.item_tipo, 'produto');
+
+      const perda = await movimentarProduto(cookieDe(ids.gerenteA), {
+        product_id: prodA, tipo: 'perda', quantidade: 2, motivo: 'Embalagem furou',
+      });
+      assert.equal(perda.status, 201, perda.texto);
+      assert.equal(perda.json.saldo_unidades, 8);
+
+      const ajuste = await movimentarProduto(cookieDe(ids.donaA), {
+        product_id: prodA, tipo: 'ajuste', quantidade: 1, sentido: 'reducao', motivo: 'Contagem diária',
+      });
+      assert.equal(ajuste.status, 201, ajuste.texto);
+      assert.equal(ajuste.json.saldo_unidades, 7);
+
+      const extrato = await movimentos(cookieDe(ids.donaA), `?item_tipo=produto&item_id=${prodA}`);
+      assert.equal(extrato.status, 200);
+      assert.equal(extrato.json.total, 3);
+      assert.equal(extrato.json.items.every((m) => m.item_tipo === 'produto' && m.item_id === prodA), true);
+      assert.equal((await movimentos(cookieDe(ids.donaA), '?item_tipo=invalido')).status, 400);
+    });
+
+    it('produção com baixar_insumos=true baixa ingrediente proporcional e embalagem por unidade', async () => {
+      const r = await movimentarProduto(cookieDe(ids.donaA), {
+        product_id: prodReceitaA, tipo: 'producao', quantidade: 5, baixar_insumos: true,
+      });
+      assert.equal(r.status, 201, r.texto);
+      assert.equal(r.json.saldo_unidades, 5);
+      // 200 g / 10 * 5 = 100 g -> 1000 - 100 = 900 g
+      assert.equal(await saldoApi(cookieDe(ids.donaA), acucarA), 900);
+      // 1 saquinho * 5 = 5 un -> 100 - 5 = 95 un
+      assert.equal(await saldoApi(cookieDe(ids.donaA), saquinhoA), 95);
+    });
+
+    it('validações: campos proibidos, ajuste sem motivo/sentido, perda acima do saldo (409) e mínimo inválido (400)', async () => {
+      assert.equal((await movimentarProduto(cookieDe(ids.donaA), {
+        product_id: prodA, tipo: 'producao', quantidade: 1, delta_milesimos: 1000,
+      })).status, 400);
+      assert.equal((await movimentarProduto(cookieDe(ids.donaA), {
+        product_id: prodA, tipo: 'ajuste', quantidade: 1, sentido: 'reducao',
+      })).status, 400);
+      assert.equal((await movimentarProduto(cookieDe(ids.donaA), {
+        product_id: prodA, tipo: 'perda', quantidade: 999,
+      })).status, 409);
+      assert.equal((await atualizarMinimo(cookieDe(ids.donaA), 'abc', { estoque_minimo: 5 })).status, 400);
+      assert.equal((await atualizarMinimo(cookieDe(ids.donaA), prodA, { estoque_minimo: -1 })).status, 400);
+
+      const okMin = await atualizarMinimo(cookieDe(ids.gerenteA), prodA, { estoque_minimo: 10 });
+      assert.equal(okMin.status, 200, okMin.texto);
+      assert.deepEqual(okMin.json, { id: prodA, estoque_minimo: 10 });
+      const lista = await produtosProntos(cookieDe(ids.donaA));
+      const p = lista.json.items.find((i) => i.id === prodA);
+      assert.equal(p.estoque_minimo, 10);
+      assert.equal(p.estoque_baixo, true);
+    });
+
+    it('isolamento entre lojas: loja B não vê produto da A e recebe 404 ao movimentar ou mudar mínimo', async () => {
+      const listaB = await produtosProntos(cookieDe(ids.donoB));
+      assert.equal(listaB.status, 200);
+      assert.equal(listaB.json.items.some((p) => p.id === prodA), false);
+      assert.equal(listaB.json.items.some((p) => p.id === prodB), true);
+
+      assert.equal((await movimentarProduto(cookieDe(ids.donoB), {
+        product_id: prodA, tipo: 'producao', quantidade: 1,
+      })).status, 404);
+      assert.equal((await atualizarMinimo(cookieDe(ids.donoB), prodA, { estoque_minimo: 2 })).status, 404);
     });
   });
 });

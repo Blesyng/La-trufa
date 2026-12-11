@@ -1,9 +1,18 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { mensagemDeErro } from '../../../utils/apiError';
-import { ALERGENOS, UNIDADES_POR_FAMILIA, familiaDaUnidade, unidadeBaseDe, type UnidadeEmbalagem } from '../dominio';
+import {
+  ALERGENOS,
+  UNIDADES_POR_FAMILIA,
+  familiaDaUnidade,
+  fatorParaBase,
+  unidadeBaseDe,
+  type TipoInsumo,
+  type UnidadeEmbalagem,
+} from '../dominio';
 import {
   custoEstimadoTexto,
   custoPorUnidadeParaExibir,
+  estimarValorCompraCentavos,
   exibirQuantidadeBase,
   tamanhoBaseMilesimos,
 } from '../formatacao';
@@ -12,12 +21,15 @@ import {
   decimalParaMilesimos,
   mascararPreco,
   milesimosDeNumero,
+  milesimosParaTexto,
   normalizarDigitosPreco,
 } from '../../../utils/entradaNumerica';
 import { atualizarInsumo, criarInsumo, lancarEstoque, statusDoErro, type Insumo } from '../api';
 import { BotaoPilula } from '../../../componentes/marca';
-import { fatorParaBase } from '../dominio';
-import { milesimosParaTexto } from '../../../utils/entradaNumerica';
+import { CampoDinheiro } from '../../custos/componentes/Campos';
+import AssistenteIA from '../../ia/AssistenteIA';
+import { centavosDaSugestao, dentroDaLista, soSeVazio } from '../../ia/preenchimento';
+import { dataTexto } from '../../relatorios/periodo';
 import { MSG_NOME_EM_USO, mensagemDeFalhaAoSalvar } from '../mensagens';
 import { validarInsumo, type CampoErro, type CamposInsumo, type ErrosInsumo } from '../validacao';
 
@@ -31,9 +43,16 @@ const IDS: Record<CampoErro, string> = {
   preco: 'insumo-preco',
   estoque: 'insumo-estoque-quantidade',
   atual: 'insumo-estoque-atual',
+  dataCompra: 'insumo-data-compra',
+  valorCompra: 'insumo-valor-compra',
 };
-const ORDEM_CAMPOS: readonly CampoErro[] = ['nome', 'quantidade', 'preco', 'atual', 'estoque'];
+const ORDEM_CAMPOS: readonly CampoErro[] = ['nome', 'quantidade', 'preco', 'atual', 'estoque', 'dataCompra', 'valorCompra'];
 const TODAS_UNIDADES: readonly UnidadeEmbalagem[] = ['g', 'kg', 'ml', 'L', 'un'];
+const OPCOES_TIPO: readonly [TipoInsumo, string][] = [
+  ['ingrediente', 'Ingrediente'],
+  ['embalagem', 'Embalagem'],
+  ['utensilio', 'Utensílio'],
+];
 
 const CLASSE_CAMPO = 'w-full min-h-12 px-4 rounded-pilula border-2 border-coral-claro bg-surface text-text-main focus:border-vinho outline-none';
 const CLASSE_ROTULO = 'block px-2 text-sm font-bold text-text-main';
@@ -90,6 +109,12 @@ interface PropsFormulario {
 const FormularioInsumo: React.FC<PropsFormulario> = ({ insumo, onSalvo, onCancelar, onAtualizarLista }) => {
   const edicao = insumo !== null;
   const [campos, setCampos] = useState<CamposInsumo>(() => camposIniciais(insumo));
+  const [registrarFinanceiro, setRegistrarFinanceiro] = useState(false);
+  const [financeiroTocado, setFinanceiroTocado] = useState(false);
+  const [tipoTocado, setTipoTocado] = useState(false);
+  const [unidadeTocada, setUnidadeTocada] = useState(false);
+  const [dataCompra, setDataCompra] = useState(() => dataTexto(new Date()));
+  const [valorCompraEditado, setValorCompraEditado] = useState<number | null>(null);
   const [erros, setErros] = useState<ErrosInsumo>({});
   const [erroGeral, setErroGeral] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
@@ -112,9 +137,49 @@ const FormularioInsumo: React.FC<PropsFormulario> = ({ insumo, onSalvo, onCancel
     );
   }, [campos.quantidadeEmbalagem, campos.unidadeEmbalagem, campos.precoDigitos]);
 
+  const valorCompraEstimado = useMemo(() => {
+    if (campos.precoDigitos === '') return 0;
+    const precoCentavos = centavosDoPreco(campos.precoDigitos);
+    if (precoCentavos <= 0n) return 0;
+    const qtdEmb = decimalParaMilesimos(campos.quantidadeEmbalagem);
+    const qtdAtual = campos.quantidadeAtual.trim() !== '' ? decimalParaMilesimos(campos.quantidadeAtual) : null;
+    if (
+      qtdEmb !== null &&
+      qtdEmb > 0n &&
+      qtdAtual !== null &&
+      qtdAtual > 0n &&
+      unidadeBaseDe(campos.unidadeEstoque) === unidadeBaseDe(campos.unidadeEmbalagem)
+    ) {
+      const embBase = tamanhoBaseMilesimos(qtdEmb, campos.unidadeEmbalagem);
+      const atualBase = tamanhoBaseMilesimos(qtdAtual, campos.unidadeEstoque);
+      return estimarValorCompraCentavos(precoCentavos, embBase, atualBase);
+    }
+    return Number(precoCentavos);
+  }, [
+    campos.precoDigitos,
+    campos.quantidadeEmbalagem,
+    campos.unidadeEmbalagem,
+    campos.quantidadeAtual,
+    campos.unidadeEstoque,
+  ]);
+
+  const valorCompraCentavos = valorCompraEditado ?? valorCompraEstimado;
+
   const limparErro = (campo: CampoErro) => setErros((atuais) => ({ ...atuais, [campo]: undefined }));
 
+  const trocarTipo = (novoTipo: TipoInsumo) => {
+    setCampos((atuais) => ({
+      ...atuais,
+      tipo: novoTipo,
+      ...(novoTipo === 'utensilio' ? { alergenos: [] } : {}),
+    }));
+    if (!edicao && !financeiroTocado) {
+      setRegistrarFinanceiro(novoTipo === 'utensilio');
+    }
+  };
+
   const trocarUnidadeEmbalagem = (nova: UnidadeEmbalagem) => {
+    setUnidadeTocada(true);
     if (familiaDaUnidade(nova) !== familia) {
       // Trocou a família (massa, volume ou unidades): o estoque mínimo não faz mais sentido. Limpa e avisa.
       setCampos((atuais) => ({
@@ -142,7 +207,15 @@ const FormularioInsumo: React.FC<PropsFormulario> = ({ insumo, onSalvo, onCancel
     evento.preventDefault();
     if (enviandoRef.current) return;
     setErroGeral(null);
-    const resultado = validarInsumo(campos, { edicao });
+    const resultado = validarInsumo(
+      {
+        ...campos,
+        registrarFinanceiro: !edicao && registrarFinanceiro,
+        dataCompra,
+        valorCompraCentavos,
+      },
+      { edicao }
+    );
     setErros(resultado.erros);
     if (resultado.corpo === null) {
       focarPrimeiroErro(resultado.erros);
@@ -161,9 +234,12 @@ const FormularioInsumo: React.FC<PropsFormulario> = ({ insumo, onSalvo, onCancel
         if (diferenca !== 0n) {
           const quantidade = milesimosParaTexto(diferenca < 0n ? -diferenca : diferenca, '.');
           const unidade = unidadeBaseDe(campos.unidadeEmbalagem);
-          await lancarEstoque(salvo.id, diferenca > 0n && !insumo
-            ? { tipo: 'entrada', quantidade, unidade }
-            : { tipo: 'ajuste', quantidade, unidade, sentido: diferenca > 0n ? 'acrescimo' : 'reducao', motivo: 'Contagem na despensa' });
+          await lancarEstoque(
+            salvo.id,
+            diferenca > 0n && !insumo
+              ? { tipo: 'entrada', quantidade, unidade }
+              : { tipo: 'ajuste', quantidade, unidade, sentido: diferenca > 0n ? 'acrescimo' : 'reducao', motivo: 'Contagem na despensa' }
+          );
         }
       }
       onSalvo(salvo, insumo === null);
@@ -189,13 +265,61 @@ const FormularioInsumo: React.FC<PropsFormulario> = ({ insumo, onSalvo, onCancel
     <form onSubmit={enviar} noValidate className="p-6 md:p-8 space-y-6">
       <h2 className="font-marca text-2xl text-titulo">{edicao ? 'Editar item' : 'Novo item da despensa'}</h2>
 
+      {!edicao && (
+        <AssistenteIA
+          tipo="insumo"
+          aoAplicar={(sugestao) => {
+            // Só preenche o que a cliente ainda não digitou.
+            const tipoSugerido = dentroDaLista(sugestao.tipo, OPCOES_TIPO.map(([v]) => v));
+            const unidadeSugerida = dentroDaLista(sugestao.unidade, TODAS_UNIDADES);
+            const tipoFinal = tipoTocado || !tipoSugerido ? campos.tipo : tipoSugerido;
+            const alergenosValidos = Array.isArray(sugestao.alergenos)
+              ? ALERGENOS.map((a) => a.chave).filter((chave) => sugestao.alergenos.includes(chave))
+              : [];
+            const preco = centavosDaSugestao(sugestao.preco_centavos);
+            setCampos((atuais) => {
+              const embalagemVazia = atuais.quantidadeEmbalagem.trim() === '';
+              const usarUnidade = unidadeSugerida !== null && embalagemVazia && !unidadeTocada;
+              return {
+                ...atuais,
+                nome: soSeVazio(atuais.nome, sugestao.nome),
+                tipo: tipoFinal,
+                quantidadeEmbalagem:
+                  embalagemVazia && sugestao.quantidade_embalagem !== null && sugestao.quantidade_embalagem > 0
+                    ? milesimosParaTexto(milesimosDeNumero(sugestao.quantidade_embalagem))
+                    : atuais.quantidadeEmbalagem,
+                unidadeEmbalagem: usarUnidade ? unidadeSugerida : atuais.unidadeEmbalagem,
+                unidadeEstoque: usarUnidade ? unidadeSugerida : atuais.unidadeEstoque,
+                precoDigitos: atuais.precoDigitos === '' && preco !== null ? String(preco) : atuais.precoDigitos,
+                quantidadeAtual:
+                  atuais.quantidadeAtual.trim() === '' && sugestao.estoque_inicial !== null && sugestao.estoque_inicial > 0
+                    ? milesimosParaTexto(milesimosDeNumero(sugestao.estoque_inicial))
+                    : atuais.quantidadeAtual,
+                alergenos:
+                  tipoFinal === 'utensilio'
+                    ? []
+                    : atuais.alergenos.length === 0 && alergenosValidos.length > 0
+                      ? alergenosValidos
+                      : atuais.alergenos,
+              };
+            });
+            if (!financeiroTocado && tipoFinal !== campos.tipo) {
+              setRegistrarFinanceiro(tipoFinal === 'utensilio');
+            }
+            setValorCompraEditado(null);
+            setErros({});
+            setErroGeral(null);
+          }}
+        />
+      )}
+
       <fieldset className="space-y-2">
         <legend className={CLASSE_ROTULO}>O que é?</legend>
-        <div className="grid grid-cols-2 gap-2">
-          {([['ingrediente', 'Ingrediente'], ['embalagem', 'Embalagem']] as const).map(([valor, rotulo]) => (
+        <div className="grid grid-cols-3 gap-2">
+          {OPCOES_TIPO.map(([valor, rotulo]) => (
             <label
               key={valor}
-              className={`flex min-h-12 cursor-pointer items-center justify-center rounded-pilula border-2 px-4 text-sm font-bold ${
+              className={`flex min-h-12 cursor-pointer items-center justify-center rounded-pilula border-2 px-2 text-center text-xs font-bold sm:px-4 sm:text-sm ${
                 campos.tipo === valor ? 'border-vinho bg-vinho text-white' : 'border-coral-claro bg-surface text-text-main'
               }`}
             >
@@ -204,7 +328,10 @@ const FormularioInsumo: React.FC<PropsFormulario> = ({ insumo, onSalvo, onCancel
                 name="insumo-tipo"
                 value={valor}
                 checked={campos.tipo === valor}
-                onChange={() => setCampos((atuais) => ({ ...atuais, tipo: valor }))}
+                onChange={() => {
+                  setTipoTocado(true);
+                  trocarTipo(valor);
+                }}
                 className="sr-only"
               />
               {rotulo}
@@ -213,6 +340,9 @@ const FormularioInsumo: React.FC<PropsFormulario> = ({ insumo, onSalvo, onCancel
         </div>
         {campos.tipo === 'embalagem' && (
           <p className={CLASSE_AJUDA}>Saquinho, palito, adesivo, caixa: o custo entra por unidade produzida.</p>
+        )}
+        {campos.tipo === 'utensilio' && (
+          <p className={CLASSE_AJUDA}>Forma, espátula, termômetro ou material da cozinha: controlado aqui e opcionalmente no Financeiro.</p>
         )}
       </fieldset>
 
@@ -302,7 +432,7 @@ const FormularioInsumo: React.FC<PropsFormulario> = ({ insumo, onSalvo, onCancel
 
       <div
         aria-live="polite"
-        className="rounded-card border border-border-subtle bg-creme-claro p-4 space-y-1 text-vinho-escuro"
+        className="rounded-card border border-border-subtle bg-background p-4 space-y-1"
       >
         {previa ? (
           <p className="text-sm font-bold text-text-main">Custo por unidade: {previa}</p>
@@ -312,25 +442,27 @@ const FormularioInsumo: React.FC<PropsFormulario> = ({ insumo, onSalvo, onCancel
         <p className={CLASSE_AJUDA}>Estimativa; o valor oficial vem do servidor</p>
       </div>
 
-      <fieldset className="space-y-2">
-        <legend className={CLASSE_ROTULO}>Alérgenos (se houver)</legend>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          {ALERGENOS.map((alergeno) => (
-            <label
-              key={alergeno.chave}
-              className="flex items-center gap-3 min-h-11 px-3 rounded-button border border-border-subtle text-sm font-bold text-text-main"
-            >
-              <input
-                type="checkbox"
-                checked={campos.alergenos.includes(alergeno.chave)}
-                onChange={() => alternarAlergeno(alergeno.chave)}
-                className="w-5 h-5 accent-primary"
-              />
-              <span>{alergeno.rotulo}</span>
-            </label>
-          ))}
-        </div>
-      </fieldset>
+      {campos.tipo !== 'utensilio' && (
+        <fieldset className="space-y-2">
+          <legend className={CLASSE_ROTULO}>Alérgenos (se houver)</legend>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {ALERGENOS.map((alergeno) => (
+              <label
+                key={alergeno.chave}
+                className="flex items-center gap-3 min-h-12 px-3 rounded-button border border-border-subtle text-sm font-bold text-text-main"
+              >
+                <input
+                  type="checkbox"
+                  checked={campos.alergenos.includes(alergeno.chave)}
+                  onChange={() => alternarAlergeno(alergeno.chave)}
+                  className="w-5 h-5 accent-primary"
+                />
+                <span>{alergeno.rotulo}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
 
       <fieldset className="space-y-2">
         <legend className={CLASSE_ROTULO}>Estoque (opcional)</legend>
@@ -391,6 +523,60 @@ const FormularioInsumo: React.FC<PropsFormulario> = ({ insumo, onSalvo, onCancel
         </p>
         {erros.estoque && <p id={`${IDS.estoque}-erro`} role="alert" className={CLASSE_ERRO}>{erros.estoque}</p>}
       </fieldset>
+
+      {!edicao && (
+        <fieldset className="space-y-3 rounded-card border-2 border-coral-claro bg-background p-4">
+          <label className="flex min-h-12 cursor-pointer items-center gap-3 text-sm font-extrabold text-text-main">
+            <input
+              type="checkbox"
+              checked={registrarFinanceiro}
+              onChange={(e) => {
+                setFinanceiroTocado(true);
+                setRegistrarFinanceiro(e.target.checked);
+                limparErro('dataCompra');
+                limparErro('valorCompra');
+              }}
+              className="h-5 w-5 accent-primary"
+            />
+            <span>Contabilizar compra no Financeiro do mês</span>
+          </label>
+          <p className={CLASSE_AJUDA}>
+            Lança esta compra automaticamente em Financeiro → Compras e gastos do mês.
+          </p>
+
+          {registrarFinanceiro && (
+            <div className="space-y-3 pt-1">
+              <div className="space-y-1">
+                <label htmlFor={IDS.dataCompra} className={CLASSE_ROTULO}>Data da compra</label>
+                <input
+                  id={IDS.dataCompra}
+                  type="date"
+                  value={dataCompra}
+                  onChange={(e) => {
+                    setDataCompra(e.target.value);
+                    limparErro('dataCompra');
+                  }}
+                  aria-invalid={erros.dataCompra ? true : undefined}
+                  className={CLASSE_CAMPO}
+                />
+                {erros.dataCompra && <p role="alert" className={CLASSE_ERRO}>{erros.dataCompra}</p>}
+              </div>
+
+              <CampoDinheiro
+                id={IDS.valorCompra}
+                rotulo="Valor da compra"
+                centavos={valorCompraCentavos}
+                onChange={(novoValor) => {
+                  setValorCompraEditado(novoValor);
+                  limparErro('valorCompra');
+                }}
+                ajuda="Pré-calculado pelo preço e quantidade informada; você pode ajustar."
+                erro={erros.valorCompra}
+              />
+            </div>
+          )}
+        </fieldset>
+      )}
 
       <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
         <BotaoPilula type="button" variante="secundaria" seta={false} onClick={onCancelar}>

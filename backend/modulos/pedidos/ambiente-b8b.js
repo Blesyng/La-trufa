@@ -124,23 +124,34 @@ async function criarAmbiente(prefixo) {
       if (r.status !== 201) throw new Error(`entrada de estoque falhou: ${r.status} ${r.texto}`);
       return r.json;
     },
+    async produzirProduto(cookie, corpo) {
+      const r = await http('POST', '/api/estoque/produtos/movimentos', cookie, corpo);
+      if (r.status !== 201) throw new Error(`produção de produto falhou: ${r.status} ${r.texto}`);
+      return r.json;
+    },
 
     // ---- Leitura direta do banco (sem passar pela API) ---------------------
-    /** Saldo do insumo em milésimos da unidade base (BigInt). */
-    async saldoMil(insumoId, orgId = orgA) {
+    /** Saldo do item em milésimos da unidade base (BigInt). */
+    async saldoMil(itemId, orgId = orgA, itemTipo = 'insumo') {
       const { rows } = await pool.query(
         `SELECT COALESCE(SUM(delta_milesimos), 0)::text AS s FROM stock_movements
-          WHERE organization_id = $1 AND item_id = $2`,
-        [orgId, insumoId]
+          WHERE organization_id = $1 AND item_tipo = $2 AND item_id = $3`,
+        [orgId, itemTipo, itemId]
       );
       return BigInt(rows[0].s);
     },
+    /** Saldo pronto do produto em unidades inteiras. */
+    async saldoProduto(productId, orgId = orgA) {
+      return Number((await ctx.saldoMil(productId, orgId, 'produto')) / 1000n);
+    },
     /** Deltas (em milésimos, texto) dos movimentos de uma origem, na ordem do item. */
-    async deltasDaOrigem(pedidoId, tipo = 'consumo') {
+    async deltasDaOrigem(pedidoId, tipo = 'consumo', itemTipo = null) {
       const { rows } = await pool.query(
         `SELECT item_id, delta_milesimos::text AS delta FROM stock_movements
-          WHERE origem_tipo = 'pedido' AND origem_id = $1 AND tipo = $2 ORDER BY item_id`,
-        [pedidoId, tipo]
+          WHERE origem_tipo = 'pedido' AND origem_id = $1 AND tipo = $2
+            AND ($3::text IS NULL OR item_tipo = $3)
+          ORDER BY item_id`,
+        [pedidoId, tipo, itemTipo]
       );
       return rows.map((r) => ({ item_id: Number(r.item_id), delta: r.delta }));
     },

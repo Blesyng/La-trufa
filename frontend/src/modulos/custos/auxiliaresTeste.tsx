@@ -52,6 +52,8 @@ export const PRODUTO = {
   custo_unitario_centavos: 138,
   lucro_whatsapp_centavos: 451,
   lucro_99food_centavos: 479,
+  saldo_unidades: 12,
+  estoque_minimo: 5,
   ativo: true,
   ficha: FICHA_PRODUTO,
 };

@@ -85,6 +85,50 @@ describe('validarInsumo: regras iguais às do servidor', () => {
     expect(typeof corpo?.embalagem.quantidade).toBe('string');
     expect(typeof corpo?.estoque_minimo?.quantidade).toBe('string');
   });
+
+  it('utensílio com lançamento financeiro envia registrar_financeiro, data_compra e valor_compra_centavos (e zera alérgenos)', () => {
+    const { erros, corpo } = validarInsumo(
+      {
+        ...VALIDOS,
+        tipo: 'utensilio',
+        quantidadeEmbalagem: '1',
+        unidadeEmbalagem: 'un',
+        unidadeEstoque: 'un',
+        quantidadeEstoque: '',
+        precoDigitos: '2800',
+        registrarFinanceiro: true,
+        dataCompra: '2026-11-10',
+        valorCompraCentavos: 5600,
+      },
+      { edicao: false }
+    );
+    expect(erros).toEqual({});
+    expect(corpo).toEqual({
+      nome: 'Farinha de trigo',
+      tipo: 'utensilio',
+      embalagem: { quantidade: '1', unidade: 'un' },
+      preco: '28,00',
+      alergenos: [],
+      registrar_financeiro: true,
+      data_compra: '2026-11-10',
+      valor_compra_centavos: 5600,
+    });
+  });
+
+  it('lançamento financeiro exige data válida e valor maior que zero', () => {
+    const { erros, corpo } = validarInsumo(
+      {
+        ...VALIDOS,
+        registrarFinanceiro: true,
+        dataCompra: '',
+        valorCompraCentavos: 0,
+      },
+      { edicao: false }
+    );
+    expect(erros.dataCompra).toBeDefined();
+    expect(erros.valorCompra).toBeDefined();
+    expect(corpo).toBeNull();
+  });
 });
 
 import { validarInsumo as validar } from './validacao';

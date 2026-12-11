@@ -85,7 +85,7 @@ function exportar(ag) {
 }
 
 function exportarGrupos(grupos) {
-  const saida = { whatsapp: exportar(grupos.whatsapp), '99food': exportar(grupos['99food']) };
+  const saida = { whatsapp: exportar(grupos.whatsapp), balcao: exportar(grupos.balcao), '99food': exportar(grupos['99food']) };
   if (grupos.outros.pedidos > 0) saida.outros = exportar(grupos.outros);
   return saida;
 }
@@ -98,7 +98,7 @@ function resumoConfig(cfg) {
   };
 }
 
-/** GET /canais: comparativo WhatsApp x 99Food no período. */
+/** GET /canais: comparativo 99Food x vendas diretas (WhatsApp, Balcão) no período. */
 async function relatorioCanais(q, organizationId, de, ate) {
   validarPeriodo(de, ate);
   const cfg = calc.configDe(await carregarConfigLinha(q, organizationId));
@@ -198,6 +198,80 @@ function saborCampeao(pedidos) {
   return melhor;
 }
 
+/**
+ * Lançamentos (gastos_extras) do período já com o grupo (ingredientes, utensilios, contas).
+ * Lançamento vindo da Despensa traz o tipo do item (origem 'insumo' = item; 'estoque_movimento' = movimento
+ * do item), então um utensílio comprado lá cai em "Utensílios" mesmo com outra categoria.
+ */
+async function gastosDoPeriodo(q, organizationId, de, ate) {
+  const { rows } = await q.query(
+    `SELECT g.id, g.data::text AS data, g.categoria, g.valor_centavos, COALESCE(i1.tipo, i2.tipo) AS tipo_insumo
+       FROM gastos_extras g
+       LEFT JOIN ingredients i1 ON g.origem_tipo = 'insumo' AND i1.id = g.origem_id AND i1.organization_id = g.organization_id
+       LEFT JOIN stock_movements sm ON g.origem_tipo = 'estoque_movimento' AND sm.id = g.origem_id
+            AND sm.organization_id = g.organization_id AND sm.item_tipo = 'insumo'
+       LEFT JOIN ingredients i2 ON i2.id = sm.item_id AND i2.organization_id = g.organization_id
+      WHERE g.organization_id = $1 AND g.data BETWEEN $2::date AND $3::date`,
+    [organizationId, de, ate]
+  );
+  return rows.map((l) => ({
+    id: Number(l.id), data: l.data, valor_centavos: Number(l.valor_centavos),
+    grupo: calc.grupoDoGasto(l.categoria, l.tipo_insumo),
+  }));
+}
+
+/** Gastos do mês 'YYYY-MM' somados por grupo, a partir de gastosDoPeriodo. */
+function gastosDoMes(gastos, mes) {
+  const soma = calc.gastosVazios();
+  for (const g of gastos) if (g.data.startsWith(mes)) soma[g.grupo] += g.valor_centavos;
+  return soma;
+}
+
+/**
+ * Resumo de UM mês (a mesma conta no Início e no Financeiro): faturamento, custos e lucro.
+ * `pedidos` e `gastos` podem cobrir mais de um mês; filtramos pelo mês aqui.
+ */
+function resumoDoMesDe(pedidos, gastos, cfg, mes) {
+  const grupos = calc.calcularCanais(pedidos.filter((p) => p.dia.startsWith(mes)), cfg);
+  return calc.resumoDoMes(calc.totalDosCanais(grupos), gastosDoMes(gastos, mes));
+}
+
+/** Encomendas de hoje e amanhã (não canceladas e não entregues): total e até 5 mais próximas. */
+async function encomendasProximas(q, organizationId, hoje) {
+  const filtro = `o.organization_id = $1 AND o.status NOT IN ('cancelado', 'entregue') AND o.entrega_em IS NOT NULL
+     AND (o.entrega_em AT TIME ZONE '${FUSO}')::date BETWEEN $2::date AND $2::date + 1`;
+  const contagem = await q.query(`SELECT count(*) AS total FROM orders o WHERE ${filtro}`, [organizationId, hoje]);
+  const { rows } = await q.query(
+    `SELECT o.id, o.numero, (o.entrega_em AT TIME ZONE '${FUSO}')::date::text AS dia,
+            to_char(o.entrega_em AT TIME ZONE '${FUSO}', 'HH24:MI') AS hora,
+            CASE WHEN c.anonimizado_em IS NOT NULL THEN NULL ELSE c.nome END AS cliente
+       FROM orders o
+       LEFT JOIN customers c ON c.id = o.customer_id AND c.organization_id = o.organization_id
+      WHERE ${filtro}
+      ORDER BY o.entrega_em, o.id LIMIT 5`,
+    [organizationId, hoje]
+  );
+  const itens = rows.length === 0 ? { rows: [] } : await q.query(
+    `SELECT order_id, nome_produto, quantidade FROM order_items
+      WHERE organization_id = $1 AND order_id = ANY($2::bigint[]) ORDER BY id`,
+    [organizationId, rows.map((r) => r.id)]
+  );
+  const resumos = new Map();
+  for (const i of itens.rows) {
+    const lista = resumos.get(Number(i.order_id)) || [];
+    lista.push(`${Number(i.quantidade)}x ${i.nome_produto}`);
+    resumos.set(Number(i.order_id), lista);
+  }
+  return {
+    total: Number(contagem.rows[0].total),
+    itens: rows.map((r) => ({
+      id: Number(r.id), numero: Number(r.numero), cliente: r.cliente || 'Cliente sem nome',
+      quando: r.dia === hoje ? 'hoje' : 'amanha', dia: r.dia, hora: r.hora,
+      resumo: (resumos.get(Number(r.id)) || []).join(', '),
+    })),
+  };
+}
+
 /** GET /inicio: painel do dia. Papel staff recebe só vendas (sem custo, lucro nem horas). */
 async function inicio(q, organizationId, papel, diaInformado) {
   if (diaInformado !== undefined && !calc.diaValido(diaInformado)) {
@@ -212,18 +286,20 @@ async function inicio(q, organizationId, papel, diaInformado) {
     vendas_hoje: vendas(pedidosMes.filter((p) => p.dia === hoje)),
     vendas_mes: vendas(pedidosMes),
     sabor_campeao: saborCampeao(pedidosMes),
+    encomendas: await encomendasProximas(q, organizationId, hoje),
     fidelidade: await fidelidadeDoMes(q, organizationId, de, ate),
     alertas_estoque: await estoqueBaixo(q, organizationId),
     restrito: papel === 'staff',
   };
   if (papel !== 'staff') {
     const cfg = calc.configDe(await carregarConfigLinha(q, organizationId));
-    const grupos = calc.calcularCanais(pedidosMes, cfg);
-    const total = calc.totalDosCanais(grupos);
-    const horas = total.horas_minutos / 60;
-    resposta.lucro_liquido_mes_centavos = total.lucro_liquido_centavos;
+    const gastos = await gastosDoPeriodo(q, organizationId, de, ate);
+    // Mesma conta do Financeiro: já desconta utensílios e contas da casa.
+    const r = resumoDoMesDe(pedidosMes, gastos, cfg, mes);
+    const horas = r.horas_minutos / 60;
+    resposta.lucro_liquido_mes_centavos = r.lucro_centavos;
     resposta.horas_trabalhadas_mes = Math.round(horas * 100) / 100;
-    resposta.lucro_por_hora_centavos = horas > 0 ? calc.divArredonda(total.lucro_liquido_centavos, horas) : null;
+    resposta.lucro_por_hora_centavos = horas > 0 ? calc.divArredonda(r.lucro_centavos, horas) : null;
   }
   return resposta;
 }
@@ -240,25 +316,12 @@ async function financeiro(q, organizationId, mesInformado, quantidade) {
   const ate = calc.limitesDoMes(mes).ate;
   const cfg = calc.configDe(await carregarConfigLinha(q, organizationId));
   const pedidos = await carregarPedidos(q, organizationId, de, ate);
-  const gastos = await q.query(
-    `SELECT to_char(data, 'YYYY-MM') AS mes, SUM(valor_centavos) AS total
-       FROM gastos_extras WHERE organization_id = $1 AND data BETWEEN $2::date AND $3::date GROUP BY 1`,
-    [organizationId, de, ate]
-  );
-  const gastoPorMes = new Map(gastos.rows.map((l) => [l.mes, Number(l.total)]));
+  const gastos = await gastosDoPeriodo(q, organizationId, de, ate);
   const serie = meses.map((m) => {
-    const grupos = calc.calcularCanais(pedidos.filter((p) => p.dia.startsWith(m)), cfg);
-    const t = calc.totalDosCanais(grupos);
-    const taxas = t.taxas_99_centavos + t.taxa_cartao_centavos + t.entrega_propria_centavos + t.mensalidade_99_centavos;
-    const extras = gastoPorMes.get(m) || 0;
-    const custos = t.custo_producao_centavos + taxas + extras;
-    return {
-      mes: m, pedidos: t.pedidos, faturamento_centavos: t.faturamento_centavos,
-      custo_producao_centavos: t.custo_producao_centavos, taxas_centavos: taxas, gastos_extras_centavos: extras,
-      custos_centavos: custos, lucro_centavos: t.faturamento_centavos - custos,
-    };
+    const { horas_minutos: _horas, ...resumo } = resumoDoMesDe(pedidos, gastos, cfg, m);
+    return { mes: m, ...resumo };
   });
   return { mes, resumo: serie[serie.length - 1], serie };
 }
 
-module.exports = { relatorioCanais, simular, inicio, financeiro, carregarPedidos };
+module.exports = { relatorioCanais, simular, inicio, financeiro, carregarPedidos, gastosDoPeriodo };

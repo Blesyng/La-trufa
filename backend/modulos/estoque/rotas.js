@@ -3,8 +3,10 @@
  * Rotas de estoque (/api/estoque). A rota valida formato, id e papel, e chama o serviço.
  *
  * Acesso:
- *  - GET /saldos e GET /movimentos: qualquer papel logado (staff lê).
+ *  - GET /saldos, GET /movimentos e GET /produtos: qualquer papel logado (staff lê).
  *  - POST /movimentos: owner e manager, e só os tipos manuais (entrada, perda, ajuste).
+ *  - POST /produtos/movimentos: qualquer papel lança PRODUÇÃO (entrada); perda e ajuste só owner e manager.
+ *  - PATCH /produtos/:id/minimo: owner e manager.
  *  - PUT /configuracao: só owner.
  *
  * Nenhuma rota aceita delta, origem, estorno ou criado_por do cliente: esses campos são
@@ -58,8 +60,13 @@ function criarRotasEstoque({ pool } = {}) {
         itemId = idDoParametro(req.query.item_id);
         if (itemId === null) return res.status(400).json({ error: servico.MSG_DADOS });
       }
+      let itemTipo = null;
+      if (req.query.item_tipo !== undefined) {
+        if (typeof req.query.item_tipo !== 'string') return res.status(400).json({ error: servico.MSG_DADOS });
+        itemTipo = req.query.item_tipo;
+      }
       const { page, limit } = servico.validarPaginacao(req.query);
-      const pagina = await servico.listarMovimentos(pool, organizationId, { itemId, page, limit });
+      const pagina = await servico.listarMovimentos(pool, organizationId, { itemId, itemTipo, page, limit });
       return res.status(200).json(pagina);
     } catch (erro) {
       return responder(res, erro);
@@ -83,9 +90,71 @@ function criarRotasEstoque({ pool } = {}) {
         unidade: corpo.unidade,
         sentido: corpo.sentido,
         motivo: corpo.motivo,
+        registrar_financeiro: corpo.registrar_financeiro,
+        valor_centavos: corpo.valor_centavos,
+        data_compra: corpo.data_compra,
         usuarioId: req.user.id,
       });
       return res.status(201).json(movimento);
+    } catch (erro) {
+      return responder(res, erro);
+    }
+  });
+
+  router.get('/produtos', async (req, res) => {
+    const { organizationId } = escopo(req);
+    try {
+      const lista = await servico.listarProdutosProntos(pool, organizationId);
+      return res.status(200).json(lista);
+    } catch (erro) {
+      return responder(res, erro);
+    }
+  });
+
+  router.post('/produtos/movimentos', async (req, res) => {
+    const { organizationId } = escopo(req);
+    const corpo = objetoSimples(req.body);
+    if (!corpo) return res.status(400).json({ error: servico.MSG_DADOS });
+    // Staff só lança produção; perda e ajuste (e qualquer outro tipo) ficam com a gestão.
+    if (corpo.tipo !== 'producao' && !['owner', 'manager'].includes(req.user.papel)) {
+      return res.status(403).json({ error: 'Permissão insuficiente' });
+    }
+    if (CAMPOS_PROIBIDOS.some((campo) => campo in corpo)) {
+      return res.status(400).json({ error: 'Campo não permitido nesta tela.' });
+    }
+    const productId = idDoParametro(corpo.product_id);
+    if (productId === null) return res.status(400).json({ error: servico.MSG_DADOS });
+    try {
+      const resultado = await servico.registrarMovimentoProduto(pool, organizationId, {
+        productId,
+        tipo: corpo.tipo,
+        quantidade: corpo.quantidade,
+        sentido: corpo.sentido,
+        motivo: corpo.motivo,
+        baixarInsumos: corpo.baixar_insumos,
+        usuarioId: req.user.id,
+      });
+      return res.status(201).json(resultado);
+    } catch (erro) {
+      return responder(res, erro);
+    }
+  });
+
+  router.patch('/produtos/:id/minimo', somenteGestao, async (req, res) => {
+    const { organizationId } = escopo(req);
+    const id = idDoParametro(req.params.id);
+    if (id === null) return res.status(400).json({ error: servico.MSG_DADOS });
+    const corpo = objetoSimples(req.body);
+    if (!corpo) return res.status(400).json({ error: servico.MSG_DADOS });
+    try {
+      const atualizado = await servico.atualizarMinimoProduto(
+        pool,
+        organizationId,
+        id,
+        corpo.estoque_minimo,
+        req.user.id
+      );
+      return res.status(200).json(atualizado);
     } catch (erro) {
       return responder(res, erro);
     }

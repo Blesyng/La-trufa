@@ -8,9 +8,10 @@
  *
  * Regras (v1.2 §4.4):
  *  - 99Food: desconto da 99 = total x (comissão + pagamento online + cupom) + taxa fixa por pedido.
- *  - WhatsApp (e demais canais): taxa de pagamento SÓ sobre pagamentos em cartão (líquidos de
- *    reembolso em cartão); Pix/dinheiro/transferência não pagam taxa. Entrega própria: um valor
- *    fixo por pedido, SÓ no WhatsApp.
+ *  - WhatsApp, Balcão (balcao e loja) e demais canais: taxa de pagamento SÓ sobre pagamentos em cartão
+ *    (líquidos de reembolso em cartão); Pix/dinheiro/transferência não pagam taxa. Entrega própria: um
+ *    valor fixo por pedido, SÓ no WhatsApp (balcão não entrega e não paga taxa da 99).
+ *  - "A 99 compensa?": 99Food x vendas diretas (WhatsApp + Balcão).
  *  - Mensalidade da 99: entra no canal 99 uma vez por mês coberto pelo período, proporcional aos
  *    dias do mês cobertos (período de 15 dias de um mês de 30 = metade da mensalidade).
  *  - Lucro = receita - custo de produção - taxas/comissões - entrega própria - mensalidade.
@@ -65,10 +66,11 @@ function configDe(linha = {}, sobrepor = {}) {
   return { ...c, ...sobrepor };
 }
 
-/** Grupo de canal do relatório: whatsapp, 99food ou outros. */
+/** Grupo de canal do relatório: whatsapp, 99food, balcao (balcao e loja) ou outros. */
 function grupoDoCanal(canal) {
   if (canal === 'whatsapp') return 'whatsapp';
   if (canal === '99food') return '99food';
+  if (canal === 'balcao' || canal === 'loja') return 'balcao';
   return 'outros';
 }
 
@@ -103,7 +105,7 @@ function novoAgregado() {
  * `preco99Centavos` (simulador): reprecifica cada unidade vendida na 99 (ignora desconto do pedido).
  */
 function calcularCanais(pedidos, cfg, { mensalidade99Centavos = cfg.mensalidade99Centavos, preco99Centavos = null } = {}) {
-  const grupos = { whatsapp: novoAgregado(), '99food': novoAgregado(), outros: novoAgregado() };
+  const grupos = { whatsapp: novoAgregado(), balcao: novoAgregado(), '99food': novoAgregado(), outros: novoAgregado() };
   for (const pedido of pedidos) {
     const grupo = grupoDoCanal(pedido.canal);
     const ag = grupos[grupo];
@@ -173,24 +175,34 @@ function totalDosCanais(grupos) {
   return t;
 }
 
+/** Vendas diretas = WhatsApp + Balcão (tudo que não passa pela 99): unidades, lucro e lucro por unidade. */
+function vendasDiretas(grupos) {
+  const partes = [grupos.whatsapp, grupos.balcao];
+  const soma = (campo) => partes.reduce((s, g) => s + g[campo], 0);
+  const unidades = soma('unidades');
+  const lucro = soma('lucro_liquido_centavos');
+  return { unidades, lucro_liquido_centavos: lucro, lucro_por_unidade_centavos: unidades > 0 ? divArredonda(lucro, unidades) : null };
+}
+
 /**
- * Veredito "a 99 compensa?": só números, o front monta a frase.
- * tipo: sem_vendas | so_whatsapp | so_99 | whatsapp_ganha | 99_ganha | empate.
- * preco_empate_99_centavos: preço por unidade na 99 que igualaria o lucro por unidade do WhatsApp,
+ * Veredito "a 99 compensa?": só números, o front monta a frase. Compara a 99Food com as vendas diretas
+ * (WhatsApp + Balcão + loja).
+ * tipo: sem_vendas | so_diretas | so_99 | diretas_ganha | 99_ganha | empate.
+ * preco_empate_99_centavos: preço por unidade na 99 que igualaria o lucro por unidade das vendas diretas,
  * mantendo custo médio, taxas atuais e mensalidade rateada nas unidades vendidas na 99 (arredonda para cima).
  */
 function veredito(grupos, cfg) {
-  const w = grupos.whatsapp;
+  const w = vendasDiretas(grupos);
   const n = grupos['99food'];
   const base = {
-    lucro_unidade_whatsapp_centavos: w.lucro_por_unidade_centavos,
+    lucro_unidade_diretas_centavos: w.lucro_por_unidade_centavos,
     lucro_unidade_99_centavos: n.lucro_por_unidade_centavos,
     diferenca_centavos: null,
     preco_medio_99_centavos: n.preco_medio_centavos,
     preco_empate_99_centavos: null,
   };
   if (w.unidades === 0 && n.unidades === 0) return { ...base, tipo: 'sem_vendas' };
-  if (n.unidades === 0) return { ...base, tipo: 'so_whatsapp' };
+  if (n.unidades === 0) return { ...base, tipo: 'so_diretas' };
   if (w.unidades === 0) return { ...base, tipo: 'so_99' };
   const diferenca = w.lucro_por_unidade_centavos - n.lucro_por_unidade_centavos;
   base.diferenca_centavos = diferenca;
@@ -202,7 +214,7 @@ function veredito(grupos, cfg) {
     const alvo = w.lucro_por_unidade_centavos + custoMedio + fixaPorUnidade + mensalidadePorUnidade;
     base.preco_empate_99_centavos = Math.ceil((alvo * 10000) / (10000 - pct) - 1e-9);
   }
-  const tipo = diferenca === 0 ? 'empate' : diferenca > 0 ? 'whatsapp_ganha' : '99_ganha';
+  const tipo = diferenca === 0 ? 'empate' : diferenca > 0 ? 'diretas_ganha' : '99_ganha';
   return { ...base, tipo };
 }
 
@@ -267,7 +279,68 @@ function mensalidadeDoPeriodo(mensalidadeCentavos, de, ate) {
   return Math.round(total + 1e-9);
 }
 
+/**
+ * Três grupos FIXOS de gasto, iguais no filtro, nos subtotais e no backend:
+ *  - 'ingredientes': ingredientes e embalagens. Informativo: NÃO desconta do lucro (o consumo já está no
+ *    custo de produção das vendas).
+ *  - 'utensilios': desconta do lucro.
+ *  - 'contas': contas da casa (gás, energia, anúncios, outros). Desconta do lucro.
+ * Categoria sem acento/caixa (Insumo(s), Ingrediente(s), Embalagem(ns) => ingredientes; Utensílio(s) => utensílios).
+ * `tipoInsumo` é o tipo do item da Despensa de onde o lançamento veio (ingrediente/embalagem/utensilio), se veio.
+ * O utensílio ganha de qualquer outra pista (categoria ou origem).
+ */
+const CATEGORIAS_INGREDIENTES = new Set(['insumo', 'insumos', 'ingrediente', 'ingredientes', 'embalagem', 'embalagens']);
+const CATEGORIAS_UTENSILIOS = new Set(['utensilio', 'utensilios']);
+const GRUPOS_GASTO = Object.freeze(['ingredientes', 'utensilios', 'contas']);
+
+function categoriaNormalizada(categoria) {
+  if (typeof categoria !== 'string') return '';
+  return categoria.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+
+function grupoDoGasto(categoria, tipoInsumo = null) {
+  const c = categoriaNormalizada(categoria);
+  if (CATEGORIAS_UTENSILIOS.has(c) || tipoInsumo === 'utensilio') return 'utensilios';
+  if (CATEGORIAS_INGREDIENTES.has(c) || tipoInsumo === 'ingrediente' || tipoInsumo === 'embalagem') return 'ingredientes';
+  return 'contas';
+}
+
+/** Compra de ingrediente/embalagem (grupo informativo). Compatível com o nome antigo. */
+function ehCompraDeInsumo(categoria) {
+  return grupoDoGasto(categoria) === 'ingredientes';
+}
+
+/** Soma de gastos por grupo: { ingredientes, utensilios, contas } em centavos. */
+function gastosVazios() {
+  return { ingredientes: 0, utensilios: 0, contas: 0 };
+}
+
+/**
+ * UMA conta de lucro do mês (Início, Financeiro e lucro por hora usam esta).
+ * `total` = totalDosCanais; `gastos` = { ingredientes, utensilios, contas }.
+ * lucro = faturamento - custo de produção - taxas/entrega/mensalidade - utensílios - contas.
+ * Ingredientes/embalagens NÃO descontam (já estão no custo de produção).
+ */
+function resumoDoMes(total, gastos = gastosVazios()) {
+  const taxas = total.taxas_99_centavos + total.taxa_cartao_centavos + total.entrega_propria_centavos + total.mensalidade_99_centavos;
+  const extras = gastos.utensilios + gastos.contas;
+  const custos = total.custo_producao_centavos + taxas + extras;
+  return {
+    pedidos: total.pedidos,
+    faturamento_centavos: total.faturamento_centavos,
+    custo_producao_centavos: total.custo_producao_centavos,
+    taxas_centavos: taxas,
+    gastos_extras_centavos: extras,
+    utensilios_centavos: gastos.utensilios,
+    contas_centavos: gastos.contas,
+    compras_insumos_centavos: gastos.ingredientes,
+    custos_centavos: custos,
+    lucro_centavos: total.faturamento_centavos - custos,
+    horas_minutos: total.horas_minutos,
+  };
+}
+
 module.exports = {
-  divArredonda, porBp, ratear, configDe, grupoDoCanal, calcularCanais, totalDosCanais, veredito,
+  ehCompraDeInsumo, grupoDoGasto, gastosVazios, resumoDoMes, vendasDiretas, GRUPOS_GASTO, divArredonda, porBp, ratear, configDe, grupoDoCanal, calcularCanais, totalDosCanais, veredito,
   diaValido, mesValido, limitesDoMes, ultimosMeses, mensalidadeDoPeriodo, diasNoMes,
 };

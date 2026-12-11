@@ -1,0 +1,37 @@
+import { render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('../painel/Premio', () => ({ default: () => <p>PREMIO</p> }));
+vi.mock('../painel/Codigos', () => ({ default: () => <p>CODIGOS</p> }));
+vi.mock('../painel/Clientes', () => ({ default: () => <p>SELOS</p> }));
+vi.mock('../painel/Insights', () => ({ default: () => <p>RESUMO</p> }));
+vi.mock('../painel/Ajustes', () => ({ default: () => <p>AJUSTES</p> }));
+
+import FidelidadePainel from './FidelidadePainel';
+
+const abrir = (url: string) =>
+  render(
+    <MemoryRouter initialEntries={[url]}>
+      <FidelidadePainel />
+    </MemoryRouter>
+  );
+
+describe('painel da fidelidade', () => {
+  it('abre em "Entregar prêmio" e todas as abas estão visíveis (sem rolagem horizontal)', () => {
+    abrir('/fidelidade-painel');
+    const abas = screen.getAllByRole('tab').map((a) => a.textContent);
+    expect(abas).toEqual(['Entregar prêmio', 'Códigos', 'Selos', 'Resumo', 'Imprimir', 'Ajustes']);
+    expect(screen.getByRole('tab', { name: 'Entregar prêmio' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tablist').className).not.toContain('overflow-x');
+    expect(screen.getByText('PREMIO')).toBeInTheDocument();
+  });
+
+  it('?aba=premio e ?aba=codigos escolhem a aba; valor inválido cai em "Entregar prêmio"', () => {
+    const { unmount } = abrir('/fidelidade-painel?aba=codigos');
+    expect(screen.getByText('CODIGOS')).toBeInTheDocument();
+    unmount();
+    abrir('/fidelidade-painel?aba=xyz');
+    expect(screen.getByText('PREMIO')).toBeInTheDocument();
+  });
+});

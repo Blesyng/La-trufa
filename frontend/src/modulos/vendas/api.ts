@@ -93,8 +93,10 @@ export function statusHttp(erro: unknown): number | null {
 }
 
 // ---------------------------------------------------------------------------
-// Produtos (grade de sabores)
+// Produtos (grade de sabores — inclui saldo_unidades retornado por GET /api/produtos)
 // ---------------------------------------------------------------------------
+
+export type { ProdutoVenda };
 
 export async function listarProdutosVenda(): Promise<ProdutoVenda[]> {
   const { data } = await api.get<Pagina<ProdutoVenda>>('/produtos', { params: { limit: 100, ordem: 'nome' } });

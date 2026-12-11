@@ -135,7 +135,7 @@ const ComparacaoCanais: React.FC<Props> = ({
         {aviso && (
           <p role="alert" className="flex items-start gap-2 rounded-card bg-danger p-3 text-sm font-extrabold text-danger-contrast">
             <AlertTriangle size={20} aria-hidden="true" className="mt-0.5 shrink-0" />
-            <span>⚠️ {aviso}</span>
+            <span>{aviso}</span>
           </p>
         )}
       </CartaoMarca>

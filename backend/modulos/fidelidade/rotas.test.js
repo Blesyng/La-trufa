@@ -22,9 +22,12 @@ const B = {};
 const cookieDe = (id) => ({ ladoces_access: emitirAccess({ id }) });
 
 /** Chamada pública com token e IP simulado (trust proxy = 1 nos testes). */
-async function pub(metodo, caminho, { token, ip = '10.0.0.1', corpo } = {}) {
+async function pub(metodo, caminho, { token, headerToken = 'authorization', ip = '10.0.0.1', corpo } = {}) {
   const cab = { 'x-forwarded-for': ip };
-  if (token) cab.authorization = `Bearer ${token}`;
+  if (token) {
+    if (headerToken === 'authorization') cab.authorization = `Bearer ${token}`;
+    else cab[headerToken] = token;
+  }
   if (corpo !== undefined) cab['content-type'] = 'application/json';
   const res = await fetch(base + caminho, {
     method: metodo, headers: cab, body: corpo !== undefined ? JSON.stringify(corpo) : undefined,
@@ -57,25 +60,60 @@ async function gerar(cookies, corpo = { quantidade: 1 }) {
 }
 
 // Por padrão é uma venda concretizada (entregue e paga), como a Venda rápida grava.
-async function criarPedido(org, itens, canal = 'whatsapp', { status = 'entregue', pago = null } = {}) {
+async function criarPedido(org, itens, canal = 'whatsapp', { status = 'entregue', pago = null, customerId = null } = {}) {
   n += 1;
   const total = itens.reduce((s, i) => s + i.qtd * i.preco, 0);
   const { rows } = await banco.pool.query(
-    `INSERT INTO orders (organization_id, numero, canal, tipo_entrega, subtotal_centavos, total_centavos, custo_total_centavos,
+    `INSERT INTO orders (organization_id, numero, customer_id, canal, tipo_entrega, subtotal_centavos, total_centavos, custo_total_centavos,
                          status, pago_centavos)
-     VALUES ($1, $2, $3, 'retirada', $4, $4, 0, $5, $6) RETURNING id`,
-    [org, n, canal, total, status, pago === null ? total : pago]
+     VALUES ($1, $2, $3, $4, 'retirada', $5, $5, 250, $6, $7) RETURNING id, numero`,
+    [org, n, customerId, canal, total, status, pago === null ? total : pago]
   );
   const id = Number(rows[0].id);
   for (const i of itens) {
     await banco.pool.query(
       `INSERT INTO order_items (organization_id, order_id, nome_produto, quantidade, preco_unitario_centavos,
                                 custo_unitario_centavos, custo_total_centavos, total_centavos)
-       VALUES ($1, $2, $3, $4, $5, 0, 0, $6)`,
-      [org, id, i.nome, i.qtd, i.preco, i.qtd * i.preco]
+       VALUES ($1, $2, $3, $4, $5, 120, $6, $7)`,
+      [org, id, i.nome, i.qtd, i.preco, i.qtd * 120, i.qtd * i.preco]
     );
   }
   return id;
+}
+
+async function criarProduto(org, {
+  nome,
+  descricao = null,
+  categoria = 'Outros',
+  preco = 600,
+  custoManual = 200,
+  preco99 = 800,
+  margem = 30,
+  foto = null,
+  publicadoLoja = false,
+  ativo = true,
+  receitaId = null,
+}) {
+  const { rows } = await banco.pool.query(
+    `INSERT INTO products
+       (organization_id, nome, descricao, categoria, receita_id, custo_manual_centavos,
+        preco_centavos, preco_99food_centavos, margem_minima_percentual, foto, publicado_loja, ativo)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+     RETURNING id`,
+    [
+      org, nome, descricao, categoria, receitaId, receitaId ? null : custoManual,
+      preco, preco99, margem, foto, publicadoLoja, ativo,
+    ]
+  );
+  return Number(rows[0].id);
+}
+
+async function movimentarEstoque(org, { itemTipo = 'produto', itemId, tipo = 'producao', deltaMilesimos, motivo = null }) {
+  await banco.pool.query(
+    `INSERT INTO stock_movements (organization_id, item_tipo, item_id, tipo, delta_milesimos, motivo)
+     VALUES ($1, $2, $3, $4, $5, $6)`,
+    [org, itemTipo, itemId, tipo, deltaMilesimos, motivo]
+  );
 }
 
 async function leadId(cookies, whatsapp) {
@@ -90,6 +128,8 @@ describe('fidelidade: /api/fidelidade', () => {
     A.org = await criarOrganizacao(pool, { nome: 'Loja A', slug: 'loja-a' });
     B.org = await criarOrganizacao(pool, { nome: 'Loja B', slug: 'loja-b' });
     A.cookies = cookieDe(await criarUsuario(pool, { org: A.org, email: 'a@fid.test', papel: 'owner', nome: 'A' }));
+    A.managerCookies = cookieDe(await criarUsuario(pool, { org: A.org, email: 'am@fid.test', papel: 'manager', nome: 'AM' }));
+    A.staffCookies = cookieDe(await criarUsuario(pool, { org: A.org, email: 'as@fid.test', papel: 'staff', nome: 'AS' }));
     B.cookies = cookieDe(await criarUsuario(pool, { org: B.org, email: 'b@fid.test', papel: 'owner', nome: 'B' }));
     ({ base, fechar } = await subir(criarApp({ pool, limites: LIMITE_ALTO, trustProxy: 1 })));
   });
@@ -402,6 +442,473 @@ describe('fidelidade: /api/fidelidade', () => {
     it('rotas do painel exigem login', async () => {
       assert.equal((await chamar(base, 'GET', '/api/fidelidade/leads')).status, 401);
       assert.equal((await chamar(base, 'POST', '/api/fidelidade/codigos', { corpo: { quantidade: 1 } })).status, 401);
+    });
+  });
+
+  describe('portal do cliente: dados públicos da loja no config', () => {
+    it('avaliacao_google_url: aceita hosts do Google em https, normaliza vazio e rejeita o resto com 400', async () => {
+      const patch = (valor) => chamar(base, 'PATCH', '/api/fidelidade/config', { cookies: A.cookies, corpo: { avaliacao_google_url: valor } });
+      const ok = await patch('  https://g.page/r/CUh4RKceQHFKEAE/review ');
+      assert.equal(ok.status, 200, ok.texto);
+      assert.equal(ok.json.config.avaliacao_google_url, 'https://g.page/r/CUh4RKceQHFKEAE/review');
+      for (const valido of ['https://maps.app.goo.gl/abc123', 'https://www.google.com/maps/place/x', 'https://search.google.com/local/writereview?placeid=abc']) {
+        assert.equal((await patch(valido)).status, 200, valido);
+      }
+      for (const ruim of ['http://g.page/r/x/review', 'https://evil.com/g.page', 'https://g.page.evil.com/x', 'javascript:alert(1)', 'g.page/r/x', 'https://user:senha@g.page/x', 42]) {
+        const r = await patch(ruim);
+        assert.equal(r.status, 400, String(ruim));
+        assert.match(r.json.error, /Link de avaliação inválido/);
+      }
+      // Aceito por último continua gravado; público e cartão devolvem o campo.
+      const pubCfg = await pub('GET', '/api/fidelidade/publico/config?l=loja-a', { ip: ipNovo() });
+      assert.equal(pubCfg.json.config.avaliacao_google_url, 'https://search.google.com/local/writereview?placeid=abc');
+      const { token } = await cadastrar('loja-a', 'Cliente Google');
+      const cartao = await pub('GET', '/api/fidelidade/publico/cartao', { token, headerToken: 'x-fidelidade-token', ip: ipNovo() });
+      assert.equal(cartao.json.config.avaliacao_google_url, 'https://search.google.com/local/writereview?placeid=abc');
+      const painelCfg = await chamar(base, 'GET', '/api/fidelidade/config', { cookies: A.cookies });
+      assert.equal(painelCfg.json.config.avaliacao_google_url, 'https://search.google.com/local/writereview?placeid=abc');
+      // Vazio limpa; Loja B nunca vê o link da A.
+      assert.equal((await patch('  ')).json.config.avaliacao_google_url, null);
+      const pubB = await pub('GET', '/api/fidelidade/publico/config?l=loja-b', { ip: ipNovo() });
+      assert.equal(pubB.json.config.avaliacao_google_url, null);
+    });
+
+    it('validar código: mensagens específicas (tamanho errado, inexistente, validade configurada)', async () => {
+      const { token } = await cadastrar('loja-a', 'Cliente Msgs');
+      const curto = await pub('POST', '/api/fidelidade/publico/validar', { token, ip: ipNovo(), corpo: { codigo: 'AB' } });
+      assert.equal(curto.status, 400);
+      assert.match(curto.json.error, /4 letras ou números/);
+      const inexistente = await pub('POST', '/api/fidelidade/publico/validar', { token, ip: ipNovo(), corpo: { codigo: 'ZZZZ' } });
+      assert.equal(inexistente.status, 400);
+      assert.match(inexistente.json.error, /não encontrado/);
+      const [exp] = await gerar(A.cookies, { quantidade: 1 });
+      await banco.pool.query(`UPDATE fidelidade_codigos SET expira_em = now() - interval '1 hour' WHERE id = $1`, [exp.id]);
+      const r = await pub('POST', '/api/fidelidade/publico/validar', { token, ip: ipNovo(), corpo: { codigo: exp.codigo } });
+      assert.match(r.json.error, /expirou.*validade é de \d+ dias/);
+    });
+
+    it('PATCH /config atualiza e normaliza whatsapp_loja, instagram_loja, horario_funcionamento e mensagem_cliente', async () => {
+      const r = await chamar(base, 'PATCH', '/api/fidelidade/config', {
+        cookies: A.cookies,
+        corpo: {
+          whatsapp_loja: '(11) 98765-4321',
+          instagram_loja: '@@latruffa.doces ',
+          horario_funcionamento: 'Seg a Sáb, 10h às 20h',
+          mensagem_cliente: 'Faça seu pedido pelo WhatsApp e acumule selos!',
+        },
+      });
+      assert.equal(r.status, 200, r.texto);
+      assert.equal(r.json.config.whatsapp_loja, '5511987654321');
+      assert.equal(r.json.config.instagram_loja, 'latruffa.doces');
+      assert.equal(r.json.config.horario_funcionamento, 'Seg a Sáb, 10h às 20h');
+      assert.equal(r.json.config.mensagem_cliente, 'Faça seu pedido pelo WhatsApp e acumule selos!');
+
+      // GET /config, GET /publico/config e GET /publico/cartao refletem os 4 campos.
+      const painelCfg = await chamar(base, 'GET', '/api/fidelidade/config', { cookies: A.cookies });
+      assert.equal(painelCfg.status, 200);
+      assert.equal(painelCfg.json.config.whatsapp_loja, '5511987654321');
+      assert.equal(painelCfg.json.config.instagram_loja, 'latruffa.doces');
+      assert.equal(painelCfg.json.config.horario_funcionamento, 'Seg a Sáb, 10h às 20h');
+      assert.equal(painelCfg.json.config.mensagem_cliente, 'Faça seu pedido pelo WhatsApp e acumule selos!');
+
+      const pubCfg = await pub('GET', '/api/fidelidade/publico/config?l=loja-a', { ip: ipNovo() });
+      assert.equal(pubCfg.status, 200);
+      assert.equal(pubCfg.json.config.whatsapp_loja, '5511987654321');
+      assert.equal(pubCfg.json.config.instagram_loja, 'latruffa.doces');
+      assert.equal(pubCfg.json.config.horario_funcionamento, 'Seg a Sáb, 10h às 20h');
+      assert.equal(pubCfg.json.config.mensagem_cliente, 'Faça seu pedido pelo WhatsApp e acumule selos!');
+
+      const { token } = await cadastrar('loja-a', 'Cliente Portal');
+      const cartao = await pub('GET', '/api/fidelidade/publico/cartao', {
+        token,
+        headerToken: 'x-fidelidade-token',
+        ip: ipNovo(),
+      });
+      assert.equal(cartao.status, 200);
+      assert.equal(cartao.json.config.whatsapp_loja, '5511987654321');
+      assert.equal(cartao.json.config.instagram_loja, 'latruffa.doces');
+      assert.equal(cartao.json.config.horario_funcionamento, 'Seg a Sáb, 10h às 20h');
+      assert.equal(cartao.json.config.mensagem_cliente, 'Faça seu pedido pelo WhatsApp e acumule selos!');
+
+      // Isolamento: Loja B continua com os campos nulos.
+      const pubCfgB = await pub('GET', '/api/fidelidade/publico/config?l=loja-b', { ip: ipNovo() });
+      assert.equal(pubCfgB.status, 200);
+      assert.equal(pubCfgB.json.config.whatsapp_loja, null);
+      assert.equal(pubCfgB.json.config.instagram_loja, null);
+      assert.equal(pubCfgB.json.config.horario_funcionamento, null);
+      assert.equal(pubCfgB.json.config.mensagem_cliente, null);
+    });
+
+    it('normaliza DDD 55 (11 dígitos), fixo (10 dígitos), com DDI 55 e aceita vazio/null para limpar', async () => {
+      const ddd55 = await chamar(base, 'PATCH', '/api/fidelidade/config', {
+        cookies: B.cookies, corpo: { whatsapp_loja: '55999887766' },
+      });
+      assert.equal(ddd55.status, 200, ddd55.texto);
+      assert.equal(ddd55.json.config.whatsapp_loja, '5555999887766');
+
+      const fixo = await chamar(base, 'PATCH', '/api/fidelidade/config', {
+        cookies: B.cookies, corpo: { whatsapp_loja: '(11) 3333-4444' },
+      });
+      assert.equal(fixo.status, 200);
+      assert.equal(fixo.json.config.whatsapp_loja, '551133334444');
+
+      const comDdi = await chamar(base, 'PATCH', '/api/fidelidade/config', {
+        cookies: B.cookies, corpo: { whatsapp_loja: '+55 21 98888-7777' },
+      });
+      assert.equal(comDdi.status, 200);
+      assert.equal(comDdi.json.config.whatsapp_loja, '5521988887777');
+
+      const limpaVazio = await chamar(base, 'PATCH', '/api/fidelidade/config', {
+        cookies: B.cookies,
+        corpo: { whatsapp_loja: '', instagram_loja: '   ', horario_funcionamento: '', mensagem_cliente: '' },
+      });
+      assert.equal(limpaVazio.status, 200);
+      assert.equal(limpaVazio.json.config.whatsapp_loja, null);
+      assert.equal(limpaVazio.json.config.instagram_loja, null);
+      assert.equal(limpaVazio.json.config.horario_funcionamento, null);
+      assert.equal(limpaVazio.json.config.mensagem_cliente, null);
+
+      const limpaNull = await chamar(base, 'PATCH', '/api/fidelidade/config', {
+        cookies: B.cookies,
+        corpo: { whatsapp_loja: null, instagram_loja: null, horario_funcionamento: null, mensagem_cliente: null },
+      });
+      assert.equal(limpaNull.status, 200);
+      assert.equal(limpaNull.json.config.whatsapp_loja, null);
+    });
+
+    it('recusa (400) valores inválidos nos campos públicos da loja', async () => {
+      for (const corpo of [
+        { whatsapp_loja: '12345' },
+        { whatsapp_loja: '119999988889999' },
+        { whatsapp_loja: 'sem-digitos' },
+        { whatsapp_loja: '4411999998888' },
+        { whatsapp_loja: 11999998888 },
+        { instagram_loja: 'a'.repeat(61) },
+        { instagram_loja: 123 },
+        { horario_funcionamento: 'h'.repeat(161) },
+        { horario_funcionamento: ['seg'] },
+        { mensagem_cliente: 'm'.repeat(301) },
+        { mensagem_cliente: { texto: 'oi' } },
+      ]) {
+        const r = await chamar(base, 'PATCH', '/api/fidelidade/config', { cookies: B.cookies, corpo });
+        assert.equal(r.status, 400, `esperado 400 para ${JSON.stringify(corpo)}, veio ${r.status}: ${r.texto}`);
+      }
+    });
+
+    it('papel: staff lê GET /config (200), mas recebe 403 em PATCH/PUT /config; manager pode salvar (200)', async () => {
+      assert.equal((await chamar(base, 'GET', '/api/fidelidade/config', { cookies: A.staffCookies })).status, 200);
+      assert.equal((await chamar(base, 'PATCH', '/api/fidelidade/config', {
+        cookies: A.staffCookies, corpo: { horario_funcionamento: 'Tentativa staff' },
+      })).status, 403);
+      assert.equal((await chamar(base, 'PUT', '/api/fidelidade/config', {
+        cookies: A.staffCookies, corpo: { horario_funcionamento: 'Tentativa staff' },
+      })).status, 403);
+      const okManager = await chamar(base, 'PATCH', '/api/fidelidade/config', {
+        cookies: A.managerCookies, corpo: { horario_funcionamento: 'Ter a Dom, 11h às 21h' },
+      });
+      assert.equal(okManager.status, 200, okManager.texto);
+      assert.equal(okManager.json.config.horario_funcionamento, 'Ter a Dom, 11h às 21h');
+    });
+  });
+
+  describe('portal do cliente: GET /publico/cardapio', () => {
+    it('retorna produtos ativos com preço, disponivel_agora, foto e categoria sem expor custo/margem nem outra loja', async () => {
+      const { rows: [receitaA] } = await banco.pool.query(
+        `INSERT INTO recipes (organization_id, nome, rendimento_unidades, categoria)
+         VALUES ($1, 'Receita Ninho', 10, 'Dindins — Especiais') RETURNING id`,
+        [A.org]
+      );
+      const fotoTeste = 'data:image/png;base64,iVBORw0KGgo=';
+      const pPublicado = await criarProduto(A.org, {
+        nome: 'Morango Gourmet',
+        descricao: 'Com pedaços de morango',
+        categoria: 'Dindins — Especiais',
+        preco: 700,
+        custoManual: 210,
+        foto: fotoTeste,
+        publicadoLoja: true,
+      });
+      const pComReceita = await criarProduto(A.org, {
+        nome: 'Ninho com Nutella',
+        descricao: 'Cremoso',
+        categoria: 'Outros',
+        preco: 850,
+        receitaId: Number(receitaA.id),
+        publicadoLoja: false,
+      });
+      const pSemSaldo = await criarProduto(A.org, {
+        nome: 'Abacaxi com Hortelã',
+        preco: 500,
+        publicadoLoja: false,
+      });
+      // Não devem aparecer: inativo ou preço zero.
+      await criarProduto(A.org, { nome: 'Sabor Desativado', preco: 600, ativo: false, publicadoLoja: false });
+      await criarProduto(A.org, { nome: 'Sabor Sem Preço', preco: 0, ativo: true, publicadoLoja: false });
+      // Produto da Loja B não deve vazar na Loja A.
+      const pLojaB = await criarProduto(B.org, {
+        nome: 'Segredo Loja B', preco: 900, publicadoLoja: true,
+      });
+
+      // Estoque de produtos (1000 milésimos = 1 unidade):
+      // Morango: +15 un, -3 un => 12 un
+      await movimentarEstoque(A.org, { itemTipo: 'produto', itemId: pPublicado, tipo: 'producao', deltaMilesimos: 15000 });
+      await movimentarEstoque(A.org, { itemTipo: 'produto', itemId: pPublicado, tipo: 'venda', deltaMilesimos: -3000 });
+      // Movimento de insumo com o mesmo item_id NÃO deve contaminar saldo_unidades do produto.
+      await movimentarEstoque(A.org, { itemTipo: 'insumo', itemId: pPublicado, tipo: 'entrada', deltaMilesimos: 99000 });
+      // Movimento na Loja B com o mesmo item_id NÃO deve contaminar a Loja A.
+      await movimentarEstoque(B.org, { itemTipo: 'produto', itemId: pPublicado, tipo: 'producao', deltaMilesimos: 50000 });
+      // Ninho: saldo negativo por ajuste => clamp para 0 (inteiro >= 0).
+      await movimentarEstoque(A.org, {
+        itemTipo: 'produto', itemId: pComReceita, tipo: 'ajuste', deltaMilesimos: -2000, motivo: 'acerto',
+      });
+      // Estoque na Loja B
+      await movimentarEstoque(B.org, { itemTipo: 'produto', itemId: pLojaB, tipo: 'producao', deltaMilesimos: 7000 });
+
+      const r = await pub('GET', '/api/fidelidade/publico/cardapio?l=loja-a', { ip: ipNovo() });
+      assert.equal(r.status, 200, r.texto);
+      assert.equal(r.json.loja, 'Loja A');
+      assert.deepEqual(Object.keys(r.json.config).sort(), [
+        'avaliacao_google_url', 'horario_funcionamento', 'instagram_loja', 'mensagem_cliente', 'nome_promocao', 'whatsapp_loja',
+      ]);
+      assert.equal(r.json.config.whatsapp_loja, '5511987654321');
+      assert.equal(r.json.config.instagram_loja, 'latruffa.doces');
+
+      const nomes = r.json.produtos.map((p) => p.nome);
+      assert.deepEqual(nomes, ['Morango Gourmet', 'Ninho com Nutella', 'Abacaxi com Hortelã']);
+      assert.ok(!nomes.includes('Sabor Desativado'));
+      assert.ok(!nomes.includes('Sabor Sem Preço'));
+      assert.ok(!nomes.includes('Segredo Loja B'));
+
+      const morango = r.json.produtos[0];
+      assert.deepEqual(morango, {
+        id: pPublicado,
+        nome: 'Morango Gourmet',
+        descricao: 'Com pedaços de morango',
+        categoria: 'Dindins — Especiais',
+        preco_centavos: 700,
+        foto: fotoTeste,
+        disponivel_agora: true,
+      });
+
+      const ninho = r.json.produtos.find((p) => p.id === pComReceita);
+      assert.equal(ninho.categoria, 'Dindins — Especiais');
+      assert.equal(ninho.disponivel_agora, false);
+
+      const abacaxi = r.json.produtos.find((p) => p.id === pSemSaldo);
+      assert.equal(abacaxi.disponivel_agora, false);
+      assert.ok(!r.texto.includes('saldo_unidades'));
+
+      // Nenhum campo interno de custo/margem/receita/99food vaza.
+      for (const prod of r.json.produtos) {
+        assert.deepEqual(Object.keys(prod).sort(), [
+          'categoria', 'descricao', 'disponivel_agora', 'foto', 'id', 'nome', 'preco_centavos',
+        ]);
+      }
+
+      // Loja B vê apenas os seus produtos e saldos.
+      const rB = await pub('GET', '/api/fidelidade/publico/cardapio?l=loja-b', { ip: ipNovo() });
+      assert.equal(rB.status, 200);
+      assert.equal(rB.json.loja, 'Loja B');
+      assert.equal(rB.json.produtos.length, 1);
+      assert.equal(rB.json.produtos[0].nome, 'Segredo Loja B');
+      assert.equal(rB.json.produtos[0].disponivel_agora, true);
+
+      // Resolução segura de loja: sem slug com 2 lojas -> 400; slug inexistente -> 404.
+      assert.equal((await pub('GET', '/api/fidelidade/publico/cardapio', { ip: ipNovo() })).status, 400);
+      assert.equal((await pub('GET', '/api/fidelidade/publico/cardapio?l=inexistente', { ip: ipNovo() })).status, 404);
+    });
+
+    it('aplica rate limit (429) configurado via limites em /publico/cardapio', async () => {
+      const limitado = await subir(criarApp({ pool: banco.pool, limites: { publicoIpMax: 2 }, trustProxy: 1 }));
+      try {
+        const ip = ipNovo();
+        const url = `${limitado.base}/api/fidelidade/publico/cardapio?l=loja-a`;
+        const r1 = await fetch(url, { headers: { 'x-forwarded-for': ip } });
+        const r2 = await fetch(url, { headers: { 'x-forwarded-for': ip } });
+        const r3 = await fetch(url, { headers: { 'x-forwarded-for': ip } });
+        assert.equal(r1.status, 200);
+        assert.equal(r2.status, 200);
+        assert.equal(r3.status, 429);
+      } finally {
+        await limitado.fechar();
+      }
+    });
+  });
+
+  describe('portal do cliente: GET /publico/pedidos', () => {
+    it('exige token opaco válido (401 sem token ou inválido) e aceita x-fidelidade-token', async () => {
+      const cli = await cadastrar('loja-a', 'Sem Pedidos');
+      assert.equal((await pub('GET', '/api/fidelidade/publico/pedidos', { ip: ipNovo() })).status, 401);
+      assert.equal((await pub('GET', `/api/fidelidade/publico/pedidos?whatsapp=${cli.whatsapp}`, { ip: ipNovo() })).status, 401);
+      assert.equal((await pub('GET', '/api/fidelidade/publico/pedidos', {
+        token: 'z'.repeat(43), headerToken: 'x-fidelidade-token', ip: ipNovo(),
+      })).status, 401);
+
+      const vazio = await pub('GET', '/api/fidelidade/publico/pedidos', {
+        token: cli.token, headerToken: 'x-fidelidade-token', ip: ipNovo(),
+      });
+      assert.equal(vazio.status, 200, vazio.texto);
+      assert.deepEqual(vazio.json, { pedidos: [] });
+    });
+
+    it('retorna apenas os pedidos cujo código o próprio cartão validou (customer_id sozinho não basta), sem duplicar e sem vazar outros clientes/lojas', async () => {
+      const cli1 = await cadastrar('loja-a', 'Cliente Um');
+      const cli2 = await cadastrar('loja-a', 'Cliente Dois');
+      const cliB = await cadastrar('loja-b', 'Cliente Loja B');
+
+      const { rows: [rowCli1] } = await banco.pool.query(
+        'SELECT id, customer_id FROM fidelidade_clientes WHERE organization_id = $1 AND whatsapp = $2',
+        [A.org, cli1.whatsapp]
+      );
+      const { rows: [rowCli2] } = await banco.pool.query(
+        'SELECT id, customer_id FROM fidelidade_clientes WHERE organization_id = $1 AND whatsapp = $2',
+        [A.org, cli2.whatsapp]
+      );
+      const { rows: [rowCliB] } = await banco.pool.query(
+        'SELECT id, customer_id FROM fidelidade_clientes WHERE organization_id = $1 AND whatsapp = $2',
+        [B.org, cliB.whatsapp]
+      );
+
+      // 1) Pedido ligado via código validado pelo Cliente Um (também preenche orders.customer_id: não pode duplicar!).
+      const pCodigo = await criarPedido(A.org, [
+        { nome: 'Maracujá', qtd: 2, preco: 600 },
+        { nome: 'Pistache', qtd: 1, preco: 900 },
+      ], '99food');
+      const [cod1] = await gerar(A.cookies, { pedido_id: pCodigo });
+      const val = await pub('POST', '/api/fidelidade/publico/validar', {
+        token: cli1.token, headerToken: 'x-fidelidade-token', ip: ipNovo(), corpo: { codigo: cod1.codigo },
+      });
+      assert.equal(val.status, 200);
+
+      // 2) Pedido criado diretamente para o customer_id do Cliente Um (sem código de fidelidade).
+      const pDireto = await criarPedido(A.org, [
+        { nome: 'Coco Queimado', qtd: 3, preco: 550 },
+      ], 'whatsapp', { customerId: Number(rowCli1.customer_id), status: 'em_producao' });
+
+      // 3) Pedido de OUTRO cliente da mesma loja (Cliente Dois) — NÃO pode aparecer para Cliente Um.
+      const pOutroCliente = await criarPedido(A.org, [
+        { nome: 'Sabor Privado Cli2', qtd: 1, preco: 700 },
+      ], 'whatsapp', { customerId: Number(rowCli2.customer_id) });
+
+      // 4) Pedido sem cliente (customer_id NULL) na Loja A — NÃO pode aparecer para ninguém.
+      await criarPedido(A.org, [{ nome: 'Venda Balcão Anônima', qtd: 1, preco: 500 }], 'balcao');
+
+      // 5) Pedido na Loja B — NÃO pode aparecer para Cliente Um.
+      const pLojaB = await criarPedido(B.org, [
+        { nome: 'Sabor Loja B', qtd: 2, preco: 800 },
+      ], 'whatsapp', { customerId: Number(rowCliB.customer_id) });
+
+      const r1 = await pub('GET', '/api/fidelidade/publico/pedidos', {
+        token: cli1.token, headerToken: 'x-fidelidade-token', ip: ipNovo(),
+      });
+      assert.equal(r1.status, 200, r1.texto);
+      assert.equal(r1.json.pedidos.length, 1);
+      assert.deepEqual(r1.json.pedidos.map((p) => p.id), [pCodigo]);
+      assert.ok(pDireto); // ligado só por customer_id: não aparece
+      assert.ok(!r1.texto.includes('Coco Queimado'));
+
+      const pedCod = r1.json.pedidos[0];
+      assert.deepEqual(Object.keys(pedCod).sort(), [
+        'canal', 'criado_em', 'id', 'itens', 'numero', 'status', 'total_centavos',
+      ]);
+      assert.equal(pedCod.canal, '99food');
+      assert.equal(pedCod.total_centavos, 2100);
+      assert.deepEqual(pedCod.itens, [
+        { nome_produto: 'Maracujá', quantidade: 2, preco_unitario_centavos: 600 },
+        { nome_produto: 'Pistache', quantidade: 1, preco_unitario_centavos: 900 },
+      ]);
+      // Garante zero vazamento de custo ou pedidos de outros clientes/lojas.
+      assert.ok(!r1.texto.includes('custo_'));
+      assert.ok(!r1.texto.includes('Sabor Privado Cli2'));
+      assert.ok(!r1.texto.includes('Venda Balcão Anônima'));
+      assert.ok(!r1.texto.includes('Sabor Loja B'));
+
+      // Cliente Dois não validou código algum: não vê nada (pedido só com customer_id não conta).
+      const r2 = await pub('GET', '/api/fidelidade/publico/pedidos', {
+        token: cli2.token, headerToken: 'x-fidelidade-token', ip: ipNovo(),
+      });
+      assert.equal(r2.status, 200);
+      assert.ok(pOutroCliente);
+      assert.deepEqual(r2.json.pedidos, []);
+
+      // Cliente da Loja B vê apenas o próprio pedido da Loja B.
+      const rB = await pub('GET', '/api/fidelidade/publico/pedidos', {
+        token: cliB.token, headerToken: 'x-fidelidade-token', ip: ipNovo(),
+      });
+      assert.equal(rB.status, 200);
+      assert.ok(pLojaB);
+      assert.deepEqual(rB.json.pedidos, []);
+    });
+
+    it('VAZAMENTO: cliente que cadastra o WhatsApp de outra pessoa não vê o pedido dela', async () => {
+      const a = await cadastrar('loja-a', 'Dona do Número');
+      const { rows: [rowA] } = await banco.pool.query(
+        'SELECT customer_id FROM fidelidade_clientes WHERE organization_id = $1 AND whatsapp = $2', [A.org, a.whatsapp]
+      );
+      await criarPedido(A.org, [{ nome: 'Pedido Privado da A', qtd: 1, preco: 650 }], 'whatsapp', { customerId: Number(rowA.customer_id) });
+      // B cadastra "o número de A": o cartão de B fica ligado ao mesmo customers.
+      const intruso = await cadastrar('loja-a', 'Intruso');
+      await banco.pool.query(
+        'UPDATE fidelidade_clientes SET customer_id = $1 WHERE organization_id = $2 AND whatsapp = $3',
+        [rowA.customer_id, A.org, intruso.whatsapp]
+      );
+      const rB = await pub('GET', '/api/fidelidade/publico/pedidos', { token: intruso.token, headerToken: 'x-fidelidade-token', ip: ipNovo() });
+      assert.equal(rB.status, 200);
+      assert.deepEqual(rB.json.pedidos, []);
+      assert.ok(!rB.texto.includes('Pedido Privado da A'));
+    });
+
+    it('cliente sem customer_id (NULL) não recebe pedidos sem cliente da loja, mas vê pedidos cujo código validou', async () => {
+      const cli = await cadastrar('loja-a', 'Cliente Sem Customer');
+      const { rows: [row] } = await banco.pool.query(
+        'SELECT id FROM fidelidade_clientes WHERE organization_id = $1 AND whatsapp = $2',
+        [A.org, cli.whatsapp]
+      );
+      await banco.pool.query('UPDATE fidelidade_clientes SET customer_id = NULL WHERE id = $1', [row.id]);
+      await criarPedido(A.org, [{ nome: 'Anonimo', qtd: 1, preco: 400 }], 'balcao');
+
+      const antes = await pub('GET', '/api/fidelidade/publico/pedidos', {
+        token: cli.token, headerToken: 'x-fidelidade-token', ip: ipNovo(),
+      });
+      assert.equal(antes.status, 200);
+      assert.deepEqual(antes.json.pedidos, []);
+
+      // Vincula código direto no banco sem customer_id no cliente para testar o ramo fidelidade_codigos.
+      const pMeu = await criarPedido(A.org, [{ nome: 'Meu Sabor', qtd: 1, preco: 600 }], 'whatsapp');
+      const [cod] = await gerar(A.cookies, { pedido_id: pMeu });
+      await banco.pool.query(
+        'UPDATE fidelidade_codigos SET usado_em = now(), usado_por_cliente_id = $1 WHERE id = $2',
+        [row.id, cod.id]
+      );
+      const depois = await pub('GET', '/api/fidelidade/publico/pedidos', {
+        token: cli.token, headerToken: 'x-fidelidade-token', ip: ipNovo(),
+      });
+      assert.equal(depois.status, 200);
+      assert.deepEqual(depois.json.pedidos.map((p) => p.id), [pMeu]);
+    });
+
+    it('limita o histórico aos 20 pedidos mais recentes', async () => {
+      const cli = await cadastrar('loja-a', 'Cliente Frequente');
+      const { rows: [row] } = await banco.pool.query(
+        'SELECT id FROM fidelidade_clientes WHERE organization_id = $1 AND whatsapp = $2',
+        [A.org, cli.whatsapp]
+      );
+      const ids = [];
+      for (let i = 1; i <= 23; i++) {
+        const pid = await criarPedido(A.org, [{ nome: `Sabor ${i}`, qtd: 1, preco: 500 }], 'whatsapp');
+        const [cod] = await gerar(A.cookies, { pedido_id: pid });
+        await banco.pool.query(
+          'UPDATE fidelidade_codigos SET usado_em = now(), usado_por_cliente_id = $1 WHERE id = $2', [row.id, cod.id]
+        );
+        ids.push(pid);
+      }
+      const r = await pub('GET', '/api/fidelidade/publico/pedidos', {
+        token: cli.token, headerToken: 'x-fidelidade-token', ip: ipNovo(),
+      });
+      assert.equal(r.status, 200);
+      assert.equal(r.json.pedidos.length, 20);
+      assert.equal(r.json.pedidos[0].id, ids[22]);
+      assert.equal(r.json.pedidos[19].id, ids[3]);
     });
   });
 });

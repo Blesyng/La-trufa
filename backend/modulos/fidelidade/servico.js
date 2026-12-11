@@ -3,10 +3,21 @@
  * Regras do painel da Camila: configuração, geração e cancelamento de códigos, ajuste de selos
  * e baixa de resgate. Toda query filtra organization_id. Dinheiro em centavos.
  */
-const { ErroFidelidade, gerarTexto, idPositivo } = require('./comum');
+const {
+  ErroFidelidade,
+  gerarTexto,
+  idPositivo,
+  normalizarWhatsappLoja,
+  normalizarInstagramLoja,
+  normalizarAvaliacaoGoogleUrl,
+  normalizarTextoOpcional,
+} = require('./comum');
 
 const COLUNAS_CONFIG = `nome_promocao, selos_necessarios, descricao_premio, validade_codigo_dias,
-  ativo, url_publica, updated_at`;
+  ativo, url_publica, whatsapp_loja, instagram_loja, avaliacao_google_url, horario_funcionamento, mensagem_cliente, updated_at`;
+
+const MAX_HORARIO = 160;
+const MAX_MENSAGEM = 300;
 
 async function obterOuCriarConfig(pool, organizationId) {
   await pool.query(
@@ -21,19 +32,58 @@ async function obterOuCriarConfig(pool, organizationId) {
 }
 
 async function atualizarConfig(pool, organizationId, dados) {
+  if (!dados || typeof dados !== 'object' || Array.isArray(dados)) {
+    throw new ErroFidelidade('Dados inválidos.', 400);
+  }
   const atual = await obterOuCriarConfig(pool, organizationId);
-  const nomePromocao = dados.nome_promocao !== undefined ? String(dados.nome_promocao).trim() : atual.nome_promocao;
-  const selos = dados.selos_necessarios !== undefined ? Number(dados.selos_necessarios) : atual.selos_necessarios;
-  const premio = dados.descricao_premio !== undefined ? String(dados.descricao_premio).trim() : atual.descricao_premio;
-  const validade = dados.validade_codigo_dias !== undefined ? Number(dados.validade_codigo_dias) : atual.validade_codigo_dias;
-  const ativo = dados.ativo !== undefined ? Boolean(dados.ativo) : atual.ativo;
-  const url = dados.url_publica !== undefined ? String(dados.url_publica).trim() : atual.url_publica;
 
-  if (!nomePromocao) throw new ErroFidelidade('Nome da promoção é obrigatório.', 400);
+  let nomePromocao = atual.nome_promocao;
+  if (dados.nome_promocao !== undefined) {
+    if (typeof dados.nome_promocao !== 'string') {
+      throw new ErroFidelidade('Nome da promoção é obrigatório.', 400);
+    }
+    nomePromocao = dados.nome_promocao.trim();
+  }
+
+  const selos = dados.selos_necessarios !== undefined ? Number(dados.selos_necessarios) : atual.selos_necessarios;
+
+  let premio = atual.descricao_premio;
+  if (dados.descricao_premio !== undefined) {
+    if (typeof dados.descricao_premio !== 'string') {
+      throw new ErroFidelidade('Descrição do prêmio é obrigatória.', 400);
+    }
+    premio = dados.descricao_premio.trim();
+  }
+
+  const validade = dados.validade_codigo_dias !== undefined
+    ? Number(dados.validade_codigo_dias)
+    : atual.validade_codigo_dias;
+
+  let ativo = atual.ativo;
+  if (dados.ativo !== undefined) {
+    if (typeof dados.ativo !== 'boolean') {
+      throw new ErroFidelidade('Campo ativo deve ser verdadeiro ou falso.', 400);
+    }
+    ativo = dados.ativo;
+  }
+
+  let url = atual.url_publica;
+  if (dados.url_publica !== undefined) {
+    if (typeof dados.url_publica !== 'string') {
+      throw new ErroFidelidade('Informe uma URL pública válida (começando com https://).', 400);
+    }
+    url = dados.url_publica.trim();
+  }
+
+  if (!nomePromocao || nomePromocao.length > 120) {
+    throw new ErroFidelidade('Nome da promoção é obrigatório (até 120 caracteres).', 400);
+  }
   if (!Number.isInteger(selos) || selos < 1 || selos > 100) {
     throw new ErroFidelidade('Selos necessários deve estar entre 1 e 100.', 400);
   }
-  if (!premio) throw new ErroFidelidade('Descrição do prêmio é obrigatória.', 400);
+  if (!premio || premio.length > 160) {
+    throw new ErroFidelidade('Descrição do prêmio é obrigatória (até 160 caracteres).', 400);
+  }
   if (!Number.isInteger(validade) || validade < 1 || validade > 365) {
     throw new ErroFidelidade('Validade do código deve estar entre 1 e 365 dias.', 400);
   }
@@ -41,13 +91,44 @@ async function atualizarConfig(pool, organizationId, dados) {
     throw new ErroFidelidade('Informe uma URL pública válida (começando com https://).', 400);
   }
 
+  const whatsappLoja = dados.whatsapp_loja !== undefined
+    ? normalizarWhatsappLoja(dados.whatsapp_loja)
+    : atual.whatsapp_loja;
+  const instagramLoja = dados.instagram_loja !== undefined
+    ? normalizarInstagramLoja(dados.instagram_loja)
+    : atual.instagram_loja;
+  const avaliacaoGoogleUrl = dados.avaliacao_google_url !== undefined
+    ? normalizarAvaliacaoGoogleUrl(dados.avaliacao_google_url)
+    : atual.avaliacao_google_url;
+  const horarioFuncionamento = dados.horario_funcionamento !== undefined
+    ? normalizarTextoOpcional(dados.horario_funcionamento, MAX_HORARIO, 'Horário de funcionamento')
+    : atual.horario_funcionamento;
+  const mensagemCliente = dados.mensagem_cliente !== undefined
+    ? normalizarTextoOpcional(dados.mensagem_cliente, MAX_MENSAGEM, 'Mensagem ao cliente')
+    : atual.mensagem_cliente;
+
   const { rows } = await pool.query(
     `UPDATE fidelidade_config
         SET nome_promocao = $2, selos_necessarios = $3, descricao_premio = $4,
-            validade_codigo_dias = $5, ativo = $6, url_publica = $7, updated_at = now()
+            validade_codigo_dias = $5, ativo = $6, url_publica = $7,
+            whatsapp_loja = $8, instagram_loja = $9, horario_funcionamento = $10,
+            mensagem_cliente = $11, avaliacao_google_url = $12, updated_at = now()
       WHERE organization_id = $1
       RETURNING ${COLUNAS_CONFIG}`,
-    [organizationId, nomePromocao, selos, premio, validade, ativo, url]
+    [
+      organizationId,
+      nomePromocao,
+      selos,
+      premio,
+      validade,
+      ativo,
+      url,
+      whatsappLoja,
+      instagramLoja,
+      horarioFuncionamento,
+      mensagemCliente,
+      avaliacaoGoogleUrl,
+    ]
   );
   return rows[0];
 }

@@ -117,4 +117,75 @@ describe('Receitas: editor', () => {
     abrir('/receitas/1', { ...roteiro, 'GET /custos/config': { status: 200, corpo: { ...CONFIG, configurado: false } } });
     expect(await screen.findByRole('link', { name: 'Custos e taxas' })).toHaveAttribute('href', '/custos');
   });
+
+  it('autocomplete de sabor no nome da receita filtra sem acento e preenche ao clicar', async () => {
+    abrir('/receitas/nova', roteiro);
+    const campoNome = await screen.findByLabelText('Nome da receita');
+    const regiaoChips = screen.getByRole('region', { name: 'Sugestões rápidas de sabor' });
+    expect(within(regiaoChips).getByRole('button', { name: 'Ninho com Nutella' })).toBeInTheDocument();
+
+    fireEvent.change(campoNome, { target: { value: 'pacoca' } });
+    const lista = screen.getByRole('listbox', { name: 'Sugestões de sabor' });
+    fireEvent.click(within(lista).getByRole('option', { name: /Paçoca/ }));
+    expect(campoNome).toHaveValue('Paçoca');
+  });
+
+  it('botão "Sugerir nome pelos ingredientes" preenche o nome com base nos ingredientes escolhidos', async () => {
+    abrir('/receitas/nova', roteiro);
+    const campoNome = await screen.findByLabelText('Nome da receita');
+    expect(screen.queryByRole('button', { name: 'Sugerir nome pelos ingredientes' })).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Ingrediente 1'), { target: { value: '10' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Adicionar ingrediente' }));
+    fireEvent.change(screen.getByLabelText('Ingrediente 2'), { target: { value: '11' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sugerir nome pelos ingredientes' }));
+    expect(campoNome).toHaveValue('Dindin de Ninho');
+  });
+
+  it('assistente IA preenche receita, casa itens com a despensa e avisa sobre ingredientes ausentes', async () => {
+    const registro = abrir('/receitas/nova', {
+      ...roteiro,
+      'POST /ia/preencher': {
+        status: 200,
+        corpo: {
+          modo: 'gemini',
+          aviso: null,
+          tipo: 'receita',
+          sugestao: {
+            nome: 'Dindin de Ninho com Nutella',
+            categoria: 'Dindins — Especiais',
+            rendimento_unidades: 15,
+            tempo_minutos: 40,
+            itens: [
+              { nome: 'Leite condensado', quantidade: 395, unidade: 'g', ingredient_id: 10, ingredient_nome: 'Leite condensado' },
+              { nome: 'Leite Ninho', quantidade: 100, unidade: 'g', ingredient_id: 11, ingredient_nome: 'Leite Ninho' },
+              { nome: 'Nutella', quantidade: 150, unidade: 'g', ingredient_id: null, ingredient_nome: null },
+            ],
+          },
+        },
+      },
+    });
+
+    await screen.findByLabelText('Nome da receita');
+    fireEvent.click(screen.getByRole('button', { name: 'Preencher com IA' }));
+    fireEvent.change(screen.getByLabelText('Descreva a receita'), {
+      target: { value: 'Dindin de Ninho com Nutella rende 15 un, 40 min' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Preencher campos' }));
+
+    await waitFor(() => expect(screen.getByLabelText('Nome da receita')).toHaveValue('Dindin de Ninho com Nutella'));
+    expect(screen.getByLabelText('Categoria')).toHaveValue('Dindins — Especiais');
+    expect(screen.getByLabelText('Rende quantas unidades')).toHaveValue('15');
+    expect(screen.getByLabelText('Tempo de trabalho (min)')).toHaveValue('40');
+    expect(screen.getByLabelText('Ingrediente 1')).toHaveValue('10');
+    expect(screen.getByLabelText('Quantidade do ingrediente 1')).toHaveValue('395');
+    expect(screen.getByLabelText('Ingrediente 2')).toHaveValue('11');
+    expect(screen.getByLabelText('Quantidade do ingrediente 2')).toHaveValue('100');
+    expect(screen.getAllByText(/Não encontrados na despensa: Nutella/).length).toBeGreaterThanOrEqual(1);
+    expect(ultimaChamadaDe(registro, 'POST', '/ia/preencher')?.corpo).toEqual({
+      tipo: 'receita',
+      texto: 'Dindin de Ninho com Nutella rende 15 un, 40 min',
+    });
+  });
 });

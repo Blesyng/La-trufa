@@ -45,9 +45,10 @@
   --color-danger: var(--brand-danger);
   --color-danger-contrast: var(--brand-danger-contrast);
 
-  /* Fontes: Pacifico (logo e títulos de tela) e Montserrat (todo o resto). */
+  /* Fontes: Pacifico (logo e títulos de tela), Montserrat (textos) e monoespaçada para códigos. */
   --font-marca: 'Pacifico', cursive;
   --font-sans: 'Montserrat', ui-sans-serif, system-ui, sans-serif;
+  --font-codigo: ui-monospace, 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Menlo, Consolas, monospace;
 
   /* Raios padronizados */
   --radius-button: 1rem;
@@ -216,4 +217,42 @@ button:active, a:active {
 .campo-pilula:focus-within {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
+}
+
+/* Cupom/etiqueta térmica 58mm para impressão de código pelo navegador (oculta na tela). */
+.somente-impressao-codigo {
+  display: none;
+}
+
+@media print {
+  body.imprimindo-codigo-termico > *:not(.somente-impressao-codigo),
+  body:has(> .somente-impressao-codigo):not(:has(> .copia-impressao)) > *:not(.somente-impressao-codigo) {
+    display: none !important;
+  }
+
+  body.imprimindo-codigo-termico > .somente-impressao-codigo,
+  body:has(> .somente-impressao-codigo):not(:has(> .copia-impressao)) > .somente-impressao-codigo {
+    display: block !important;
+    position: static;
+    margin: 0;
+    padding: 0;
+  }
+
+  body.imprimindo-codigo-termico,
+  body:has(> .somente-impressao-codigo):not(:has(> .copia-impressao)) {
+    background: white !important;
+    color: black !important;
+  }
+
+  .etiqueta-codigo-termica {
+    width: 58mm;
+    margin: 0 auto;
+    padding: 4mm 2mm;
+    background: white;
+    color: black;
+    text-align: center;
+    font-family: var(--font-sans);
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
 }

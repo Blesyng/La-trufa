@@ -1,6 +1,8 @@
 // Constantes de domínio da tela de insumos. Espelham o backend
-// (backend/modulos/insumos/servico.js: ALERGENOS, ORDENACOES, UNIDADES_EMBALAGEM).
+// (backend/modulos/insumos/servico.js: ALERGENOS, ORDENACOES, UNIDADES_EMBALAGEM, TIPOS).
 // Se a lista do backend mudar, mude aqui também.
+
+export type TipoInsumo = 'ingrediente' | 'embalagem' | 'utensilio';
 
 export const ALERGENOS = [
   { chave: 'leite', rotulo: 'Leite' },

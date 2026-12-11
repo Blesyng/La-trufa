@@ -1,20 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { CircleUserRound, Menu, Moon, Sun } from 'lucide-react';
-import { CaldaChocolate, LogoMarca } from '../../componentes/marca';
+import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContextValue';
 import { useTheme } from '../../hooks/useTheme';
 import PlanUpgradeModal from '../../components/PlanUpgradeModal';
 import { CascaContext, useAssinatura, type ValorCasca } from './contextos';
 import { caminhoInternoSeguro } from './seguranca';
 import { itensDeMenu } from './menu';
-import { papelDoPerfil, nomeDaLoja, primeiroNome } from './perfil';
+import { papelDoPerfil, nomeDaLoja } from './perfil';
+import { Cabecalho } from './Cabecalho';
 import { BarraInferior, FolhaMais, MenuLateral } from './Navegacao';
 import TelaCarregando from './TelaCarregando';
 import { instalarGanchoPlano } from './gatilhoPlano';
 import { registrarAceitesPendentes } from './consentimentos';
 import { usePlanosCatalogo } from './planosCatalogo';
-import { encerrarSessao } from './sessao';
 import type { RotaModulo } from '../tipos';
 
 type PerfilAtual = NonNullable<ReturnType<typeof useAuth>['user']>;
@@ -43,7 +41,6 @@ const focarConteudo = (evento: React.MouseEvent<HTMLAnchorElement>) => {
 };
 
 const CascaProtegida: React.FC<{ rotas: RotaModulo[]; perfil: PerfilAtual }> = ({ rotas, perfil }) => {
-  const navigate = useNavigate();
   const tema = useTheme();
   const assinatura = useAssinatura();
   const papel = papelDoPerfil(perfil);
@@ -51,7 +48,6 @@ const CascaProtegida: React.FC<{ rotas: RotaModulo[]; perfil: PerfilAtual }> = (
   const idUsuario = String(perfil.id ?? perfil.email ?? 'sessao');
 
   const [recursoModal, setRecursoModal] = useState<{ recurso: string | null } | null>(null);
-  const [menuUsuarioAberto, setMenuUsuarioAberto] = useState(false);
   const [maisAberto, setMaisAberto] = useState(false);
   const abrirPlanos = useCallback((recurso: string | null) => setRecursoModal({ recurso }), []);
   const catalogo = usePlanosCatalogo(recursoModal !== null);
@@ -71,15 +67,6 @@ const CascaProtegida: React.FC<{ rotas: RotaModulo[]; perfil: PerfilAtual }> = (
     [rotas, papel, tema, abrirPlanos]
   );
 
-  const sair = async () => {
-    setMenuUsuarioAberto(false);
-    setMaisAberto(false);
-    await encerrarSessao();
-    navigate('/entrar', { replace: true });
-  };
-
-  const escuro = tema.theme !== 'light';
-
   return (
     <CascaContext.Provider value={valor}>
       <div className="min-h-screen bg-background text-text-main">
@@ -94,77 +81,7 @@ const CascaProtegida: React.FC<{ rotas: RotaModulo[]; perfil: PerfilAtual }> = (
         <MenuLateral itens={itens} />
 
         <div className="lg:pl-64 min-h-screen flex flex-col pb-28 lg:pb-10">
-          <header className="relative">
-            <CaldaChocolate altura={52} className="pointer-events-none absolute inset-x-0 top-0" />
-            <div className="relative grid grid-cols-[1fr_auto_1fr] items-center gap-2 px-3 pt-11 pb-2">
-              <div className="flex items-center justify-start">
-                <button
-                  type="button"
-                  onClick={() => setMaisAberto(true)}
-                  aria-label="Abrir menu"
-                  aria-haspopup="dialog"
-                  className="lg:hidden flex min-h-12 min-w-12 items-center justify-center rounded-pilula text-titulo"
-                >
-                  <Menu size={28} aria-hidden="true" />
-                </button>
-                <div className="hidden lg:block min-w-0 pt-2">
-                  <p className="text-xs text-text-muted">Loja</p>
-                  <p className="font-black truncate">{nomeLoja ?? 'Sua loja'}</p>
-                </div>
-              </div>
-
-              <Link to="/" aria-label="La Truffa Doces, ir para o início" className="lg:invisible flex justify-center">
-                <LogoMarca variante="auto" largura={120} />
-              </Link>
-
-              <div className="flex items-center justify-end gap-1 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => tema.setTheme(escuro ? 'light' : 'dark')}
-                  aria-label={escuro ? 'Usar tema claro' : 'Usar tema escuro'}
-                  className="min-h-12 min-w-12 flex items-center justify-center rounded-pilula text-titulo"
-                >
-                  {escuro ? <Sun size={22} aria-hidden="true" /> : <Moon size={22} aria-hidden="true" />}
-                </button>
-
-                <div className="relative"
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape') setMenuUsuarioAberto(false);
-                  }}
-                >
-                  <button
-                    type="button"
-                    aria-expanded={menuUsuarioAberto}
-                    aria-controls="menu-usuario"
-                    onClick={() => setMenuUsuarioAberto((aberto) => !aberto)}
-                    className="min-h-12 min-w-12 flex items-center justify-center gap-2 rounded-pilula text-titulo font-bold"
-                  >
-                    <CircleUserRound size={26} aria-hidden="true" />
-                    <span className="hidden lg:inline max-w-[7rem] truncate">{primeiroNome(perfil)}</span>
-                    <span className="sr-only">menu do usuário</span>
-                  </button>
-                  {menuUsuarioAberto && (
-                    <div id="menu-usuario" className="absolute right-0 z-50 mt-2 w-56 rounded-card border border-border-subtle bg-surface p-2 shadow-marca space-y-1">
-                      <Link
-                        to="/conta"
-                        onClick={() => setMenuUsuarioAberto(false)}
-                        className="flex items-center min-h-12 px-4 rounded-pilula text-text-main font-bold hover:bg-background"
-                      >
-                        Minha conta
-                      </Link>
-                      <button
-                        type="button"
-                        onClick={sair}
-                        className="flex w-full items-center min-h-12 px-4 rounded-pilula text-left text-text-main font-bold hover:bg-background"
-                      >
-                        Sair
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          </header>
+          <Cabecalho itens={itens} nomeLoja={nomeLoja} />
 
           <main
             id="conteudo"
@@ -179,7 +96,7 @@ const CascaProtegida: React.FC<{ rotas: RotaModulo[]; perfil: PerfilAtual }> = (
         </div>
 
         <BarraInferior itens={itens} aoAbrirMais={() => setMaisAberto(true)} maisAberto={maisAberto} />
-        <FolhaMais aberto={maisAberto} aoFechar={() => setMaisAberto(false)} itens={itens} tema={tema} aoSair={sair} />
+        <FolhaMais aberto={maisAberto} aoFechar={() => setMaisAberto(false)} itens={itens} />
 
         <PlanUpgradeModal
           aberto={recursoModal !== null}

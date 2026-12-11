@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, Plus, Search } from 'lucide-react';
+import { AlertTriangle, Plus, Search, Snowflake } from 'lucide-react';
 import { BotaoPilula, CampoPilula, CartaoMarca, TituloMarca } from '../../../componentes/marca';
 import { SkeletonList } from '../../../components/ui/Skeleton';
 import { useCasca } from '../../casca/contextos';
@@ -18,7 +18,14 @@ function Lucro({ rotulo, preco, lucro }: { rotulo: string; preco: number; lucro:
       <dt className="text-xs font-bold">{rotulo}</dt>
       <dd className="text-base font-extrabold">{reais(preco)}</dd>
       <dd className={`text-xs font-bold ${ruim ? 'text-danger' : ''}`}>
-        {lucro === null ? 'sem custo' : `${ruim ? '⚠️ ' : ''}lucro ${reais(lucro)}`}
+        {lucro === null ? (
+          'sem custo'
+        ) : (
+          <span className="inline-flex items-center gap-1">
+            {ruim && <AlertTriangle size={12} aria-hidden="true" />}
+            lucro {reais(lucro)}
+          </span>
+        )}
       </dd>
     </div>
   );
@@ -53,7 +60,7 @@ const Sabores: React.FC = () => {
   return (
     <div className="space-y-5">
       <header className="space-y-1">
-        <TituloMarca>Sabores</TituloMarca>
+        <TituloMarca>Cardápio e preços</TituloMarca>
         <p className="text-sm text-text-muted">O que você vende, por quanto, e quanto sobra em cada canal.</p>
       </header>
 
@@ -95,6 +102,7 @@ const Sabores: React.FC = () => {
         {filtrados.map((p) => {
           const alerta = (p.lucro_99food_centavos !== null && p.lucro_99food_centavos <= 0) ||
             (p.lucro_whatsapp_centavos !== null && p.lucro_whatsapp_centavos <= 0);
+          const estoqueBaixo = p.estoque_minimo > 0 && p.saldo_unidades <= p.estoque_minimo;
           return (
             <li key={p.id}>
               <Link
@@ -108,6 +116,22 @@ const Sabores: React.FC = () => {
                     <div className="min-w-0 flex-1">
                       <h3 className="break-words text-lg font-extrabold text-titulo">{p.nome}</h3>
                       <p className="text-xs font-bold text-text-muted">{p.categoria ?? 'Sem receita'}</p>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        <span
+                          data-estoque-baixo={estoqueBaixo ? 'true' : undefined}
+                          className={`inline-flex items-center gap-1 rounded-pilula border px-2.5 py-0.5 text-xs font-extrabold ${
+                            estoqueBaixo
+                              ? 'border-danger bg-danger text-danger-contrast'
+                              : 'border-border-subtle bg-background text-text-main'
+                          }`}
+                        >
+                          <span className="inline-flex items-center gap-1">
+                            <Snowflake size={14} aria-hidden="true" />
+                            {`${p.saldo_unidades} no freezer`}
+                          </span>
+                          {estoqueBaixo && <span>· repor</span>}
+                        </span>
+                      </div>
                     </div>
                     {alerta && <AlertTriangle aria-label="Atenção: lucro baixo ou negativo" size={22} className="shrink-0 text-danger" />}
                   </div>

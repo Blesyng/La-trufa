@@ -21,13 +21,13 @@ export default function AvisoResultado({ tipo, titulo, children, festa = false, 
   return (
     <div
       role={sucesso ? 'status' : 'alert'}
-      className={`flex w-full items-start gap-3 rounded-card border-2 p-4 text-left shadow-marca ${
+      className={`flex w-full items-start gap-2.5 rounded-card border-2 p-3 text-left shadow-marca ${
         sucesso ? 'border-dourado bg-vinho text-white' : 'border-danger bg-surface text-text-main'
       } ${className}`}
     >
-      <Icone aria-hidden="true" size={36} strokeWidth={2} className={`mt-0.5 shrink-0 ${sucesso ? 'text-dourado' : 'text-danger'}`} />
-      <div className="min-w-0 space-y-1">
-        <p className={`text-lg font-extrabold leading-snug ${sucesso ? 'text-white' : 'text-danger'}`}>{titulo}</p>
+      <Icone aria-hidden="true" size={28} strokeWidth={2} className={`mt-0.5 shrink-0 ${sucesso ? 'text-dourado' : 'text-danger'}`} />
+      <div className="min-w-0 space-y-0.5">
+        <p className={`text-base font-extrabold leading-tight ${sucesso ? 'text-white' : 'text-danger'}`}>{titulo}</p>
         {children && <div className={`text-sm font-semibold leading-snug ${sucesso ? 'text-white/90' : 'text-text-main'}`}>{children}</div>}
       </div>
     </div>

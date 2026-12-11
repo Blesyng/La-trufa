@@ -1,5 +1,7 @@
-// Impressão térmica ESC/POS (58 mm) via Web Bluetooth ou Web Serial, com fallback
+// Impressão térmica ESC/POS (50, 58 ou 80 mm) via Web Bluetooth ou Web Serial, com fallback
 // para a impressão do navegador quando nenhuma impressora física está conectada.
+
+import { PAPEIS, lerOpcoesEtiqueta, type OpcoesEtiqueta } from './opcoesEtiqueta';
 
 export type StatusImpressora = 'desconectada' | 'conectando' | 'conectada';
 export type TipoConexaoImpressora = 'bluetooth' | 'serial' | null;
@@ -15,6 +17,8 @@ export interface DadosImpressaoCodigo {
   codigo: string;
   expiraEm?: string | null;
   urlCartao: string;
+  /** Papel, logo, fonte e QR; sem isso usa a escolha lembrada neste aparelho. */
+  opcoes?: OpcoesEtiqueta;
 }
 
 export type ModoImpressao = 'bluetooth' | 'serial' | 'navegador';
@@ -466,13 +470,30 @@ async function enviarEmBlocosSerial(porta: PortaSerial, dados: Uint8Array): Prom
  * Envia o cupom ESC/POS diretamente se houver impressora Bluetooth ou Serial conectada.
  * Caso contrário, devolve `{ modo: 'navegador' }` para a tela acionar `window.print()`.
  */
+export async function montarBufferCodigo(dados: DadosImpressaoCodigo): Promise<Uint8Array> {
+  try {
+    const { rasterizarEtiquetaCodigo } = await import('./rasterEtiqueta');
+    const imagem = await rasterizarEtiquetaCodigo(dados);
+    const final = [0x0a, 0x0a, 0x0a, 0x1d, 0x56, 0x42, 0x00];
+    const inicio = [0x1b, 0x40, 0x1b, 0x61, 0x01];
+    const buffer = new Uint8Array(inicio.length + imagem.length + final.length);
+    buffer.set(inicio, 0);
+    buffer.set(imagem, inicio.length);
+    buffer.set(final, inicio.length + imagem.length);
+    return buffer;
+  } catch {
+    // Sem canvas/fonte: cai no cupom só de texto (QR nativo da impressora).
+    return gerarComandosEscPosCodigo(dados);
+  }
+}
+
 export async function imprimirCodigoEscPos(dados: DadosImpressaoCodigo): Promise<{ modo: ModoImpressao }> {
   if (estadoAtual.status === 'conectada' && estadoAtual.tipo === 'bluetooth' && caracteristicaBt) {
     if (dispositivoBt?.gatt && dispositivoBt.gatt.connected === false) {
       await desconectarImpressora();
       return { modo: 'navegador' };
     }
-    const buffer = gerarComandosEscPosCodigo(dados);
+    const buffer = await montarBufferCodigo(dados);
     try {
       await enviarEmBlocosBluetooth(caracteristicaBt, buffer);
       return { modo: 'bluetooth' };
@@ -483,7 +504,7 @@ export async function imprimirCodigoEscPos(dados: DadosImpressaoCodigo): Promise
   }
 
   if (estadoAtual.status === 'conectada' && estadoAtual.tipo === 'serial' && portaSerialAtiva) {
-    const buffer = gerarComandosEscPosCodigo(dados);
+    const buffer = await montarBufferCodigo(dados);
     try {
       await enviarEmBlocosSerial(portaSerialAtiva, buffer);
       return { modo: 'serial' };
@@ -498,14 +519,32 @@ export async function imprimirCodigoEscPos(dados: DadosImpressaoCodigo): Promise
 
 /**
  * Aciona `window.print()` marcando o `<body>` para imprimir somente `.somente-impressao-codigo`
- * (etiqueta térmica 58 mm), evitando conflito com outros conteúdos ou `.copia-impressao`.
+ * (etiqueta térmica 50/58/80 mm), evitando conflito com outros conteúdos ou `.copia-impressao`.
  */
-export function acionarImpressaoNavegadorCodigo(): void {
+/** Altura da etiqueta em mm: o Chrome não aceita `size: 50mm auto`, então a folha leva a altura medida do conteúdo. */
+function alturaEtiquetaMm(): number {
+  const caixa = document.querySelector<HTMLElement>('.somente-impressao-codigo');
+  if (!caixa) return 100;
+  const anterior = caixa.style.cssText;
+  caixa.style.cssText = 'display:block;position:absolute;visibility:hidden;left:0;top:0;';
+  const px = caixa.getBoundingClientRect().height;
+  caixa.style.cssText = anterior;
+  return px > 0 ? Math.ceil((px * 25.4) / 96) + 8 : 100;
+}
+
+export function acionarImpressaoNavegadorCodigo(papelMm?: number): void {
   if (typeof document === 'undefined' || typeof window === 'undefined') return;
+  const largura = PAPEIS.includes(papelMm as never) ? (papelMm as number) : lerOpcoesEtiqueta().papelMm;
   document.body.classList.add(CLASSE_IMPRESSAO_CODIGO);
+  // Folha da largura do rolo e altura do conteúdo, sem margens; o estilo fica só durante a impressão.
+  const estilo = document.createElement('style');
+  estilo.setAttribute('data-impressao-codigo', '');
+  estilo.textContent = `@media print { @page { size: ${largura}mm ${alturaEtiquetaMm()}mm; margin: 0; } }`;
+  document.body.appendChild(estilo);
 
   const limpar = () => {
     document.body.classList.remove(CLASSE_IMPRESSAO_CODIGO);
+    estilo.remove();
   };
 
   window.addEventListener('afterprint', limpar, { once: true });

@@ -26,6 +26,7 @@ const CATEGORIAS = Object.freeze([
   'Dindins — Tradicionais',
   'Dindins — Esquimós',
   'Dindins — Especiais',
+  'Dindins — 0 Lactose',
   'Trufas e bombons',
   'Bolos e bolos de pote',
   'Sorvetes e outros',

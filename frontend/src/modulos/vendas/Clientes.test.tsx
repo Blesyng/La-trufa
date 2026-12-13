@@ -29,10 +29,21 @@ describe('clientes', () => {
   it('lista com WhatsApp que abre a conversa e data de nascimento', async () => {
     render(<Clientes />);
     expect(await screen.findByText('Maria Souza')).toBeInTheDocument();
-    const link = screen.getByRole('link', { name: 'Abrir WhatsApp de Maria Souza' });
-    expect(link).toHaveAttribute('href', 'https://wa.me/5511912345678');
+    const link = screen.getByRole('button', { name: 'Abrir WhatsApp de Maria Souza' });
     expect(link).toHaveTextContent('(11) 91234-5678');
     expect(screen.getByText('25/03/1990')).toBeInTheDocument();
+  });
+
+  it('o WhatsApp abre a caixa; escolher pelo título monta o link com o nome', async () => {
+    const padrao = http.get.getMockImplementation() as (url: string) => Promise<unknown>;
+    http.get.mockImplementation(((url: string) =>
+      url === '/mensagens'
+        ? Promise.resolve({ data: { items: [{ id: 1, titulo: 'Esqueceu o dindin', texto: 'Oi, {nome}!' }] } })
+        : padrao(url)) as never);
+    render(<Clientes />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Abrir WhatsApp de Maria Souza' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Esqueceu o dindin' }));
+    expect(screen.getByRole('link', { name: /Enviar no WhatsApp/ })).toHaveAttribute('href', 'https://wa.me/5511912345678?text=Oi%2C%20Maria!');
   });
 
   it('busca chama a API com o termo (depois de uma pausa)', async () => {

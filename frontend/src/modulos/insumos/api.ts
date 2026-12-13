@@ -57,6 +57,13 @@ export interface MovimentoEstoqueCorpo {
   data_compra?: string;
 }
 
+/** Parte do saldo do freezer com a mesma produção e validade (datas AAAA-MM-DD). */
+export interface LoteFreezer {
+  quantidade: number;
+  fabricado_em: string;
+  validade_em: string;
+}
+
 export interface ProdutoEstoque {
   id: number;
   nome: string;
@@ -68,6 +75,10 @@ export interface ProdutoEstoque {
   estoque_minimo: number;
   saldo_unidades: number;
   estoque_baixo: boolean;
+  /** Dias sugeridos: os da receita ou 45. */
+  validade_dias: number;
+  /** O que vence primeiro vem primeiro. */
+  lotes: LoteFreezer[];
 }
 
 export interface ListaProdutosEstoque {
@@ -82,6 +93,8 @@ export interface CorpoMovimentoProduto {
   sentido?: 'acrescimo' | 'reducao';
   motivo?: string;
   baixar_insumos?: boolean;
+  fabricado_em?: string;
+  validade_dias?: number;
 }
 
 export interface RespostaMovimentoProduto {
@@ -161,6 +174,12 @@ export function lerProdutoEstoque(valor: unknown): ProdutoEstoque {
     estoque_minimo: numero(dados.estoque_minimo),
     saldo_unidades: numero(dados.saldo_unidades),
     estoque_baixo: dados.estoque_baixo === true,
+    validade_dias: numero(dados.validade_dias) || 45,
+    lotes: (Array.isArray(dados.lotes) ? dados.lotes : []).filter(ehDicionario).map((l) => ({
+      quantidade: numero(l.quantidade),
+      fabricado_em: texto(l.fabricado_em),
+      validade_em: texto(l.validade_em),
+    })),
   };
 }
 

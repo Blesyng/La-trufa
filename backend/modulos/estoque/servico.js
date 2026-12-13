@@ -44,6 +44,8 @@ const LIMITE_PADRAO = 20;
 const LIMITE_TETO = 100;
 const MAX_VALOR_FINANCEIRO = 100000000000;
 const MAX_QUANTIDADE_PRODUTO = 100000;
+const MAX_VALIDADE_DIAS = 3650;
+const VALIDADE_PADRAO_DIAS = 45;
 const MAX_ESTOQUE_MINIMO_PRODUTO = 100000;
 // numeric(14,3) na unidade base: até 11 dígitos inteiros.
 const LIMITE_MILESIMOS = 10n ** 14n - 1n;
@@ -285,8 +287,8 @@ async function inserirMovimento(cliente, organizationId, dados) {
   const { rows } = await cliente.query(
     `INSERT INTO stock_movements
        (organization_id, item_tipo, item_id, tipo, delta_milesimos,
-        origem_tipo, origem_id, estorna_id, motivo, criado_por)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        origem_tipo, origem_id, estorna_id, motivo, criado_por, fabricado_em, validade_em)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::date, $11::date + $12::int)
      RETURNING ${COLUNAS_MOVIMENTO}`,
     [
       organizationId,
@@ -299,6 +301,8 @@ async function inserirMovimento(cliente, organizationId, dados) {
       dados.estornaId,
       dados.motivo,
       dados.criadoPor,
+      dados.fabricadoEm ?? null,
+      dados.validadeDias ?? null,
     ]
   );
   return montarMovimento(rows[0]);
@@ -741,6 +745,7 @@ async function registrarManual(pool, organizationId, {
 
 /**
  * Movimento manual de produto pronto (ex.: dindin): 'producao' (+), 'perda' (-) ou 'ajuste' (sentido + motivo).
+ * Produção aceita fabricadoEm ('AAAA-MM-DD') + validadeDias (os dois juntos).
  * Se tipo === 'producao' e baixar_insumos === true e o produto tem receita, deduz os insumos na mesma transação.
  */
 async function registrarMovimentoProduto(pool, organizationId, {
@@ -752,6 +757,8 @@ async function registrarMovimentoProduto(pool, organizationId, {
   motivo,
   baixarInsumos: baixarInsumosFlag,
   baixar_insumos,
+  fabricadoEm = null,
+  validadeDias = null,
   usuarioId = null,
 } = {}) {
   const prodId = productId !== undefined ? productId : product_id;
@@ -770,6 +777,18 @@ async function registrarMovimentoProduto(pool, organizationId, {
   const flagBaixar = baixar_insumos !== undefined ? baixar_insumos : baixarInsumosFlag;
   if (flagBaixar !== undefined && typeof flagBaixar !== 'boolean') {
     throw regraDeNegocio('Campo baixar_insumos inválido.');
+  }
+  const temValidade = fabricadoEm !== null || validadeDias !== null;
+  if (temValidade) {
+    if (tipo !== 'producao') throw regraDeNegocio('Data de produção e validade só valem para produção.');
+    if (typeof fabricadoEm !== 'string' || !diaValido(fabricadoEm) || fabricadoEm < '2000-01-01') {
+      throw regraDeNegocio('Data de produção inválida.');
+    }
+    if (!Number.isSafeInteger(validadeDias) || validadeDias < 1 || validadeDias > MAX_VALIDADE_DIAS) {
+      throw regraDeNegocio('Validade inválida: informe os dias de 1 a 3650.');
+    }
+    const { rows } = await pool.query("SELECT $1::date > (now() AT TIME ZONE 'America/Sao_Paulo')::date AS futura", [fabricadoEm]);
+    if (rows[0].futura) throw regraDeNegocio('A data de produção não pode ser no futuro.');
   }
   const deveBaixarInsumos = tipo === 'producao' && flagBaixar === true;
 
@@ -793,6 +812,8 @@ async function registrarMovimentoProduto(pool, organizationId, {
       estornaId: null,
       motivo: motivoLimpo || null,
       criadoPor: usuarioId,
+      fabricadoEm,
+      validadeDias,
     });
 
     if (deveBaixarInsumos && produto.receita_id !== null) {
@@ -929,6 +950,25 @@ async function saldos(pool, organizationId, filtros = {}) {
   };
 }
 
+/**
+ * Reparte o saldo do freezer entre as produções com validade, supondo que sai primeiro o que vence
+ * primeiro. `producoes` vem da validade mais distante para a mais próxima; o que sobra do saldo
+ * (produção antiga ou ajuste, sem data) não aparece. Devolve o que vence primeiro no começo.
+ */
+function lotesNoFreezer(saldoUnidades, producoes) {
+  let resta = saldoUnidades;
+  const lotes = [];
+  for (const p of producoes) {
+    if (resta <= 0) break;
+    const quantidade = Math.min(resta, p.quantidade);
+    resta -= quantidade;
+    const anterior = lotes[0];
+    if (anterior && anterior.validade_em === p.validade_em && anterior.fabricado_em === p.fabricado_em) anterior.quantidade += quantidade;
+    else lotes.unshift({ quantidade, fabricado_em: p.fabricado_em, validade_em: p.validade_em });
+  }
+  return lotes;
+}
+
 /** Lista todos os produtos ativos da loja com saldo pronto em unidades inteiras e alerta de estoque baixo. */
 async function listarProdutosProntos(pool, organizationId) {
   const { rows } = await pool.query(
@@ -943,7 +983,7 @@ async function listarProdutosProntos(pool, organizationId) {
                  THEN p.categoria
                  ELSE COALESCE(r.categoria, p.categoria)
             END AS categoria,
-            p.preco_centavos, p.preco_99food_centavos, p.foto, p.receita_id, p.estoque_minimo,
+            p.preco_centavos, p.preco_99food_centavos, p.foto, p.receita_id, p.estoque_minimo, r.validade_dias,
             COALESCE(s.milesimos, 0)::text AS milesimos
        FROM products p
        LEFT JOIN recipes r ON r.id = p.receita_id AND r.organization_id = p.organization_id
@@ -952,6 +992,20 @@ async function listarProdutosProntos(pool, organizationId) {
       ORDER BY lower(p.nome), p.id`,
     [organizationId]
   );
+  const { rows: comValidade } = await pool.query(
+    `SELECT item_id, (delta_milesimos / 1000)::int AS quantidade,
+            to_char(fabricado_em, 'YYYY-MM-DD') AS fabricado_em, to_char(validade_em, 'YYYY-MM-DD') AS validade_em
+       FROM stock_movements
+      WHERE organization_id = $1 AND item_tipo = 'produto' AND tipo = 'producao' AND validade_em IS NOT NULL
+      ORDER BY stock_movements.validade_em DESC, stock_movements.fabricado_em DESC, id DESC`,
+    [organizationId]
+  );
+  const producoes = new Map();
+  for (const l of comValidade) {
+    const id = Number(l.item_id);
+    if (!producoes.has(id)) producoes.set(id, []);
+    producoes.get(id).push(l);
+  }
   const items = rows.map((linha) => {
     const estoqueMinimo = Number(linha.estoque_minimo);
     const saldoUnidades = Number(BigInt(linha.milesimos) / 1000n);
@@ -966,6 +1020,8 @@ async function listarProdutosProntos(pool, organizationId) {
       estoque_minimo: estoqueMinimo,
       saldo_unidades: saldoUnidades,
       estoque_baixo: estoqueMinimo > 0 && saldoUnidades <= estoqueMinimo,
+      validade_dias: linha.validade_dias == null ? VALIDADE_PADRAO_DIAS : Number(linha.validade_dias),
+      lotes: lotesNoFreezer(saldoUnidades, producoes.get(Number(linha.id)) ?? []),
     };
   });
   return { items, total: items.length };

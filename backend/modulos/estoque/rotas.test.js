@@ -32,7 +32,7 @@ const CAMPOS_MOVIMENTO = [
 const CAMPOS_SALDO = ['abaixo_do_minimo', 'estoque_minimo_base', 'id', 'nome', 'saldo_base', 'unidade_base'].sort();
 const CAMPOS_PRODUTO_PRONTO = [
   'categoria', 'estoque_baixo', 'estoque_minimo', 'foto', 'id', 'nome',
-  'preco_99food_centavos', 'preco_centavos', 'recipe_id', 'saldo_unidades',
+  'preco_99food_centavos', 'preco_centavos', 'recipe_id', 'saldo_unidades', 'validade_dias', 'lotes',
 ].sort();
 
 function cookieDe(id) {
@@ -422,6 +422,34 @@ describe('estoque: /api/estoque', () => {
       assert.equal((await produtosProntos({})).status, 401);
       assert.equal((await movimentarProduto({}, { product_id: prodA, tipo: 'producao', quantidade: 1 })).status, 401);
       assert.equal((await atualizarMinimo({}, prodA, { estoque_minimo: 5 })).status, 401);
+    });
+
+    it('produção com data e validade: mostra os lotes e a saída consome o que vence primeiro', async () => {
+      const id = await criarProdutoBanco(ids.orgA, { nome: 'Dindin com validade' });
+      const cookies = cookieDe(ids.donaA);
+      const produzir = (quantidade, extra) => movimentarProduto(cookies, { product_id: id, tipo: 'producao', quantidade, ...extra });
+      const ver = async () => (await produtosProntos(cookies)).json.items.find((p) => p.id === id);
+
+      assert.equal((await produzir(4, {})).status, 201); // sem data, como as antigas
+      assert.equal((await produzir(10, { fabricado_em: '2026-01-10', validade_dias: 45 })).status, 201);
+      assert.equal((await produzir(5, { fabricado_em: '2026-01-20', validade_dias: 45 })).status, 201);
+      const p = await ver();
+      assert.equal(p.validade_dias, 45);
+      assert.deepEqual(p.lotes, [
+        { quantidade: 10, fabricado_em: '2026-01-10', validade_em: '2026-02-24' },
+        { quantidade: 5, fabricado_em: '2026-01-20', validade_em: '2026-03-06' },
+      ]);
+
+      assert.equal((await movimentarProduto(cookies, { product_id: id, tipo: 'perda', quantidade: 12 })).status, 201);
+      assert.deepEqual((await ver()).lotes.map((l) => l.quantidade), [2, 5]);
+
+      for (const ruim of [
+        { fabricado_em: '2026-02-30', validade_dias: 45 },
+        { fabricado_em: '2999-01-01', validade_dias: 45 },
+        { fabricado_em: '2026-01-10', validade_dias: 0 },
+        { fabricado_em: '2026-01-10' },
+        { validade_dias: 45 },
+      ]) assert.equal((await produzir(1, ruim)).status, 400, JSON.stringify(ruim));
     });
 
     it('staff lê GET /produtos (200, formato exato, sem organization_id), mas só ajuste, perda e mínimo dão 403', async () => {

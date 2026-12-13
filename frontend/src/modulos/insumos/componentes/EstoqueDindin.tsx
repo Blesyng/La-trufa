@@ -42,6 +42,32 @@ function lerInteiro(texto: string): number | null {
   return Number.isSafeInteger(n) ? n : null;
 }
 
+const AVISO_DIAS = 7;
+
+/** Hoje no calendário do aparelho, AAAA-MM-DD. */
+function hojeIso(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function somarDias(dia: string, dias: number): string | null {
+  const d = new Date(`${dia}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return null;
+  d.setUTCDate(d.getUTCDate() + dias);
+  return d.toISOString().slice(0, 10);
+}
+
+const diaBr = (dia: string) => dia.split('-').reverse().join('/');
+
+/** Dias de hoje até a validade; negativo = vencido. */
+const diasAte = (dia: string) => Math.round((Date.parse(dia) - Date.parse(hojeIso())) / 86_400_000);
+
+function textoPrazo(dias: number): string {
+  if (dias < 0) return 'vencido';
+  if (dias === 0) return 'vence hoje';
+  return dias === 1 ? 'falta 1 dia' : `faltam ${dias} dias`;
+}
+
 /** Prontos no freezer (dindin, bolo de pote, brownie): saldo por sabor, produção, perda/ajuste e estoque mínimo. */
 const EstoqueDindin: React.FC<PropsEstoqueDindin> = ({ podeEscrever, podeProduzir = podeEscrever }) => {
   const { success, error } = useToast();
@@ -135,6 +161,7 @@ const EstoqueDindin: React.FC<PropsEstoqueDindin> = ({ podeEscrever, podeProduzi
 
   const totalUnidades = dados.items.reduce((soma, p) => soma + p.saldo_unidades, 0);
   const quantosBaixos = dados.items.filter((p) => p.estoque_baixo).length;
+  const vencendo = dados.items.filter((p) => p.lotes.some((l) => diasAte(l.validade_em) <= AVISO_DIAS));
   const visiveis = somenteBaixo ? dados.items.filter((p) => p.estoque_baixo) : dados.items;
 
   return (
@@ -167,6 +194,13 @@ const EstoqueDindin: React.FC<PropsEstoqueDindin> = ({ podeEscrever, podeProduzi
             {quantosBaixos} {quantosBaixos === 1 ? 'sabor com' : 'sabores com'} estoque baixo no freezer. Toque para ver.
           </span>
         </button>
+      )}
+
+      {vencendo.length > 0 && (
+        <p role="status" className="flex items-center gap-3 rounded-card border-2 border-danger bg-surface px-4 py-3 text-sm font-extrabold text-text-main">
+          <AlertTriangle size={20} aria-hidden="true" className="shrink-0 text-danger" />
+          <span>Vencido ou vencendo em até {AVISO_DIAS} dias: {vencendo.map((p) => p.nome).join(', ')}.</span>
+        </p>
       )}
 
       <div role="group" aria-label="Filtrar estoque de dindin" className="flex flex-wrap gap-2">
@@ -234,6 +268,21 @@ const EstoqueDindin: React.FC<PropsEstoqueDindin> = ({ podeEscrever, podeProduzi
                       <AlertTriangle size={16} aria-hidden="true" />
                       <span>Estoque baixo</span>
                     </p>
+                  )}
+
+                  {produto.lotes.length > 0 && (
+                    <ul aria-label={`Validade de ${produto.nome}`} className="space-y-1 rounded-card bg-background p-3 text-sm text-text-main">
+                      {produto.lotes.map((l) => {
+                        const dias = diasAte(l.validade_em);
+                        return (
+                          <li key={`${l.fabricado_em}-${l.validade_em}`}>
+                            <span className="font-extrabold">{l.quantidade} un · vence {diaBr(l.validade_em)}</span>{' '}
+                            <span className={dias <= AVISO_DIAS ? 'font-extrabold text-danger' : 'text-text-muted'}>({textoPrazo(dias)})</span>
+                            <span className="block text-xs text-text-muted">Produzido em {diaBr(l.fabricado_em)}</span>
+                          </li>
+                        );
+                      })}
+                    </ul>
                   )}
 
                   {(podeProduzir || podeEscrever) && (
@@ -369,11 +418,15 @@ const FormularioProducao: React.FC<{
   const { success } = useToast();
   const temReceita = produto.recipe_id !== null;
   const [quantidade, setQuantidade] = useState('10');
+  const [fabricadoEm, setFabricadoEm] = useState(hojeIso);
+  const [validade, setValidade] = useState(String(produto.validade_dias));
   const [baixarInsumos, setBaixarInsumos] = useState(temReceita);
   const [motivo, setMotivo] = useState('');
   const [erro, setErro] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
   const enviandoRef = useRef(false);
+  const diasValidade = lerInteiro(validade);
+  const venceEm = fabricadoEm && diasValidade !== null && diasValidade >= 1 && diasValidade <= 3650 ? somarDias(fabricadoEm, diasValidade) : null;
 
   const enviar = async (evento: React.FormEvent<HTMLFormElement>) => {
     evento.preventDefault();
@@ -381,6 +434,14 @@ const FormularioProducao: React.FC<{
     const qtd = lerInteiro(quantidade);
     if (qtd === null || qtd < 1 || qtd > 100000) {
       setErro('Informe quantas unidades você produziu (de 1 a 100000).');
+      return;
+    }
+    if (!fabricadoEm || fabricadoEm > hojeIso()) {
+      setErro('Informe a data de produção (hoje ou antes).');
+      return;
+    }
+    if (diasValidade === null || diasValidade < 1 || diasValidade > 3650) {
+      setErro('Informe quantos dias dura (de 1 a 3650).');
       return;
     }
     enviandoRef.current = true;
@@ -391,6 +452,8 @@ const FormularioProducao: React.FC<{
         product_id: produto.id,
         tipo: 'producao',
         quantidade: qtd,
+        fabricado_em: fabricadoEm,
+        validade_dias: diasValidade,
         baixar_insumos: temReceita ? baixarInsumos : false,
         ...(motivo.trim() ? { motivo: motivo.trim() } : {}),
       });
@@ -451,6 +514,45 @@ const FormularioProducao: React.FC<{
           }}
           className={CLASSE_CAMPO}
         />
+      </div>
+
+      <div className="space-y-2">
+        <div className="grid grid-cols-[3fr_2fr] gap-3">
+          <div className="min-w-0 space-y-1">
+            <label htmlFor="producao-data" className={CLASSE_ROTULO}>Produzido em</label>
+            <input
+              id="producao-data"
+              type="date"
+              max={hojeIso()}
+              value={fabricadoEm}
+              onChange={(e) => {
+                setFabricadoEm(e.target.value);
+                setErro(null);
+              }}
+              className={CLASSE_CAMPO}
+            />
+          </div>
+          <div className="min-w-0 space-y-1">
+            <label htmlFor="producao-validade" className={CLASSE_ROTULO}>Dura (dias)</label>
+            <input
+              id="producao-validade"
+              type="text"
+              inputMode="numeric"
+              autoComplete="off"
+              value={validade}
+              onChange={(e) => {
+                setValidade(e.target.value.replace(/\D/g, ''));
+                setErro(null);
+              }}
+              className={CLASSE_CAMPO}
+            />
+          </div>
+        </div>
+        {venceEm && (
+          <p className="px-2 text-sm text-text-main">
+            Vence em <strong>{diaBr(venceEm)}</strong>
+          </p>
+        )}
       </div>
 
       <div className="space-y-2 rounded-card border-2 border-coral-claro bg-background p-4">

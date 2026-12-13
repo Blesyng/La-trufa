@@ -49,6 +49,8 @@ const DINDIN_NINHO = {
   estoque_minimo: 15,
   saldo_unidades: 12,
   estoque_baixo: true,
+  validade_dias: 45,
+  lotes: [{ quantidade: 12, fabricado_em: '2020-01-01', validade_em: '2020-02-15' }],
 };
 const DINDIN_MORANGO = {
   id: 11,
@@ -306,12 +308,17 @@ describe('Freezer (/freezer)', () => {
     expect(within(cardNinho).getByTestId('saldo-produto-10')).toHaveTextContent('12 un');
     expect(within(cardNinho).getByText('Estoque baixo')).toBeInTheDocument();
     expect(screen.getByTestId('total-dindin-freezer')).toHaveTextContent('37 un');
+    expect(within(cardNinho).getByText('12 un · vence 15/02/2020')).toBeInTheDocument();
+    expect(within(cardNinho).getByText('(vencido)')).toBeInTheDocument();
 
     fireEvent.click(within(cardNinho).getByRole('button', { name: /^Produzi/ }));
     const dialogo = await screen.findByRole('dialog', { name: 'Registrar produção de Dindin Ninho com Nutella' });
     const checkboxBaixar = within(dialogo).getByRole('checkbox', { name: 'Baixar ingredientes da despensa' });
     expect(checkboxBaixar).toBeChecked();
     fireEvent.change(within(dialogo).getByLabelText('Quantas unidades produziu?'), { target: { value: '15' } });
+    expect(within(dialogo).getByLabelText('Dura (dias)')).toHaveValue('45');
+    fireEvent.change(within(dialogo).getByLabelText('Produzido em'), { target: { value: '2026-01-10' } });
+    expect(within(dialogo).getByText('24/02/2026')).toBeInTheDocument();
     fireEvent.click(within(dialogo).getByRole('button', { name: 'Registrar produção' }));
 
     await waitFor(() => expect(ultimaChamadaDe(registro, 'POST', '/estoque/produtos/movimentos')).toBeDefined());
@@ -319,6 +326,8 @@ describe('Freezer (/freezer)', () => {
       product_id: 10,
       tipo: 'producao',
       quantidade: 15,
+      fabricado_em: '2026-01-10',
+      validade_dias: 45,
       baixar_insumos: true,
     });
   });

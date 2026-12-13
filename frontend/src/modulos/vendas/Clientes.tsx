@@ -14,7 +14,7 @@ import {
   type PedidoResumo,
 } from './api';
 import { dataNascimentoBr, formatarData, formatarReais, formatarTelefone, rotuloEncomenda } from './dominio';
-import { linkConversa } from './mensagens';
+import ModelosWhatsApp from '../../componentes/ModelosWhatsApp';
 
 const CLASSE_AREA =
   'min-h-24 w-full rounded-card border-2 border-coral-claro bg-surface p-3 text-base text-text-main outline-none focus:border-vinho';
@@ -107,6 +107,7 @@ const FormCliente: React.FC<FormClienteProps> = ({ inicial, onSalvo, onCancelar 
 
 const CartaoCliente: React.FC<{ cliente: Cliente; onEditar: (c: Cliente) => void }> = ({ cliente, onEditar }) => {
   const [aberto, setAberto] = useState(false);
+  const [mensagem, setMensagem] = useState(false);
   const [detalhe, setDetalhe] = useState<Cliente | null>(null);
   const [pedidos, setPedidos] = useState<PedidoResumo[] | null>(null);
   const [erro, setErro] = useState('');
@@ -141,15 +142,14 @@ const CartaoCliente: React.FC<{ cliente: Cliente; onEditar: (c: Cliente) => void
         <div className="min-w-0">
           <p className="font-bold text-text-main">{cliente.nome}</p>
           {cliente.telefone && (
-            <a
-              href={linkConversa(cliente.telefone)}
-              target="_blank"
-              rel="noopener noreferrer"
+            <button
+              type="button"
+              onClick={() => setMensagem(true)}
               aria-label={`Abrir WhatsApp de ${cliente.nome}`}
               className="inline-flex min-h-12 items-center gap-1.5 text-sm font-semibold text-titulo"
             >
               <MessageCircle aria-hidden="true" size={18} /> {formatarTelefone(cliente.telefone)}
-            </a>
+            </button>
           )}
           {nasc && (
             <p className="flex items-center gap-1.5 text-sm text-text-muted">
@@ -198,6 +198,9 @@ const CartaoCliente: React.FC<{ cliente: Cliente; onEditar: (c: Cliente) => void
             </>
           )}
         </div>
+      )}
+      {mensagem && cliente.telefone && (
+        <ModelosWhatsApp nome={cliente.nome} telefone={cliente.telefone} onFechar={() => setMensagem(false)} />
       )}
     </CartaoMarca>
   );

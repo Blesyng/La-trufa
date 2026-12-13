@@ -31,6 +31,7 @@ import {
 } from './dominio';
 import FormEncomenda from './FormEncomenda';
 import { linkWhatsApp, reciboComSinal50, resumoDoPedido, type PedidoTexto } from './mensagens';
+import ModelosWhatsApp from '../../componentes/ModelosWhatsApp';
 import Pilulas from './Pilulas';
 
 const COR_STATUS: Record<RotuloEncomenda, string> = {
@@ -81,6 +82,7 @@ const CartaoEncomenda: React.FC<CartaoProps> = ({ pedido, podeCancelar, onMudou,
   const [ocupado, setOcupado] = useState(false);
   const [erro, setErro] = useState('');
   const [cancelando, setCancelando] = useState(false);
+  const [modelos, setModelos] = useState(false);
   const [motivo, setMotivo] = useState('');
 
   const carregarDetalhe = useCallback(async () => {
@@ -221,6 +223,14 @@ const CartaoEncomenda: React.FC<CartaoProps> = ({ pedido, podeCancelar, onMudou,
                 <BotaoPilula variante="secundaria" seta={false} icone={<Receipt size={20} />} onClick={() => enviar(reciboComSinal50(textoDoPedido(detalhe)))}>
                   Recibo com sinal de 50%
                 </BotaoPilula>
+                {telefone && (
+                  <BotaoPilula variante="secundaria" seta={false} icone={<MessageCircle size={20} />} onClick={() => setModelos(true)}>
+                    Outras mensagens
+                  </BotaoPilula>
+                )}
+                {modelos && telefone && (
+                  <ModelosWhatsApp nome={textoDoPedido(detalhe).cliente} telefone={telefone} onFechar={() => setModelos(false)} />
+                )}
                 {editavel && (
                   <BotaoPilula variante="dourada" seta={false} icone={<Pencil size={20} />} onClick={() => onEditar(detalhe)}>
                     Editar

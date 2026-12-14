@@ -23,6 +23,22 @@ describe('LotePublico', () => {
     expect(screen.getByRole('link', { name: /Ganhar meu selo/ })).toHaveAttribute('href', '/fidelidade?l=la-truffa&codigo=A7K9');
   });
 
+  it('mostra a tabela nutricional e a lactose; sem tabela, avisa', async () => {
+    const base = { loja: { nome: 'L', slug: 'l' }, sabor_nome: 'Coco', codigo_lote: 'L1', fabricado_em: '2026-12-14', validade_em: '2027-01-28', ingredientes: [], alergenos: ['leite'] };
+    vi.mocked(lerLotePublico).mockResolvedValue({
+      ...base, contem_lactose: true,
+      nutricao: { estimado: true, porcao_g: 102, linhas: { kcal: { por_100g: 165, por_porcao: 168, vd: 8 }, acucares_totais_g: { por_100g: 18, por_porcao: 18.4, vd: null } } },
+    });
+    const { unmount } = abrir('/lote/ABCDEFGHJK');
+    expect(await screen.findByRole('row', { name: 'Valor energético (kcal) 165 168 8' })).toBeInTheDocument();
+    expect(screen.getByRole('row', { name: /Açúcares totais \(g\) 18 18,4/ })).toBeInTheDocument();
+    expect(screen.getByText('CONTÉM LACTOSE')).toBeInTheDocument();
+    unmount();
+    vi.mocked(lerLotePublico).mockResolvedValue({ ...base, nutricao: null });
+    abrir('/lote/ABCDEFGHJK');
+    expect(await screen.findByText(/está sendo preparada/)).toBeInTheDocument();
+  });
+
   it('erro oferece tentar de novo', async () => {
     vi.mocked(lerLotePublico).mockRejectedValue(new Error('x'));
     abrir('/lote/ABCDEFGHJK');

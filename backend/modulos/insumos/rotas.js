@@ -12,6 +12,7 @@ const express = require('express');
 const { criarExigeLogin, exigePapel } = require('../../middlewares/auth');
 const { escopo, idDoParametro } = require('../../middlewares/tenant');
 const servico = require('./servico');
+const { buscarReferencia } = require('../../dominio/nutricao/catalogo');
 
 const somenteGestao = exigePapel('owner', 'manager');
 
@@ -44,6 +45,12 @@ function criarRotasInsumos({ pool, emUso = servico.insumoEmUso } = {}) {
     } catch (erro) {
       return responder(res, erro);
     }
+  });
+
+  // Valores de referência pelo nome digitado (antes de salvar o item).
+  router.get('/referencia-nutricional', (req, res) => {
+    const nome = typeof req.query.nome === 'string' ? req.query.nome.slice(0, 120) : '';
+    res.json({ referencia: buscarReferencia(nome) });
   });
 
   router.get('/:id', async (req, res) => {

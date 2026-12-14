@@ -25,6 +25,8 @@ import {
   normalizarDigitosPreco,
 } from '../../../utils/entradaNumerica';
 import { atualizarInsumo, criarInsumo, lancarEstoque, statusDoErro, type Insumo } from '../api';
+import { nutricaoDosTextos, textosDaNutricao } from '../nutricao';
+import CamposNutricao from './CamposNutricao';
 import { BotaoPilula } from '../../../componentes/marca';
 import { CampoDinheiro } from '../../custos/componentes/Campos';
 import AssistenteIA from '../../ia/AssistenteIA';
@@ -109,6 +111,7 @@ interface PropsFormulario {
 const FormularioInsumo: React.FC<PropsFormulario> = ({ insumo, onSalvo, onCancelar, onAtualizarLista }) => {
   const edicao = insumo !== null;
   const [campos, setCampos] = useState<CamposInsumo>(() => camposIniciais(insumo));
+  const [nutricao, setNutricao] = useState(() => textosDaNutricao(insumo?.nutricao));
   const [registrarFinanceiro, setRegistrarFinanceiro] = useState(false);
   const [financeiroTocado, setFinanceiroTocado] = useState(false);
   const [tipoTocado, setTipoTocado] = useState(false);
@@ -220,6 +223,16 @@ const FormularioInsumo: React.FC<PropsFormulario> = ({ insumo, onSalvo, onCancel
     if (resultado.corpo === null) {
       focarPrimeiroErro(resultado.erros);
       return;
+    }
+
+    if (campos.tipo === 'ingrediente') {
+      const { valor, erro } = nutricaoDosTextos(nutricao);
+      if (erro) {
+        setErroGeral(erro);
+        return;
+      }
+      // Só manda quando há algo a gravar ou a apagar.
+      if (valor !== null || insumo?.nutricao) resultado.corpo.nutricao = valor;
     }
 
     enviandoRef.current = true;
@@ -346,7 +359,6 @@ const FormularioInsumo: React.FC<PropsFormulario> = ({ insumo, onSalvo, onCancel
         )}
       </fieldset>
 
-      {erroGeral && <p role="alert" className={CLASSE_ERRO}>{erroGeral}</p>}
       {aviso && <p role="status" className="text-sm font-bold text-text-main">{aviso}</p>}
 
       <div className="space-y-1">
@@ -464,6 +476,10 @@ const FormularioInsumo: React.FC<PropsFormulario> = ({ insumo, onSalvo, onCancel
         </fieldset>
       )}
 
+      {campos.tipo === 'ingrediente' && (
+        <CamposNutricao nome={campos.nome} unidadeBase={unidadeBaseDe(campos.unidadeEmbalagem)} textos={nutricao} aoMudar={setNutricao} />
+      )}
+
       <fieldset className="space-y-2">
         <legend className={CLASSE_ROTULO}>Estoque (opcional)</legend>
         <div className="space-y-1">
@@ -578,6 +594,7 @@ const FormularioInsumo: React.FC<PropsFormulario> = ({ insumo, onSalvo, onCancel
         </fieldset>
       )}
 
+      {erroGeral && <p role="alert" className={CLASSE_ERRO}>{erroGeral}</p>}
       <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
         <BotaoPilula type="button" variante="secundaria" seta={false} onClick={onCancelar}>
           Cancelar

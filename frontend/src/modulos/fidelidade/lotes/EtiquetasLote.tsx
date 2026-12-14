@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bluetooth, Printer } from 'lucide-react';
+import { Bluetooth, Pencil, Printer } from 'lucide-react';
 import { BotaoPilula } from '../../../componentes/marca';
 import { mensagemDeErro } from '../../../utils/apiError';
 import { lerConfigPainel, type CodigoPor } from '../api';
 import { enviarParaImpressora } from '../impressao/impressoraTermica';
 import { useImpressoraTermica } from '../impressao/useImpressoraTermica';
 import { Estado, classeCampo } from '../painel/ui';
-import { atualizarComposicao, criarCodigosDoLote, lerLote, type CodigoDoLote, type LoteDetalhe } from './api';
+import { atualizarComposicao, criarCodigosDoLote, editarLote, lerLote, type CodigoDoLote, type LoteDetalhe } from './api';
 import ConfigPapel from './ConfigPapel';
+import FormDadosLote from './FormDadosLote';
+import TabelaNutricional from './TabelaNutricional';
 import { comandosDoCanvas, desenharEtiqueta, imprimirPeloNavegador } from './etiqueta';
 import { lerPapelLote, salvarPapelLote, type PapelLote } from './papel';
 
@@ -27,6 +29,7 @@ export default function EtiquetasLote({ loteId }: { loteId: number }) {
   const [lote, setLote] = useState<LoteDetalhe | null>(null);
   const [urlFidelidade, setUrlFidelidade] = useState('');
   const [codigoPor, setCodigoPor] = useState<CodigoPor>('venda');
+  const [editando, setEditando] = useState(false);
   const [criando, setCriando] = useState(false);
   const [erroCarga, setErroCarga] = useState('');
   const [papel, setPapel] = useState<PapelLote>(lerPapelLote);
@@ -48,7 +51,7 @@ export default function EtiquetasLote({ loteId }: { loteId: number }) {
         setLote(l);
         setUrlFidelidade(c.url_publica);
         setCodigoPor(c.codigo_por);
-        setAte(String(l.quantidade));
+        setAte(String(etiquetasDo(l, c.codigo_por).length || l.quantidade));
       })
       .catch((e) => vivo && setErroCarga(mensagemDeErro(e, 'Não foi possível abrir este lote.')));
     return () => {
@@ -73,7 +76,8 @@ export default function EtiquetasLote({ loteId }: { loteId: number }) {
 
   const porVenda = codigoPor === 'venda';
   const etiquetas = etiquetasDo(lote, codigoPor);
-  const total = lote.quantidade;
+  const total = etiquetas.length || lote.quantidade;
+  const nutricao = lote.nutricao;
   const faltaCodigo = etiquetas.length === 0;
   const semAlergeno = lote.alergenos.length === 0;
   const conectada = impressora.estado.status === 'conectada';
@@ -159,6 +163,25 @@ export default function EtiquetasLote({ loteId }: { loteId: number }) {
         <p className="text-sm text-text-muted">
           Lote {lote.codigo_lote} · {total} un · vence {diaBr(lote.validade_em)}
         </p>
+        <button type="button" aria-expanded={editando} onClick={() => setEditando(!editando)} className="inline-flex min-h-12 items-center gap-2 text-sm font-bold text-titulo underline underline-offset-4">
+          <Pencil size={16} aria-hidden="true" /> {editando ? 'Fechar edição' : 'Editar lote'}
+        </button>
+        {editando && (
+          <div className="mt-2 rounded-card border-2 border-coral-claro bg-surface p-4">
+            <FormDadosLote
+              inicial={lote}
+              rotuloBotao="Salvar lote"
+              aoSalvar={async (dados) => {
+                const novo = await editarLote(lote.id, dados);
+                setLote(novo);
+                setDe('1');
+                setAte(String(etiquetasDo(novo, codigoPor).length || novo.quantidade));
+                setEditando(false);
+                setAviso('Lote atualizado. Se já imprimiu com a data antiga, imprima de novo.');
+              }}
+            />
+          </div>
+        )}
       </div>
 
       {porVenda && (
@@ -192,6 +215,33 @@ export default function EtiquetasLote({ loteId }: { loteId: number }) {
             Conferi: este sabor não tem alérgenos
           </label>
         </div>
+      )}
+
+      {nutricao && !nutricao.completo && (
+        <div role="alert" className="space-y-2 rounded-card border-2 border-dourado bg-surface p-4 text-sm">
+          <p className="font-bold">A tabela nutricional ainda não aparece na página do QR.</p>
+          {nutricao.faltando.length > 0 ? (
+            <>
+              <p>Na Despensa, abra cada item e preencha a informação nutricional do rótulo:</p>
+              <ul className="list-disc pl-5">
+                {nutricao.faltando.map((f) => <li key={f.nome}><strong>{f.nome}</strong>{f.motivo === 'peso' && ': falta o peso de 1 unidade'}</li>)}
+              </ul>
+            </>
+          ) : <p>Este sabor precisa de uma receita com ingredientes.</p>}
+          <p>Pode imprimir antes: a tabela aparece sozinha nas etiquetas já coladas.</p>
+        </div>
+      )}
+      {nutricao?.completo && nutricao.linhas && nutricao.porcao_g !== undefined && (
+        <details className="rounded-card border border-border-subtle p-4">
+          <summary className="min-h-8 cursor-pointer text-sm font-bold text-titulo">Ver tabela nutricional</summary>
+          <div className="mt-3 space-y-3">
+            <TabelaNutricional tabela={{ estimado: nutricao.estimado === true, porcao_g: nutricao.porcao_g, linhas: nutricao.linhas }} />
+            <p className="text-xs text-text-muted">Para ficar mais exata, copie os valores do rótulo de cada ingrediente na Despensa e atualize aqui.</p>
+            <button type="button" onClick={() => void atualizar()} className="min-h-12 rounded-pilula border-2 border-coral-claro px-4 text-sm font-bold text-titulo">
+              Recalcular pela receita
+            </button>
+          </div>
+        </details>
       )}
 
       <div className="grid grid-cols-2 gap-3">

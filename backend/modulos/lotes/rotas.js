@@ -42,6 +42,11 @@ function criarRotasLotes({ pool, limites } = {}) {
 
   // Quem produz (inclusive staff) também etiqueta.
   router.get('/', rota(async (req) => ({ lotes: await servico.listarLotes(pool, org(req)) })));
+  router.get('/sem-etiqueta', rota(async (req) => ({ producoes: await servico.listarSemEtiqueta(pool, org(req)) })));
+  router.post('/', rota(async (req) => ({ lote: await servico.criarDeProducao(pool, org(req), req.body ?? {}, req.user.id) })));
+  router.patch('/:id', rota(async (req) => ({
+    lote: await servico.editarLote(pool, org(req), idDoParametro(req.params.id), req.body ?? {}),
+  })));
   router.get('/:id', rota(async (req) => ({ lote: await servico.obterLote(pool, org(req), idDoParametro(req.params.id)) })));
   router.post('/:id/atualizar-composicao', rota(async (req) => ({
     lote: await servico.atualizarComposicao(pool, org(req), idDoParametro(req.params.id)),

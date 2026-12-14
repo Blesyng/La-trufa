@@ -6,6 +6,7 @@ import {
   type TipoInsumo,
   type UnidadeEmbalagem,
 } from './dominio';
+import type { NutricaoInsumo } from './api';
 import { tamanhoBaseMilesimos } from './formatacao';
 import {
   centavosDoPreco,
@@ -49,6 +50,7 @@ export interface CorpoInsumo {
   embalagem: { quantidade: string; unidade: UnidadeEmbalagem };
   preco: string;
   alergenos: string[];
+  nutricao?: NutricaoInsumo | null;
   estoque_minimo?: { quantidade: string; unidade: UnidadeEmbalagem };
   registrar_financeiro?: boolean;
   data_compra?: string;

@@ -1,7 +1,7 @@
 'use strict';
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { buscarReferencia, COLUNAS } = require('./catalogo');
+const { buscarReferencia, ehZeroLactose, COLUNAS } = require('./catalogo');
 const { NUTRIENTES, arredondar, calcularNutricao } = require('./calculo');
 
 const item = (nome, quantidade, unidade = 'g', nutricao = null) => ({ nome, quantidade, unidade, nutricao });
@@ -11,7 +11,8 @@ describe('referência pelo nome', () => {
     for (const [nome, rotulo] of [
       ['Leite Condensado Moça 395g', 'leite condensado'], ['Leite Moça', 'leite condensado'], ['LEITE EM PÓ Ninho', 'leite em po'],
       ['Leite integral Piracanjuba', 'leite integral'], ['Açúcar União', 'acucar'], ['Coco ralado Sococo', 'coco ralado'],
-      ['Leite de coco', 'leite de coco'], ['Morango congelado', 'morango'], ['Nutella', 'nutella'], ['Creme de leite', 'creme de leite'],
+      ['Leite de coco', 'leite de coco'], ['Morango congelado', 'morango'], ['Nutella', 'nutella'], ['Leite Italac 1L', 'leite integral'], ['Leite líquido', 'leite integral'],
+      ['Emustab', 'uso em pequena quantidade'], ['Super liga neutra', 'uso em pequena quantidade'], ['Creme de leite', 'creme de leite'],
     ]) assert.equal(buscarReferencia(nome)?.rotulo, rotulo, nome);
   });
 
@@ -26,10 +27,30 @@ describe('referência pelo nome', () => {
     assert.equal(r.por_100.kcal, 313);
   });
 
+  it('reconhece os jeitos de escrever zero lactose; baixo teor não é zero', () => {
+    for (const nome of ['Leite 0 lactose', 'Leite 0% lactose', 'Leite integral s/ lactose', 'Leite lactose free', 'Leite Zero Lac', 'Creme de leite sem lactose', 'Dindins — 0 Lactose']) {
+      assert.equal(ehZeroLactose(nome), true, nome);
+    }
+    assert.equal(buscarReferencia('Leite 0% lactose').por_100.lactose_g, 0);
+    assert.equal(ehZeroLactose('Leite baixa lactose'), false);
+    assert.equal(buscarReferencia('Leite baixa lactose').por_100.lactose_g, null);
+    assert.equal(ehZeroLactose('Leite condensado'), false);
+  });
+
   it('colunas do catálogo e do cálculo são as mesmas', () => assert.deepEqual(COLUNAS, NUTRIENTES));
 });
 
 describe('cálculo', () => {
+  it('lactose: zero confirma não ter; um ingrediente comum ou desconhecido impede', () => {
+    const lactose = (...itens) => calcularNutricao({ itens, rendimento: 10 }).contem_lactose;
+    const zero = [item('Leite zero lactose', 1000, 'ml'), item('Leite condensado zero lactose', 395), item('Coco ralado', 100)];
+    assert.equal(lactose(...zero), false);
+    assert.equal(lactose(...zero, item('Chantilly zero lactose', 50)), false, 'sem valores, mas o nome garante a lactose');
+    assert.equal(lactose(...zero, item('Creme de leite', 200)), true);
+    assert.equal(lactose(...zero, item('Pó mágico', 10)), null);
+    assert.equal(lactose(), null);
+  });
+
   it('conta feita à mão: leite condensado e creme de leite', () => {
     // 790 g de condensado + 400 g de creme, 10 unidades de 119 g.
     const r = calcularNutricao({ itens: [item('Leite condensado', 790), item('Creme de leite', 0.4, 'kg')], rendimento: 10 });
@@ -73,6 +94,18 @@ describe('cálculo', () => {
     assert.equal(r.porcao_g, 100);
     assert.equal(r.linhas.lactose_g, undefined);
     assert.equal(r.contem_lactose, null);
+  });
+
+  it('porção fixa em ml: mesma tabela com qualquer rendimento, e mostra o volume que a receita daria', () => {
+    const itens = [item('Leite', 1, 'L'), item('Creme de leite', 200)];
+    const [a, b] = [10, 6].map((rendimento) => calcularNutricao({ itens, rendimento, pesoUnidadeG: 200, porcaoMl: 120 }));
+    assert.equal(a.medida, 'ml');
+    assert.equal(a.porcao_g, 120);
+    assert.deepEqual(a.linhas, b.linhas);
+    // Leite 1030 g (61 kcal) + creme 200 g (221 kcal): 1070,3 kcal em 1200 ml.
+    assert.equal(a.linhas.kcal.por_porcao, 107);
+    assert.equal(a.linhas.kcal.por_100g, 89);
+    assert.deepEqual([a.volume_por_unidade_ml, b.volume_por_unidade_ml], [120, 200]);
   });
 
   it('arredonda pela IN 75/2020', () => {

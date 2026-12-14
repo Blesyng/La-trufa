@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { avisoDaEtiqueta, comandosDaEtiqueta, fraseAlergenos, quebrarTexto, urlDaEtiqueta } from './etiqueta';
+import { CODIGO_TESTE, avisoDaEtiqueta, comandosDaEtiqueta, fraseAlergenos, quebrarTexto, urlDaEtiqueta } from './etiqueta';
 import { CHAVE_PAPEL_LOTE, PAPEL_PADRAO, lerPapelLote, pontosDoPapel, salvarPapelLote } from './papel';
 
 describe('papel da etiqueta', () => {
@@ -32,10 +32,16 @@ describe('etiqueta', () => {
     expect(avisoDaEtiqueta({ alergenos: ['leite'], nutricao: nutricao(true) })).toBe('ALÉRGICOS: CONTÉM LEITE. CONTÉM LACTOSE');
     expect(avisoDaEtiqueta({ alergenos: ['leite'], nutricao: nutricao(null) })).toBe('ALÉRGICOS: CONTÉM LEITE');
     expect(avisoDaEtiqueta({ alergenos: [], nutricao: null })).toBe('');
+    // Zero lactose não tira o alérgeno leite, e só é afirmado quando o cálculo confirma.
+    expect(avisoDaEtiqueta({ alergenos: ['leite'], nutricao: nutricao(false), zero_lactose: true })).toBe('ALÉRGICOS: CONTÉM LEITE. ZERO LACTOSE');
+    expect(avisoDaEtiqueta({ alergenos: ['leite'], nutricao: nutricao(false) })).toBe('ALÉRGICOS: CONTÉM LEITE');
+    expect(avisoDaEtiqueta({ alergenos: [], nutricao: nutricao(true), zero_lactose: true })).toBe('CONTÉM LACTOSE');
+    expect(avisoDaEtiqueta({ alergenos: [], nutricao: nutricao(null), zero_lactose: true })).toBe('');
   });
 
   it('QR aponta para o lote no domínio da loja, com o código da unidade', () => {
     expect(urlDaEtiqueta('https://loja.com/fidelidade?l=x', 'ABCDEFGHJK', 'A7K9')).toBe('https://loja.com/lote/ABCDEFGHJK?c=A7K9');
+    expect(urlDaEtiqueta('https://loja.com/fidelidade', 'ABCDEFGHJK', CODIGO_TESTE)).toBe('https://loja.com/lote/ABCDEFGHJK');
   });
 
   it('quebra o sabor por palavras', () => {

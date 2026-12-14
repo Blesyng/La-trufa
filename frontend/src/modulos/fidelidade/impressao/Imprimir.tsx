@@ -11,7 +11,7 @@ import { FORMATOS, type ChaveFormato } from './formatos';
 import { acionarImpressaoNavegadorCodigo, imprimirCodigoEscPos } from './impressoraTermica';
 import { ESCALAS, PAPEIS, lerOpcoesEtiqueta, salvarOpcoesEtiqueta, type Escala, type OpcoesEtiqueta, type PapelMm } from './opcoesEtiqueta';
 import { EtiquetaFidelidade, FolhaEtiquetas, PosterFidelidade } from './Pecas';
-import LotesRecentes from '../lotes/LotesRecentes';
+import EtiquetasNoFreezer from '../lotes/EtiquetasNoFreezer';
 import { useImpressoraTermica } from './useImpressoraTermica';
 import './impressao.css';
 
@@ -256,7 +256,7 @@ export default function Imprimir() {
         )}
       </CartaoMarca>
 
-      <LotesRecentes />
+      <EtiquetasNoFreezer />
 
       <CartaoMarca como="div" className="space-y-4">
         <TituloMarca como="h2" tamanho="sm">Etiqueta do código (papel térmico)</TituloMarca>

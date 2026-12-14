@@ -115,21 +115,27 @@ const ITENS = [
 ];
 
 /** Usados em quantidade mínima: contam como zero SE forem até 2% do peso da receita (ver calculo.js). */
-const DESPREZIVEIS = /^(corante|aroma|aromatizante|essencia|extrato de baunilha|baunilha|liga neutra|emulsificante|estabilizante|espessante|goma|cmc|acido citrico|conservante|sorbato|canela|cravo|noz moscada)\b/;
+const DESPREZIVEIS = /^(super liga neutra|super liga|emustab|corante|aroma|aromatizante|essencia|extrato de baunilha|baunilha|liga neutra|emulsificante|estabilizante|espessante|goma|cmc|acido citrico|conservante|sorbato|canela|cravo|noz moscada)\b/;
 
 /** Mudam a composição: com elas o nome não basta, a loja precisa informar o rótulo. */
 const MUDA_COMPOSICAO = /\b(diet|light|zero|sem acucar|sem adicao|reduzido|vegetal|vegano|vegana|fit|proteico|whey|sabor|sabores|saborizante|recheio|cobertura|calda|mistura|composto|soja|aveia|amendoas|arroz|bebida)\b/;
-const ZERO_LACTOSE = /\b((zero|0|sem|baixa|0%) lactose|deslactosado|lacfree|zerolac|zero lac)\b/;
+const ZERO_LACTOSE = /\b((zero|0|0%|sem|s|livre de|isento de|isenta de) (de )?lactose|lactose (zero|free|0)|deslactosad[oa]|lac ?free|zero ?lac|0 lac)\b/;
+/** Baixo teor ainda pode ter até 1 g por 100 g: não é zero. */
+const BAIXA_LACTOSE = /\b(baix[oa]|reduzid[oa]) (teor de |em )?lactose\b/;
 /** Palavras que podem sobrar no nome sem mudar o alimento. */
 const NEUTRAS = new Set(('de da do em com e a o para fresco fresca frescos congelado congelada natural maduro madura inteiro inteira '
   + 'polpa fruta picado picada ralado descascado pacote caixa lata caixinha saco tradicional original puro pura barra gotas nobre '
-  + 'premium granel kg g ml l litro un unidade tipo 1').split(' '));
+  + 'liquido longa vida uht nestle italac piracanjuba parmalat elege itambe tirol danone betania batavo camponesa vigor '
+  + 'sococo ducoco copra premium granel kg g ml l litro un unidade tipo 1').split(' '));
 
 const normalizar = (t) => String(t ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
   .replace(/%/g, '% ').replace(/[^a-z0-9% ]+/g, ' ').replace(/\s+/g, ' ').trim();
 
 const INDICE = ITENS.flatMap(([nomes, valores, extra = {}]) => nomes.map((nome) => ({ nome, rotulo: nomes[0], valores, extra })))
   .sort((a, b) => b.nome.length - a.nome.length);
+
+/** O nome (de ingrediente, sabor, receita ou categoria) diz que é zero lactose. */
+const ehZeroLactose = (nome) => ZERO_LACTOSE.test(normalizar(nome));
 
 /**
  * Referência para o nome, ou null. Ganha o termo mais longo. Termo de uma palavra só vale se o resto do
@@ -140,15 +146,17 @@ function buscarReferencia(nome) {
   if (!texto) return null;
   if (DESPREZIVEIS.test(texto)) return { rotulo: 'uso em pequena quantidade', desprezivel: true, por_100: null };
   const semLactose = ZERO_LACTOSE.test(texto);
-  if (semLactose) texto = normalizar(texto.replace(ZERO_LACTOSE, ' '));
+  const baixaLactose = !semLactose && BAIXA_LACTOSE.test(texto);
+  texto = normalizar(texto.replace(semLactose ? ZERO_LACTOSE : BAIXA_LACTOSE, ' '));
   for (const item of INDICE) {
     if (!` ${texto} `.includes(` ${item.nome} `)) continue;
     const resto = ` ${texto} `.replace(` ${item.nome} `, ' ').trim();
     if (MUDA_COMPOSICAO.test(resto)) return null;
     const composto = item.nome.includes(' ') || item.extra.marca;
-    if (!composto && resto.split(' ').some((p) => p && !NEUTRAS.has(p) && !/^\d+$/.test(p))) return null;
+    if (!composto && resto.split(' ').some((p) => p && !NEUTRAS.has(p) && !/^\d+(g|kg|ml|l|un)?$/.test(p))) return null;
     const por100 = Object.fromEntries(COLUNAS.map((c, i) => [c, item.valores[i]]));
     if (semLactose) por100.lactose_g = 0;
+    if (baixaLactose) por100.lactose_g = null;
     return {
       rotulo: semLactose ? `${item.rotulo} zero lactose` : item.rotulo,
       desprezivel: false,
@@ -160,4 +168,4 @@ function buscarReferencia(nome) {
   return null;
 }
 
-module.exports = { COLUNAS, buscarReferencia };
+module.exports = { COLUNAS, buscarReferencia, ehZeroLactose };

@@ -159,7 +159,7 @@ describe('/api/lotes', () => {
     const r = await chamar(base, 'GET', `/api/lotes/publico/${lote.token}`);
     assert.equal(r.status, 200);
     assert.deepEqual(Object.keys(r.json).sort(),
-      ['alergenos', 'codigo_lote', 'contem_lactose', 'fabricado_em', 'ingredientes', 'loja', 'nutricao', 'sabor_nome', 'validade_em']);
+      ['alergenos', 'codigo_lote', 'contem_lactose', 'fabricado_em', 'ingredientes', 'loja', 'nutricao', 'sabor_nome', 'validade_em', 'zero_lactose']);
     assert.equal(r.json.fabricado_em, '2026-01-10');
     for (const t of ['AAAAAAAAAA', 'x', lote.codigo_lote]) {
       assert.equal((await chamar(base, 'GET', `/api/lotes/publico/${t}`)).status, 404);
@@ -187,11 +187,24 @@ describe('/api/lotes', () => {
     const { lote } = (await produzir(ids.dona, { quantidade: 1 })).json;
     const publica = async () => (await chamar(base, 'GET', `/api/lotes/publico/${lote.token}`)).json;
     const antes = await publica();
-    // Leite 2 L (2060 g), condensado 790 g, coco ralado 200 g, 30 unidades: 101,67 g cada.
-    assert.equal(antes.nutricao.porcao_g, 102);
-    assert.equal(antes.nutricao.linhas.kcal.por_porcao, Math.round((20.6 * 61 + 7.9 * 313 + 2 * 660) / 30));
+    // Dindim: porção fixa de 120 ml, qualquer que seja o rendimento da receita.
+    assert.equal(antes.nutricao.porcao_g, 120);
+    assert.equal(antes.nutricao.medida, 'ml');
+    const { por_100g: cem, por_porcao: porcao } = antes.nutricao.linhas.kcal;
+    assert.ok(Math.abs(porcao - cem * 1.2) <= 1.5);
     assert.equal(antes.contem_lactose, true);
     assert.equal(antes.nutricao.estimado, true);
+
+    // Tabela congelada pela conta antiga (em gramas) é refeita sem a loja precisar reimprimir.
+    await banco.pool.query("UPDATE lotes_producao SET nutricao = nutricao - 'versao' || '{\"porcao_g\":200}' WHERE id = $1", [lote.id]);
+    assert.deepEqual(await publica(), antes);
+    await post(`/api/lotes/${lote.id}/atualizar-composicao`);
+    const categoria = (c, nome) => banco.pool.query(
+      'UPDATE recipes SET categoria = $1, nome = $2 WHERE id = (SELECT receita_id FROM products WHERE id = $3)', [c, nome, ids.coco]);
+    await categoria('Bolos e bolos de pote', 'Bolo de coco');
+    const bolo = (await produzir(ids.dona, { quantidade: 1 })).json.lote;
+    assert.equal((await lerLote(bolo.id)).nutricao.medida, 'g');
+    await categoria('Outros', 'Dindin de coco');
 
     const mudar = (nutricao) => chamar(base, 'PATCH', `/api/insumos/${ids.condensado}`, { cookies: cookie(ids.dona), corpo: { nutricao } });
     const por100 = { ...Object.fromEntries(Object.keys(antes.nutricao.linhas).map((n) => [n, 0])), kcal: 300 };
@@ -209,13 +222,18 @@ describe('/api/lotes', () => {
     assert.deepEqual((await lerLote(falta.id)).nutricao.faltando, [{ nome: 'Creme misterioso', motivo: 'valores' }]);
     assert.equal((await chamar(base, 'GET', `/api/lotes/publico/${falta.token}`)).json.nutricao, null);
     await renomear('Leite condensado');
-    assert.equal((await chamar(base, 'GET', `/api/lotes/publico/${falta.token}`)).json.nutricao.porcao_g, 102);
+    assert.equal((await chamar(base, 'GET', `/api/lotes/publico/${falta.token}`)).json.nutricao.porcao_g, 120);
   });
 
   it('produção antiga sem etiqueta vira lote sem mexer no saldo; não duplica nem vaza para outra loja', async () => {
     await produzir(ids.dona, { gerar_etiquetas: undefined, quantidade: 8, fabricado_em: undefined, validade_dias: undefined });
     const sem = (await chamar(base, 'GET', '/api/lotes/sem-etiqueta', { cookies: cookie(ids.dona) })).json.producoes[0];
     assert.equal(sem.quantidade, 8);
+    const doSabor = async (id, rota) => (await chamar(base, 'GET', `/api/lotes${rota}?produto=${id}`, { cookies: cookie(ids.dona) })).json;
+    assert.ok((await doSabor(ids.coco, '/sem-etiqueta')).producoes.some((p) => p.movimento_id === sem.movimento_id));
+    assert.ok(!(await doSabor(ids.uva, '/sem-etiqueta')).producoes.some((p) => p.movimento_id === sem.movimento_id));
+    assert.ok((await doSabor(ids.coco, '')).lotes.every((l) => l.product_id === ids.coco));
+    assert.equal((await chamar(base, 'GET', '/api/lotes?produto=x', { cookies: cookie(ids.dona) })).status, 400);
     const saldo = () => umValor("SELECT sum(delta_milesimos) FROM stock_movements WHERE item_tipo = 'produto'");
     const antes = await saldo();
     const corpo = { movimento_id: sem.movimento_id, quantidade: 6, fabricado_em: '2026-03-01', validade_em: '2035-03-01' };
@@ -309,5 +327,81 @@ describe('/api/lotes', () => {
       assert.equal((await comToken('POST', '/api/fidelidade/publico/validar', token, { codigo: cods[i] })).status, 200);
       assert.equal(await dono(venda.id), esperado);
     }
+  });
+
+  it('impressão: cada código sai uma vez só, mesmo em dois aparelhos; o que não saiu volta', async () => {
+    const { lote } = (await produzir(ids.dona, { quantidade: 4 })).json;
+    const c = (await lerLote(lote.id)).codigos.map((x) => x.codigo);
+    const marcar = (codigos, impresso, quem = ids.dona) => post(`/api/lotes/${lote.id}/impressao`, { codigos, impresso }, quem);
+    const rs = await Promise.all([marcar(c.slice(0, 3), true), marcar(c.slice(0, 2), true)]);
+    assert.deepEqual(rs.map((r) => r.status).sort(), [200, 409]);
+    assert.equal((await marcar([c[0], c[3]], true)).status, 409);
+    assert.equal((await lerLote(lote.id)).codigos[3].impresso_em, null, 'tudo ou nada');
+    assert.equal((await marcar([c[0]], false)).json.lote.codigos[0].impresso_em, null);
+    await marcar([c[0]], true, ids.donoB);
+    assert.equal((await lerLote(lote.id)).codigos[0].impresso_em, null, 'outra loja não altera');
+    for (const ruim of [undefined, [], ['x'], 'AAAA']) assert.equal((await marcar(ruim, true)).status, 400);
+  });
+
+  it('reimprimir: código novo sem mexer no freezer; a estragada deixa de valer e a venda passa para a nova', async () => {
+    const { lote } = (await produzir(ids.dona, { quantidade: 3 })).json;
+    const saldo = () => umValor("SELECT sum(delta_milesimos) FROM stock_movements WHERE item_tipo = 'produto'");
+    const antes = await saldo();
+    const reimprimir = (corpo, quem = ids.dona) => post(`/api/lotes/${lote.id}/reimprimir`, corpo, quem);
+    const [velho, usado] = (await lerLote(lote.id)).codigos.map((c) => c.codigo);
+    const venda = await vender([[ids.coco, 1]]);
+    assert.equal((await post('/api/fidelidade/codigos/vincular', { pedido_id: venda.id, codigos: [velho] })).status, 200);
+
+    const r = await reimprimir({ codigo: velho.toLowerCase() });
+    assert.equal(r.status, 200, r.texto);
+    const [novo] = r.json.codigos;
+    assert.notEqual(novo, velho);
+    assert.equal(await saldo(), antes);
+    assert.equal(r.json.lote.quantidade, 3);
+    assert.equal(r.json.lote.codigos.length, 3);
+    assert.ok(r.json.lote.codigos.find((c) => c.codigo === novo).vendido_em);
+
+    const token = await novoCliente('Nina', '11955554444');
+    const validar = (codigo) => comToken('POST', '/api/fidelidade/publico/validar', token, { codigo });
+    assert.equal((await validar(velho)).status, 400);
+    assert.equal((await validar(novo)).status, 200);
+    await validar(usado);
+    assert.equal((await reimprimir({ codigo: usado })).status, 409);
+    assert.equal((await reimprimir({ codigo: velho })).status, 409);
+
+    const extra = await reimprimir({ quantidade: 2 });
+    assert.equal(new Set(extra.json.codigos).size, 2);
+    assert.ok(extra.json.lote.codigos.filter((c) => extra.json.codigos.includes(c.codigo)).every((c) => c.impresso_em));
+    assert.equal((await reimprimir({ quantidade: 51 })).status, 400);
+    assert.equal((await reimprimir({ quantidade: 1 }, ids.donoB)).status, 404);
+  });
+
+  it('zero lactose: só afirma quando todos os ingredientes confirmam; trocar a receita avisa e atualiza', async () => {
+    const { pool } = banco;
+    const ing = (nome, alergenos) => umValor(
+      `INSERT INTO ingredients (organization_id, nome, tipo, unidade_base, tamanho_embalagem_base, preco_embalagem_centavos, alergenos)
+       VALUES ($1, $2, 'ingrediente', 'g', 1000, 500, $3) RETURNING id`, [ids.orgA, nome, alergenos]);
+    const comum = await ing('Creme de leite', ['leite']);
+    const zero = await ing('Creme de leite zero lactose', []);
+    const rec = await umValor(
+      `INSERT INTO recipes (organization_id, nome, rendimento_unidades, categoria) VALUES ($1, 'Creme 0', 10, 'Dindins — 0 Lactose') RETURNING id`, [ids.orgA]);
+    const prod = Number(await umValor(
+      `INSERT INTO products (organization_id, nome, preco_centavos, receita_id) VALUES ($1, 'Creme', 500, $2) RETURNING id`, [ids.orgA, rec]));
+    await pool.query(`INSERT INTO recipe_items (organization_id, recipe_id, ingredient_id, quantidade, unidade) VALUES ($1, $2, $3, 1000, 'g')`, [ids.orgA, rec, comum]);
+    const { lote } = (await produzir(ids.dona, { quantidade: 1, product_id: prod })).json;
+    const publico = async () => (await chamar(base, 'GET', `/api/lotes/publico/${lote.token}`)).json;
+    let d = await lerLote(lote.id);
+    assert.deepEqual([d.zero_lactose, d.nutricao.contem_lactose, d.receita_mudou, d.composicao[0].lactose], [true, true, false, 'sim']);
+    assert.equal((await publico()).zero_lactose, false, 'vendido como zero, mas tem lactose');
+
+    await pool.query('UPDATE recipe_items SET ingredient_id = $2 WHERE recipe_id = $1', [rec, zero]);
+    d = await lerLote(lote.id);
+    assert.equal(d.receita_mudou, true);
+    assert.deepEqual([d.composicao[0].lactose, d.composicao[0].falta_leite], ['nao', true], 'zero lactose ainda é leite');
+    await pool.query(`UPDATE ingredients SET alergenos = '{leite}' WHERE id = $1`, [zero]);
+    d = (await post(`/api/lotes/${lote.id}/atualizar-composicao`, {})).json.lote;
+    assert.deepEqual([d.receita_mudou, d.nutricao.contem_lactose, d.alergenos, d.composicao[0].falta_leite], [false, false, ['leite'], false]);
+    const p = await publico();
+    assert.deepEqual([p.zero_lactose, p.contem_lactose, p.alergenos, p.nutricao.linhas.lactose_g.por_100g], [true, false, ['leite'], 0]);
   });
 });

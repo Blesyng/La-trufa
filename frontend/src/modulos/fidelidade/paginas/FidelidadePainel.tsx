@@ -1,8 +1,7 @@
 import { lazy, Suspense, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import { BrilhoDourado, TituloMarca } from '../../../componentes/marca';
 import Ajustes from '../painel/Ajustes';
-import Clientes from '../painel/Clientes';
 import Codigos from '../painel/Codigos';
 import Insights from '../painel/Insights';
 import Premio from '../painel/Premio';
@@ -13,7 +12,6 @@ const Imprimir = lazy(() => import('../impressao/Imprimir'));
 const ABAS = [
   { id: 'premio', rotulo: 'Entregar prêmio' },
   { id: 'codigos', rotulo: 'Códigos' },
-  { id: 'selos', rotulo: 'Selos' },
   { id: 'resumo', rotulo: 'Resumo' },
   { id: 'imprimir', rotulo: 'Imprimir' },
   { id: 'ajustes', rotulo: 'Ajustes' },
@@ -29,6 +27,9 @@ export default function FidelidadePainel() {
   // Muda quando algo muda em outra aba (ajuste de selo, código novo), para as listas recarregarem.
   const [versao, setVersao] = useState(0);
   const mudou = () => setVersao((v) => v + 1);
+
+  // Link antigo da aba Selos: os selos agora ficam na ficha de cada cliente.
+  if (params.get('aba') === 'selos') return <Navigate to="/clientes?filtro=cartao" replace />;
 
   const aoTeclar = (e: React.KeyboardEvent, i: number) => {
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
@@ -63,10 +64,13 @@ export default function FidelidadePainel() {
         ))}
       </div>
 
+      <p className="text-sm text-text-muted">
+        Selos, compras e gostos de cada pessoa ficam em <Link to="/clientes?filtro=cartao" className="font-bold text-titulo underline">Clientes</Link>.
+      </p>
+
       <div role="tabpanel" id={`painel-${aba}`} aria-labelledby={`aba-${aba}`}>
         {aba === 'premio' && <Premio />}
         {aba === 'codigos' && <Codigos aoMudar={mudou} />}
-        {aba === 'selos' && <Clientes key={versao} aoMudar={mudou} />}
         {aba === 'resumo' && <Insights key={versao} />}
         {aba === 'imprimir' && (
           <Suspense fallback={<p role="status" className="p-4 text-center text-sm text-text-muted">Carregando...</p>}>

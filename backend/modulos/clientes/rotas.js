@@ -13,6 +13,7 @@ const express = require('express');
 const { criarExigeLogin, exigePapel } = require('../../middlewares/auth');
 const { escopo, idDoParametro } = require('../../middlewares/tenant');
 const servico = require('./servico');
+const perfil = require('./perfil');
 
 const LIMITE_CSV = '1mb';
 
@@ -99,6 +100,16 @@ function criarRotasClientes({ pool } = {}) {
     const { organizationId } = escopo(req);
     const cliente = await servico.criarCliente(pool, organizationId, req.body, req.user.id);
     return res.status(201).json(cliente);
+  }));
+
+  // Ficha única (cadastro, compras, preferências e cartão). Antes de /:id.
+  router.get('/perfis', leitura, rota(async (req, res) =>
+    res.status(200).json(await perfil.listarPerfis(pool, escopo(req).organizationId, req.query))));
+
+  router.get('/:id/perfil', leitura, rota(async (req, res) => {
+    const id = idDoParametro(req.params.id);
+    if (id === null) return res.status(400).json({ error: servico.MSG_DADOS });
+    return res.status(200).json(await perfil.obterPerfil(pool, escopo(req).organizationId, id));
   }));
 
   router.get('/:id', leitura, rota(async (req, res) => {

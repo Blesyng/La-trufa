@@ -134,6 +134,7 @@ function criarRotasEstoque({ pool } = {}) {
         baixarInsumos: corpo.baixar_insumos,
         fabricadoEm: corpo.fabricado_em,
         validadeDias: corpo.validade_dias,
+        gerarEtiquetas: corpo.gerar_etiquetas,
         usuarioId: req.user.id,
       });
       return res.status(201).json(resultado);

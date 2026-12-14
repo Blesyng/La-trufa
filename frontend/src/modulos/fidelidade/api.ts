@@ -21,7 +21,11 @@ export interface ConfigPublica extends ContatoLoja {
   ativo: boolean;
 }
 
+/** 'venda': um código por venda, escrito à mão. 'unidade': cada etiqueta do lote já sai com o seu. */
+export type CodigoPor = 'venda' | 'unidade';
+
 export interface ConfigPainel extends ConfigPublica {
+  codigo_por: CodigoPor;
   url_publica: string;
 }
 
@@ -96,10 +100,15 @@ export interface MovimentoLead {
   canal: string | null;
   total_centavos: string | number | null;
   sabores: string | null;
+  codigo_lote?: string | null;
+  lote_fabricado_em?: string | null;
+  vendido_em?: string | null;
 }
 
 export interface LeadDetalhe extends Lead {
   historico: MovimentoLead[];
+  /** Unidades compradas por sabor, pelas etiquetas de lote que o cliente cadastrou. */
+  sabores_etiquetas?: { sabor: string; quantidade: number; ultima: string }[];
 }
 
 export type StatusCodigo = 'aberto' | 'validado' | 'expirado' | 'cancelado';
@@ -118,6 +127,9 @@ export interface CodigoFidelidade {
   canal: string | null;
   total_centavos: string | number | null;
   sabores: string | null;
+  codigo_lote?: string | null;
+  vendido_em?: string | null;
+  comprador_nome?: string | null;
 }
 
 export interface Resgate {
@@ -139,6 +151,7 @@ export interface Insights {
   selos_necessarios: number;
   sabores_geral: SaborVendido[];
   sabores_por_canal: Record<string, SaborVendido[]>;
+  sabores_etiquetas?: SaborVendido[];
   perto_do_premio: { id: number; nome: string; whatsapp: string; selos_atuais: number; faltam: number }[];
   sumidos: { id: number; nome: string; whatsapp: string; selos_atuais: number; faltam: number; ultima_atividade: string; texto_whatsapp: string }[];
 }
@@ -192,6 +205,8 @@ export const listarCodigos = async (filtros: { status?: string; dia?: string }) 
   (await api.get<{ codigos: CodigoFidelidade[] }>('/fidelidade/codigos', { params: filtros })).data.codigos;
 export const gerarCodigosAvulsos = async (quantidade: number, observacao?: string) =>
   (await api.post<{ codigos: { codigo: string; expira_em: string }[] }>('/fidelidade/codigos', { quantidade, observacao })).data.codigos;
+export const vincularCodigos = async (pedidoId: number, codigos: string[]) =>
+  (await api.post<{ vinculados: number }>('/fidelidade/codigos/vincular', { pedido_id: pedidoId, codigos })).data;
 export const cancelarCodigo = async (id: number) => (await api.post(`/fidelidade/codigos/${id}/cancelar`)).data;
 
 export const listarResgates = async () => (await api.get<{ resgates: Resgate[] }>('/fidelidade/resgates')).data.resgates;

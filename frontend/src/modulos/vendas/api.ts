@@ -1,5 +1,6 @@
 import { api } from '../../services/apiClient';
 import { mensagemDeErro } from '../../utils/apiError';
+import { vincularCodigos } from '../fidelidade/api';
 import {
   centavosParaTexto,
   type Canal,
@@ -185,10 +186,14 @@ export async function cancelarPedido(pedidoId: number, motivo: string): Promise<
 // Código de fidelidade (contrato com o módulo de Fidelidade)
 // ---------------------------------------------------------------------------
 
-/** Pede o código da venda. Qualquer falha (404, 5xx, rede) vira null: a venda já está registrada. */
-export async function gerarCodigoDaVenda(pedidoId: number): Promise<CodigoFidelidade | null> {
+/**
+ * Pede o código da venda. Qualquer falha (404, 5xx, rede) vira null: a venda já está registrada.
+ * 'na_etiqueta': a loja usa um código por unidade, então a venda não gera outro.
+ */
+export async function gerarCodigoDaVenda(pedidoId: number): Promise<CodigoFidelidade | 'na_etiqueta' | null> {
   try {
     const { data } = await api.post<{ codigos?: CodigoFidelidade[] }>('/fidelidade/codigos', { pedido_id: pedidoId });
+    if (data?.codigos?.length === 0) return 'na_etiqueta';
     const primeiro = data?.codigos?.[0];
     return primeiro && primeiro.codigo ? { codigo: primeiro.codigo, expira_em: primeiro.expira_em ?? null } : null;
   } catch {
@@ -206,23 +211,30 @@ export interface VendaRapida {
   itens: ItemParaPedido[];
   totalCentavos: number;
   codigoExterno?: string;
+  comprador?: { id: number; nome: string } | null;
+  /** Códigos das etiquetas entregues (só no modo código por unidade). */
+  etiquetas?: string[];
 }
 
 export interface ResultadoVenda {
   pedido: PedidoDetalhe;
   codigo: CodigoFidelidade | null;
+  /** A loja usa um código por unidade: ele já está em cada etiqueta. */
+  codigoNaEtiqueta: boolean;
+  compradorNome: string | null;
   /** Passos que não deram certo depois de a venda ser criada (a venda continua registrada). */
   avisos: string[];
 }
 
 /**
- * Registra a venda como paga e entregue: cria o pedido (retirada, sem cliente), lança o pagamento
+ * Registra a venda como paga e entregue: cria o pedido (retirada, com o comprador se informado), lança o pagamento
  * do total e leva o status até "entregue" (a baixa de estoque acontece em "em produção", no servidor).
  * Se um passo depois da criação falhar, a venda fica registrada e o aviso explica o que faltou.
  */
 export async function registrarVendaRapida(venda: VendaRapida): Promise<ResultadoVenda> {
   const corpo: NovoPedido = { canal: venda.canal, tipo_entrega: 'retirada', itens: venda.itens };
   if (venda.codigoExterno?.trim()) corpo.codigo_externo = venda.codigoExterno.trim();
+  if (venda.comprador) corpo.customer_id = venda.comprador.id;
   const pedido = await criarPedido(corpo);
 
   const avisos: string[] = [];
@@ -232,8 +244,22 @@ export async function registrarVendaRapida(venda: VendaRapida): Promise<Resultad
   } catch (erro) {
     avisos.push(erroDaApi(erro, 'A venda foi criada, mas não deu para concluir o pagamento e a entrega. Confira em Encomendas.'));
   }
-  const codigo = await gerarCodigoDaVenda(pedido.id);
-  return { pedido, codigo, avisos };
+  let codigo: CodigoFidelidade | 'na_etiqueta' | null;
+  if (venda.etiquetas?.length) {
+    codigo = 'na_etiqueta';
+    try {
+      await vincularCodigos(pedido.id, venda.etiquetas);
+    } catch (erro) {
+      avisos.push(`A venda foi registrada, mas sem ligar as etiquetas a ela. ${erroDaApi(erro, 'Confira os códigos.')}`);
+    }
+  } else codigo = await gerarCodigoDaVenda(pedido.id);
+  return {
+    pedido,
+    codigo: codigo === 'na_etiqueta' ? null : codigo,
+    codigoNaEtiqueta: codigo === 'na_etiqueta',
+    compradorNome: venda.comprador?.nome ?? null,
+    avisos,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -248,6 +274,20 @@ export async function listarClientes(q: string, limit = 50): Promise<Pagina<Clie
 export async function buscarCliente(id: number): Promise<Cliente> {
   const { data } = await api.get<Cliente>(`/clientes/${id}`);
   return data;
+}
+
+const simplificar = (nome: string) => nome.trim().replace(/\s+/g, ' ').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
+/** Problema no nome digitado, com texto pronto para a tela. */
+export class ErroComprador extends Error {}
+
+/** Comprador digitado sem escolher da lista: usa quem já tem esse nome exato ou salva um cliente novo. */
+export async function acharOuCriarComprador(nome: string): Promise<Cliente> {
+  const limpo = nome.trim().replace(/\s+/g, ' ');
+  if (limpo.length < 2) throw new ErroComprador('Escreva o nome do comprador ou deixe em branco.');
+  const iguais = (await listarClientes(limpo, 100)).items.filter((c) => simplificar(c.nome) === simplificar(limpo));
+  if (iguais.length > 1) throw new ErroComprador(`Há mais de um cliente chamado ${limpo}. Escolha na lista ou complete o nome.`);
+  return iguais[0] ?? criarCliente({ nome: limpo });
 }
 
 export interface DadosCliente {

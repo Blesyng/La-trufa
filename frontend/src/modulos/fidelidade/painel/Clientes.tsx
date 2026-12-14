@@ -26,6 +26,16 @@ function Detalhe({ lead, aoMudar }: { lead: Lead; aoMudar: () => void }) {
   return (
     <div className="mt-3 space-y-4 border-t border-border-subtle pt-3">
       <Estado carregando={carregando} erro={erro} vazio={dados?.historico.length === 0 && 'Ainda sem compras validadas.'}>
+        {dados?.sabores_etiquetas && dados.sabores_etiquetas.length > 0 && (
+          <div className="mb-3">
+            <h4 className="mb-2 text-sm font-bold text-titulo">O que já comprou (pelas etiquetas)</h4>
+            <ul aria-label="Sabores comprados" className="flex flex-wrap gap-2">
+              {dados.sabores_etiquetas.map((s) => (
+                <li key={s.sabor} className="rounded-pilula bg-coral-claro px-3 py-1 text-sm font-bold text-vinho-escuro">{s.quantidade}× {s.sabor}</li>
+              ))}
+            </ul>
+          </div>
+        )}
         <ul className="space-y-2" aria-label="Histórico de compras">
           {dados?.historico.map((h) => (
             <li key={h.id} className="rounded-2xl bg-creme-claro p-3 text-sm text-tinta">
@@ -34,7 +44,9 @@ function Detalhe({ lead, aoMudar }: { lead: Lead; aoMudar: () => void }) {
                 <span>{h.tipo === 'ganho' ? '+1 selo' : h.tipo === 'resgate' ? 'Prêmio resgatado' : `${h.quantidade > 0 ? '+' : ''}${h.quantidade} (ajuste)`}</span>
               </div>
               {h.sabores && <p>{h.sabores}</p>}
+              {h.codigo_lote && <p className="text-xs">Lote {h.codigo_lote}{h.lote_fabricado_em && ` · feito em ${h.lote_fabricado_em.split('-').reverse().join('/')}`}</p>}
               {(h.canal || h.total_centavos) && <p className="text-xs">{[nomeCanal(h.canal), h.total_centavos ? dinheiro(h.total_centavos) : ''].filter(Boolean).join(' · ')}</p>}
+              {h.codigo_lote && h.vendido_em && <p className="text-xs">Vendido em {dataCurta(h.vendido_em)}</p>}
               {h.motivo && <p className="text-xs">Motivo: {h.motivo}</p>}
             </li>
           ))}

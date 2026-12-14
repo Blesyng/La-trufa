@@ -95,6 +95,8 @@ export interface CorpoMovimentoProduto {
   baixar_insumos?: boolean;
   fabricado_em?: string;
   validade_dias?: number;
+  /** Cria o lote e um código de fidelidade por unidade (até 300). */
+  gerar_etiquetas?: boolean;
 }
 
 export interface RespostaMovimentoProduto {
@@ -104,6 +106,7 @@ export interface RespostaMovimentoProduto {
     delta_base: number;
   };
   saldo_unidades: number;
+  lote?: { id: number; codigo_lote: string };
 }
 
 type Dicionario = Record<string, unknown>;

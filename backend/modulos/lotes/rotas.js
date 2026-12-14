@@ -1,0 +1,56 @@
+'use strict';
+
+const express = require('express');
+const rateLimit = require('express-rate-limit');
+const { ipKeyGenerator } = require('express-rate-limit');
+const { criarExigeLogin } = require('../../middlewares/auth');
+const { escopo, idDoParametro } = require('../../middlewares/tenant');
+const { responderErro } = require('../../utils/http');
+const servico = require('./servico');
+
+const JANELA_MS = 15 * 60 * 1000;
+const LIMITE_PUBLICO = 120;
+
+function rota(fn) {
+  return async (req, res) => {
+    try {
+      res.json(await fn(req));
+    } catch (erro) {
+      responderErro(res, erro);
+    }
+  };
+}
+
+function criarRotasLotes({ pool, limites } = {}) {
+  if (!pool || typeof pool.query !== 'function') {
+    throw new TypeError('criarRotasLotes({ pool }): informe o pool do Postgres');
+  }
+  const router = express.Router();
+
+  const limitePublico = rateLimit({
+    windowMs: limites?.janelaMs ?? JANELA_MS,
+    limit: limites?.publicoIpMax ?? limites?.ipMax ?? LIMITE_PUBLICO,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: (req) => `lote-pub:${ipKeyGenerator(req.ip)}`,
+    message: { error: 'Muitas requisições. Aguarde alguns minutos e tente novamente.' },
+  });
+  router.get('/publico/:token', limitePublico, rota((req) => servico.lotePublico(pool, req.params.token)));
+
+  router.use(criarExigeLogin(pool));
+  const org = (req) => escopo(req).organizationId;
+
+  // Quem produz (inclusive staff) também etiqueta.
+  router.get('/', rota(async (req) => ({ lotes: await servico.listarLotes(pool, org(req)) })));
+  router.get('/:id', rota(async (req) => ({ lote: await servico.obterLote(pool, org(req), idDoParametro(req.params.id)) })));
+  router.post('/:id/atualizar-composicao', rota(async (req) => ({
+    lote: await servico.atualizarComposicao(pool, org(req), idDoParametro(req.params.id)),
+  })));
+  router.post('/:id/codigos', rota(async (req) => ({
+    lote: await servico.criarCodigos(pool, org(req), idDoParametro(req.params.id)),
+  })));
+
+  return router;
+}
+
+module.exports = { criarRotasLotes };

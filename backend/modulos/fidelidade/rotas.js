@@ -111,6 +111,9 @@ function criarRotasFidelidade({ pool, limites } = {}) {
   router.post('/codigos', rota(async (req, res) => {
     res.status(201).json({ codigos: await servico.gerarCodigos(pool, org(req), req.body || {}) });
   }));
+  router.post('/codigos/vincular', rota(async (req, res) => {
+    res.json(await servico.vincularCodigosAVenda(pool, org(req), req.body || {}));
+  }));
   router.post('/codigos/:id/cancelar', rota(async (req, res) => {
     res.json({ codigo: await servico.cancelarCodigo(pool, org(req), idDoParametro(req.params.id)) });
   }));

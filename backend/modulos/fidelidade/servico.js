@@ -14,7 +14,7 @@ const {
 } = require('./comum');
 
 const COLUNAS_CONFIG = `nome_promocao, selos_necessarios, descricao_premio, validade_codigo_dias,
-  ativo, url_publica, whatsapp_loja, instagram_loja, avaliacao_google_url, horario_funcionamento, mensagem_cliente, updated_at`;
+  ativo, codigo_por, url_publica, whatsapp_loja, instagram_loja, avaliacao_google_url, horario_funcionamento, mensagem_cliente, updated_at`;
 
 const MAX_HORARIO = 160;
 const MAX_MENSAGEM = 300;
@@ -67,6 +67,11 @@ async function atualizarConfig(pool, organizationId, dados) {
     ativo = dados.ativo;
   }
 
+  const codigoPor = dados.codigo_por !== undefined ? dados.codigo_por : atual.codigo_por;
+  if (codigoPor !== 'venda' && codigoPor !== 'unidade') {
+    throw new ErroFidelidade('Escolha se o código é por venda ou por unidade.', 400);
+  }
+
   let url = atual.url_publica;
   if (dados.url_publica !== undefined) {
     if (typeof dados.url_publica !== 'string') {
@@ -112,7 +117,7 @@ async function atualizarConfig(pool, organizationId, dados) {
         SET nome_promocao = $2, selos_necessarios = $3, descricao_premio = $4,
             validade_codigo_dias = $5, ativo = $6, url_publica = $7,
             whatsapp_loja = $8, instagram_loja = $9, horario_funcionamento = $10,
-            mensagem_cliente = $11, avaliacao_google_url = $12, updated_at = now()
+            mensagem_cliente = $11, avaliacao_google_url = $12, codigo_por = $13, updated_at = now()
       WHERE organization_id = $1
       RETURNING ${COLUNAS_CONFIG}`,
     [
@@ -128,19 +133,20 @@ async function atualizarConfig(pool, organizationId, dados) {
       horarioFuncionamento,
       mensagemCliente,
       avaliacaoGoogleUrl,
+      codigoPor,
     ]
   );
   return rows[0];
 }
 
-async function inserirCodigoUnico(db, organizationId, validadeDias, observacao, pedidoId) {
+async function inserirCodigoUnico(db, organizationId, validadeDias, observacao, pedidoId, loteId = null) {
   for (let tentativa = 0; tentativa < 20; tentativa++) {
     const { rows } = await db.query(
-      `INSERT INTO fidelidade_codigos (organization_id, codigo, expira_em, observacao, pedido_id)
-       VALUES ($1, $2, now() + make_interval(days => $3), $4, $5)
+      `INSERT INTO fidelidade_codigos (organization_id, codigo, expira_em, observacao, pedido_id, lote_id)
+       VALUES ($1, $2, now() + make_interval(days => $3), $4, $5, $6)
        ON CONFLICT (organization_id, codigo) DO NOTHING
        RETURNING id, codigo, gerado_em, expira_em, observacao, pedido_id`,
-      [organizationId, gerarTexto(4), validadeDias, observacao, pedidoId]
+      [organizationId, gerarTexto(4), validadeDias, observacao, pedidoId, loteId]
     );
     if (rows.length === 1) return rows[0];
   }
@@ -149,7 +155,8 @@ async function inserirCodigoUnico(db, organizationId, validadeDias, observacao, 
 
 /**
  * Gera códigos. Com pedido_id: um código por venda (1 código = 1 selo); se a venda já tem
- * código válido, devolve o mesmo (idempotente). Sem pedido: lote avulso (quantidade 1..50).
+ * código válido, devolve o mesmo (idempotente). Se a loja usa código por unidade, a venda não gera
+ * código (lista vazia): ele já está na etiqueta. Sem pedido: lote avulso (quantidade 1..50).
  */
 async function gerarCodigos(pool, organizationId, corpo = {}) {
   const config = await obterOuCriarConfig(pool, organizationId);
@@ -171,6 +178,7 @@ async function gerarCodigos(pool, organizationId, corpo = {}) {
       [organizationId, pedidoId]
     );
     if (existente.length > 0) return existente;
+    if (config.codigo_por === 'unidade') return [];
     const criado = await inserirCodigoUnico(
       pool, organizationId, config.validade_codigo_dias, obs || `Pedido #${pedido[0].numero}`, pedidoId
     );
@@ -186,6 +194,86 @@ async function gerarCodigos(pool, organizationId, corpo = {}) {
     criados.push(await inserirCodigoUnico(pool, organizationId, config.validade_codigo_dias, obs, null));
   }
   return criados;
+}
+
+const MAX_CODIGOS_VINCULO = 300;
+
+/**
+ * Liga os códigos das etiquetas entregues à venda: a partir daí sabe-se lote, sabor, data da venda e
+ * comprador sem depender de o cliente cadastrar. Tudo ou nada. Repetir o mesmo envio não muda nada.
+ */
+async function vincularCodigosAVenda(pool, organizationId, corpo = {}) {
+  const pedidoId = idPositivo(corpo.pedido_id, 'pedido_id inválido.');
+  if (!Array.isArray(corpo.codigos) || corpo.codigos.length === 0 || corpo.codigos.length > MAX_CODIGOS_VINCULO) {
+    throw new ErroFidelidade('Informe os códigos das etiquetas.', 400);
+  }
+  const codigos = [...new Set(corpo.codigos.map((c) => String(c).trim().toUpperCase()))];
+  const malEscrito = codigos.find((c) => !/^[A-Z0-9]{4}$/.test(c));
+  if (malEscrito !== undefined) throw new ErroFidelidade('Cada código tem 4 letras ou números.', 400);
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { rows: pedido } = await client.query(
+      'SELECT id, customer_id, status FROM orders WHERE id = $1 AND organization_id = $2 FOR UPDATE',
+      [pedidoId, organizationId]
+    );
+    if (pedido.length === 0) throw new ErroFidelidade('Pedido não encontrado.', 404);
+    if (pedido[0].status === 'cancelado') throw new ErroFidelidade('Esta venda foi cancelada.', 409);
+
+    const { rows: achados } = await client.query(
+      `SELECT c.id, c.codigo, c.cancelado_em, c.usado_por_cliente_id, c.pedido_id,
+              (SELECT o.status FROM orders o WHERE o.id = c.pedido_id AND o.organization_id = c.organization_id) AS venda_status
+         FROM fidelidade_codigos c
+         JOIN lotes_producao lt ON lt.id = c.lote_id AND lt.organization_id = c.organization_id
+        WHERE c.organization_id = $1 AND c.codigo = ANY($2::text[])
+        ORDER BY c.id FOR UPDATE OF c`,
+      [organizationId, codigos]
+    );
+    for (const codigo of codigos) {
+      const c = achados.find((a) => a.codigo === codigo);
+      if (!c) throw new ErroFidelidade(`O código ${codigo} não é de nenhuma etiqueta.`, 404);
+      if (c.cancelado_em) throw new ErroFidelidade(`O código ${codigo} foi cancelado.`, 409);
+      if (c.pedido_id !== null && Number(c.pedido_id) !== pedidoId && c.venda_status !== 'cancelado') {
+        throw new ErroFidelidade(`O código ${codigo} já está em outra venda.`, 409);
+      }
+    }
+    await client.query(
+      'UPDATE fidelidade_codigos SET pedido_id = $2 WHERE organization_id = $1 AND id = ANY($3::bigint[])',
+      [organizationId, pedidoId, achados.map((a) => a.id)]
+    );
+    // Não pode haver mais etiquetas de um sabor do que unidades vendidas dele.
+    const { rows: sobra } = await client.query(
+      `SELECT lt.sabor_nome FROM fidelidade_codigos c
+         JOIN lotes_producao lt ON lt.id = c.lote_id AND lt.organization_id = c.organization_id
+        WHERE c.organization_id = $1 AND c.pedido_id = $2
+        GROUP BY lt.product_id, lt.sabor_nome
+       HAVING count(*) > COALESCE((SELECT sum(i.quantidade) FROM order_items i
+                                    WHERE i.organization_id = $1 AND i.order_id = $2 AND i.product_id = lt.product_id), 0)
+        LIMIT 1`,
+      [organizationId, pedidoId]
+    );
+    if (sobra.length > 0) {
+      throw new ErroFidelidade(`Há mais etiquetas de ${sobra[0].sabor_nome} do que unidades nesta venda.`, 409);
+    }
+    // Etiqueta já cadastrada por um cliente: a venda sem comprador passa a ser dele.
+    const usada = achados.find((a) => a.usado_por_cliente_id !== null);
+    if (usada && pedido[0].customer_id === null) {
+      await client.query(
+        `UPDATE orders SET updated_at = now(), customer_id =
+                (SELECT customer_id FROM fidelidade_clientes WHERE id = $3 AND organization_id = $1)
+          WHERE id = $2 AND organization_id = $1`,
+        [organizationId, pedidoId, usada.usado_por_cliente_id]
+      );
+    }
+    await client.query('COMMIT');
+    return { vinculados: codigos.length };
+  } catch (erro) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw erro;
+  } finally {
+    client.release();
+  }
 }
 
 const STATUS_SQL = `CASE WHEN c.cancelado_em IS NOT NULL THEN 'cancelado'
@@ -213,12 +301,15 @@ async function listarCodigos(pool, organizationId, { status, dia } = {}) {
     `SELECT c.id, c.codigo, c.gerado_em, c.expira_em, c.usado_em, c.cancelado_em, c.observacao, c.pedido_id,
             ${STATUS_SQL} AS status,
             cl.nome AS usado_por_nome, cl.whatsapp AS usado_por_whatsapp,
-            o.canal, o.total_centavos,
-            (SELECT string_agg(i.quantidade || 'x ' || i.nome_produto, ', ' ORDER BY i.id)
-               FROM order_items i WHERE i.order_id = c.pedido_id AND i.organization_id = c.organization_id) AS sabores
+            o.canal, CASE WHEN c.lote_id IS NULL THEN o.total_centavos END AS total_centavos, lt.codigo_lote,
+            o.created_at AS vendido_em, cp.nome AS comprador_nome,
+            COALESCE(lt.sabor_nome, (SELECT string_agg(i.quantidade || 'x ' || i.nome_produto, ', ' ORDER BY i.id)
+               FROM order_items i WHERE i.order_id = c.pedido_id AND i.organization_id = c.organization_id)) AS sabores
        FROM fidelidade_codigos c
        LEFT JOIN fidelidade_clientes cl ON cl.id = c.usado_por_cliente_id
        LEFT JOIN orders o ON o.id = c.pedido_id AND o.organization_id = c.organization_id
+       LEFT JOIN customers cp ON cp.id = o.customer_id AND cp.organization_id = o.organization_id
+       LEFT JOIN lotes_producao lt ON lt.id = c.lote_id AND lt.organization_id = c.organization_id
       WHERE c.organization_id = $1 ${filtro}
       ORDER BY c.gerado_em DESC, c.id DESC
       LIMIT 200`,
@@ -313,6 +404,8 @@ module.exports = {
   obterOuCriarConfig,
   atualizarConfig,
   gerarCodigos,
+  vincularCodigosAVenda,
+  inserirCodigoUnico,
   listarCodigos,
   cancelarCodigo,
   ajustarSelos,

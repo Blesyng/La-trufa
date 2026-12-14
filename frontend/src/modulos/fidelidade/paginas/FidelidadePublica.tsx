@@ -594,6 +594,21 @@ function ConteudoCartao({
   );
 }
 
+/** Código que veio do QR da etiqueta (?codigo=...): já entra preenchido; a pessoa só confirma. */
+function codigoDoQr(): string {
+  const valor = (new URLSearchParams(window.location.search).get('codigo') ?? '').toUpperCase();
+  return /^[A-Z0-9]{4}$/.test(valor) ? valor : '';
+}
+
+/** Depois de usado, o código sai do endereço para não reaparecer ao recarregar. */
+function esquecerCodigoDoQr() {
+  const params = new URLSearchParams(window.location.search);
+  if (!params.has('codigo')) return;
+  params.delete('codigo');
+  const resto = params.toString();
+  window.history.replaceState(null, '', `${window.location.pathname}${resto ? `?${resto}` : ''}`);
+}
+
 function ConteudoProgresso({
   cartao,
   token,
@@ -611,7 +626,7 @@ function ConteudoProgresso({
   aoAtualizar: (c: Cartao) => void;
   aoExpirarSessao: () => void;
 }) {
-  const [codigo, setCodigo] = useState('');
+  const [codigo, setCodigo] = useState(codigoDoQr);
   const [erro, setErro] = useState<{ titulo: string; mensagem: string } | null>(null);
   const [enviando, setEnviando] = useState(false);
   const { selos_atuais, faltam } = cartao.cliente;
@@ -628,6 +643,7 @@ function ConteudoProgresso({
     try {
       const novo = await validarCodigo(token, valor);
       setCodigo('');
+      esquecerCodigoDoQr();
       aoValidar({ selos: novo.cliente.selos_atuais, total: novo.config.selos_necessarios, completou: novo.cliente.premio_disponivel });
       aoAtualizar(novo);
     } catch (err) {

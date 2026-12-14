@@ -11,6 +11,13 @@ export const rotas: RotaModulo[] = [
     semCasca: true,
   },
   {
+    caminho: '/lote/:token',
+    titulo: 'Sobre este produto',
+    elemento: lazy(() => import('./paginas/LotePublico')),
+    publica: true,
+    semCasca: true,
+  },
+  {
     caminho: '/fidelidade-painel',
     titulo: 'Fidelidade & Etiquetas',
     elemento: lazy(() => import('./paginas/FidelidadePainel')),

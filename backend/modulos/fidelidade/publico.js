@@ -307,6 +307,8 @@ async function listarPedidosCliente(pool, token, ip) {
 // Validar código (1 código = 1 selo) e resgatar prêmio
 // ---------------------------------------------------------------------------
 
+const primeiroNome = (nome) => String(nome).trim().split(/\s+/)[0].normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
 async function validarCodigo(pool, token, codigoBruto, ip) {
   const cliente = await clientePorToken(pool, token, ip);
   const config = await obterOuCriarConfig(pool, cliente.organization_id);
@@ -337,7 +339,7 @@ async function validarCodigo(pool, token, codigoBruto, ip) {
     if (rows.length === 0) {
       await client.query('ROLLBACK');
       const { rows: motivo } = await pool.query(
-        `SELECT usado_em, cancelado_em, expira_em <= now() AS expirado
+        `SELECT usado_em, cancelado_em, lote_id, expira_em <= now() AS expirado
            FROM fidelidade_codigos WHERE organization_id = $1 AND codigo = $2`,
         [cliente.organization_id, codigo]
       );
@@ -345,6 +347,7 @@ async function validarCodigo(pool, token, codigoBruto, ip) {
       if (motivo[0]) {
         if (motivo[0].usado_em) msg = 'Este código já foi usado e não vale mais um selo. Cada código vale uma única vez.';
         else if (motivo[0].cancelado_em) msg = 'Este código foi cancelado pela loja. Fale com a loja se achar que é um engano.';
+        else if (motivo[0].expirado && motivo[0].lote_id) msg = 'Este código expirou: o prazo para cadastrar a etiqueta deste lote já passou.';
         else if (motivo[0].expirado) msg = `Este código expirou. A validade é de ${config.validade_codigo_dias} dias após a compra.`;
       }
       falha = new ErroFidelidade(msg, 400);
@@ -357,11 +360,21 @@ async function validarCodigo(pool, token, codigoBruto, ip) {
           customerId = await garantirCustomer(client, cliente.organization_id, cliente.nome, cliente.whatsapp);
           await client.query('UPDATE fidelidade_clientes SET customer_id = $2 WHERE id = $1', [cliente.id, customerId]);
         }
-        await client.query(
-          `UPDATE orders SET customer_id = $3, updated_at = now()
-            WHERE id = $1 AND organization_id = $2 AND customer_id IS NULL`,
-          [pedidoId, cliente.organization_id, customerId]
+        // Também troca o comprador anotado só pelo nome (sem telefone) quando o primeiro nome é o mesmo:
+        // é a mesma pessoa, agora com o cadastro completo. Nome diferente (presente) fica como está.
+        const { rows: anotado } = await client.query(
+          `SELECT c.nome, c.telefone FROM orders o JOIN customers c ON c.id = o.customer_id AND c.organization_id = o.organization_id
+            WHERE o.id = $1 AND o.organization_id = $2`,
+          [pedidoId, cliente.organization_id]
         );
+        const mesmo = anotado[0] && anotado[0].telefone === null
+          && primeiroNome(anotado[0].nome) === primeiroNome(cliente.nome);
+        if (!anotado[0] || mesmo) {
+          await client.query(
+            'UPDATE orders SET customer_id = $3, updated_at = now() WHERE id = $1 AND organization_id = $2',
+            [pedidoId, cliente.organization_id, customerId]
+          );
+        }
       }
       await client.query(
         `UPDATE fidelidade_clientes

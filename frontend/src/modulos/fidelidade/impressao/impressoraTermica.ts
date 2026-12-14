@@ -28,7 +28,22 @@ export const SERVICOS_BLE_IMPRESSORA = [
   '000018f0-0000-1000-8000-00805f9b34fb',
   'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
   '49535343-fe7d-4ae5-8fa9-9fafd205e455',
+  '0000ff00-0000-1000-8000-00805f9b34fb',
+  '0000fff0-0000-1000-8000-00805f9b34fb',
+  '0000ffe0-0000-1000-8000-00805f9b34fb',
+  '0000ae30-0000-1000-8000-00805f9b34fb',
 ] as const;
+
+/** Só para o diagnóstico: o navegador esconde qualquer serviço que não esteja nesta lista. */
+const SERVICOS_DIAGNOSTICO = [
+  ...SERVICOS_BLE_IMPRESSORA,
+  '0000ae3a-0000-1000-8000-00805f9b34fb',
+  '0000af30-0000-1000-8000-00805f9b34fb',
+  '0000fee7-0000-1000-8000-00805f9b34fb',
+  '0000ff80-0000-1000-8000-00805f9b34fb',
+  '0000180a-0000-1000-8000-00805f9b34fb',
+  '6e400001-b5a3-f393-e0a9-e50e24dcca9e',
+];
 
 const TAMANHO_BLOCO_BYTES = 100;
 const LARGURA_LINHA_58MM = 32;
@@ -37,7 +52,9 @@ const CLASSE_IMPRESSAO_CODIGO = 'imprimindo-codigo-termico';
 
 // Interfaces mínimas próprias para Web Bluetooth e Web Serial (sem depender de @types externos).
 interface CaracteristicaBluetooth {
+  uuid?: string;
   properties?: {
+    notify?: boolean;
     write?: boolean;
     writeWithoutResponse?: boolean;
   };
@@ -46,6 +63,7 @@ interface CaracteristicaBluetooth {
 }
 
 interface ServicoBluetooth {
+  uuid?: string;
   getCharacteristics: () => Promise<CaracteristicaBluetooth[]>;
 }
 
@@ -396,6 +414,34 @@ export async function conectarImpressoraBluetooth(): Promise<{ nome: string }> {
   }
 }
 
+/**
+ * Lê o que o aparelho oferece por Bluetooth, sem imprimir. O texto serve para descobrir o protocolo de
+ * uma impressora que conecta mas não imprime.
+ */
+export async function diagnosticarBluetooth(): Promise<string> {
+  const bluetooth = obterNavegador()?.bluetooth;
+  if (!bluetooth) throw new Error('Este navegador não tem Bluetooth direto. Abra esta tela no Chrome de um Android ou computador.');
+  await desconectarImpressora();
+  const dispositivo = await bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: SERVICOS_DIAGNOSTICO });
+  const linhas = [`Nome: ${dispositivo.name ?? '(sem nome)'}`];
+  const servidor = await dispositivo.gatt?.connect();
+  if (!servidor) return [...linhas, 'Sem conexão GATT (Bluetooth clássico).'].join('\n');
+  try {
+    const servicos = (await servidor.getPrimaryServices?.().catch(() => [])) ?? [];
+    if (servicos.length === 0) linhas.push('Conectou, mas nenhum serviço conhecido apareceu.');
+    for (const servico of servicos) {
+      linhas.push(`Serviço ${servico.uuid ?? '?'}`);
+      for (const c of await servico.getCharacteristics().catch(() => [])) {
+        const usos = [c.properties?.write && 'escreve', c.properties?.writeWithoutResponse && 'escreve sem resposta', c.properties?.notify && 'avisa'].filter(Boolean);
+        linhas.push(`  ${c.uuid ?? '?'}: ${usos.join(', ') || 'só leitura'}`);
+      }
+    }
+  } finally {
+    servidor.disconnect();
+  }
+  return linhas.join('\n');
+}
+
 export async function conectarImpressoraSerial(): Promise<{ nome: string }> {
   const serial = obterNavegador()?.serial;
   if (!serial || typeof serial.requestPort !== 'function') {
@@ -435,7 +481,7 @@ export async function conectarImpressoraSerial(): Promise<{ nome: string }> {
   }
 }
 
-async function enviarEmBlocosBluetooth(caracteristica: CaracteristicaBluetooth, dados: Uint8Array): Promise<void> {
+async function enviarEmBlocosBluetooth(caracteristica: CaracteristicaBluetooth, dados: Uint8Array, pausaMs = 0): Promise<void> {
   const semResposta = Boolean(
     caracteristica.properties?.writeWithoutResponse && typeof caracteristica.writeValueWithoutResponse === 'function'
   );
@@ -450,6 +496,8 @@ async function enviarEmBlocosBluetooth(caracteristica: CaracteristicaBluetooth, 
     } else {
       throw new Error('Canal Bluetooth sem método de escrita.');
     }
+    // "Sem resposta" não avisa quando o buffer da impressora enche: a pausa evita etiqueta cortada.
+    if (pausaMs > 0 && semResposta) await new Promise((r) => setTimeout(r, pausaMs));
   }
 }
 
@@ -515,6 +563,19 @@ export async function imprimirCodigoEscPos(dados: DadosImpressaoCodigo): Promise
   }
 
   return { modo: 'navegador' };
+}
+
+/** Envia bytes prontos para a impressora conectada (Bluetooth ou USB). */
+export async function enviarParaImpressora(dados: Uint8Array): Promise<void> {
+  const { status, tipo } = estadoAtual;
+  try {
+    if (status === 'conectada' && tipo === 'bluetooth' && caracteristicaBt) return await enviarEmBlocosBluetooth(caracteristicaBt, dados, 10);
+    if (status === 'conectada' && tipo === 'serial' && portaSerialAtiva) return await enviarEmBlocosSerial(portaSerialAtiva, dados);
+  } catch (erro) {
+    await desconectarImpressora();
+    throw new Error('A conexão com a impressora caiu.', { cause: erro });
+  }
+  throw new Error('A impressora não está conectada.');
 }
 
 /**

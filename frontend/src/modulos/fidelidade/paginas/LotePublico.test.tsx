@@ -34,9 +34,11 @@ describe('LotePublico', () => {
     expect(screen.getByRole('row', { name: /Açúcares totais \(g\) 18 18,4/ })).toBeInTheDocument();
     expect(screen.getByText('CONTÉM LACTOSE')).toBeInTheDocument();
     unmount();
-    vi.mocked(lerLotePublico).mockResolvedValue({ ...base, nutricao: null });
+    vi.mocked(lerLotePublico).mockResolvedValue({ ...base, contem_lactose: false, zero_lactose: true, nutricao: null });
     abrir('/lote/ABCDEFGHJK');
     expect(await screen.findByText(/está sendo preparada/)).toBeInTheDocument();
+    expect(screen.getByText('ZERO LACTOSE')).toBeInTheDocument();
+    expect(screen.getByText('ALÉRGICOS: CONTÉM LEITE')).toBeInTheDocument();
   });
 
   it('erro oferece tentar de novo', async () => {

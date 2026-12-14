@@ -6,10 +6,13 @@
 const { regraDeNegocio } = require('../../utils/http');
 const { gerarTexto, gerarCodigosDoLote } = require('../fidelidade/lote');
 const { diaValido } = require('../relatorios/calculo');
-const { calcularNutricao } = require('../../dominio/nutricao/calculo');
+const { isDeepStrictEqual } = require('node:util');
+const { VERSAO_TABELA, calcularNutricao, lactoseDoItem } = require('../../dominio/nutricao/calculo');
+const { buscarReferencia, ehZeroLactose } = require('../../dominio/nutricao/catalogo');
 const { obterOuCriarConfig } = require('../fidelidade/servico');
 
 const MAX_ETIQUETAS = 300;
+const MAX_REPOSICAO = 50;
 const TAMANHO_TOKEN = 10;
 const MSG_NAO_ENCONTRADO = 'Lote não encontrado.';
 
@@ -36,11 +39,21 @@ function montarLote(l) {
 
 const SEM_NUTRICAO = Object.freeze({ completo: false, faltando: [], contem_lactose: null });
 
+/** Todo dindim da loja tem 120 ml: é a porção da tabela, qualquer que seja o rendimento da receita. */
+const PORCAO_DINDIM_ML = 120;
+const NOME_DINDIM = /dind[iu][mn]|geladinho|sacol[eé]|chup-?chup|gelinho/i;
+const OUTRO_PRODUTO = /bolo|brownie|trufa|bombo[mn]|\bpote|pudim|sorvete|picol[eé]|brigadeiro|beijinho|torta|cookie|mousse|ovo|barra|copo|cone|palha|pav[eê]|caixa|a[cç]a[ií] na/i;
+function ehDindim({ nome, categoria }) {
+  if (/^dindin/i.test(categoria) || NOME_DINDIM.test(nome)) return true;
+  // 'Outros' é o padrão de receita antiga, sem categoria escolhida.
+  return categoria === 'Outros' && !OUTRO_PRODUTO.test(nome);
+}
+
 /** Tabela nutricional de uma unidade, pela receita atual. */
 async function nutricaoDaReceita(db, organizationId, receitaId) {
   if (receitaId === null || receitaId === undefined) return SEM_NUTRICAO;
   const { rows: receita } = await db.query(
-    'SELECT rendimento_unidades, peso_por_unidade_g FROM recipes WHERE organization_id = $1 AND id = $2',
+    'SELECT nome, categoria, rendimento_unidades, peso_por_unidade_g FROM recipes WHERE organization_id = $1 AND id = $2',
     [organizationId, receitaId]
   );
   if (receita.length === 0) return SEM_NUTRICAO;
@@ -54,19 +67,59 @@ async function nutricaoDaReceita(db, organizationId, receitaId) {
   );
   return calcularNutricao({
     itens, rendimento: Number(receita[0].rendimento_unidades), pesoUnidadeG: Number(receita[0].peso_por_unidade_g) || null,
+    porcaoMl: ehDindim(receita[0]) ? PORCAO_DINDIM_ML : null,
   });
 }
 
 /**
- * A tabela completa fica congelada no lote. Enquanto falta algum valor (ou o lote é anterior ao cálculo),
+ * A tabela completa fica congelada no lote. Enquanto falta algum valor (ou a conta é de versão anterior),
  * usa a receita atual: completar o cadastro já conserta a página das etiquetas coladas.
  */
 async function comNutricao(db, organizationId, linha) {
-  if (linha.nutricao?.completo) return linha;
+  if (linha.nutricao?.completo && linha.nutricao.versao === VERSAO_TABELA) return linha;
   return { ...linha, nutricao: await nutricaoDaReceita(db, organizationId, linha.receita_id) };
 }
 
-const JUNTA_PRODUTO = 'JOIN products p ON p.id = l.product_id AND p.organization_id = l.organization_id';
+const JUNTA_PRODUTO = `JOIN products p ON p.id = l.product_id AND p.organization_id = l.organization_id
+  LEFT JOIN recipes r ON r.id = p.receita_id AND r.organization_id = p.organization_id`;
+const COLUNAS_SABOR = 'p.receita_id, p.nome AS produto_nome, p.categoria AS produto_categoria, r.nome AS receita_nome, r.categoria AS receita_categoria';
+
+/** O sabor é vendido como zero lactose: pelo nome ou pela categoria "0 Lactose". */
+const vendidoComoZero = (l) =>
+  [l.sabor_nome, l.produto_nome, l.produto_categoria, l.receita_nome, l.receita_categoria].some((t) => t && ehZeroLactose(t));
+
+/** Ingredientes atuais da receita, com o que cada um traz para o aviso. É por aqui que a loja corrige. */
+async function ingredientesDaReceita(db, organizationId, receitaId) {
+  if (receitaId === null || receitaId === undefined) return [];
+  const { rows } = await db.query(
+    `SELECT DISTINCT i.id, i.nome, i.alergenos, i.nutricao
+       FROM recipe_items ri JOIN ingredients i ON i.id = ri.ingredient_id AND i.organization_id = ri.organization_id
+      WHERE ri.organization_id = $1 AND ri.recipe_id = $2 AND i.tipo = 'ingrediente' ORDER BY i.nome`,
+    [organizationId, receitaId]
+  );
+  return rows.map((i) => {
+    const lactose = lactoseDoItem(i);
+    // Laticínio zero lactose continua com a proteína do leite: o alérgeno precisa estar marcado.
+    const laticinio = lactose > 0 || (ehZeroLactose(i.nome) && /leite|creme|iogurte|queijo|manteiga|requeij|chantil/i.test(i.nome)
+      && !/coco|soja|aveia|amendoa|amêndoa|arroz|veg/i.test(i.nome));
+    return {
+      id: Number(i.id),
+      nome: i.nome,
+      alergenos: i.alergenos,
+      lactose: lactose === null ? 'incerto' : lactose > 0 ? 'sim' : 'nao',
+      falta_leite: laticinio && !i.alergenos.includes('leite'),
+      reconhecido: Boolean(i.nutricao?.por_100 || buscarReferencia(i.nome)),
+    };
+  });
+}
+
+/** A receita (ou um ingrediente) foi alterada depois que o lote foi feito. */
+async function receitaMudou(db, organizationId, lote, receitaId) {
+  if (receitaId === null || receitaId === undefined) return false;
+  const atual = await composicaoDaReceita(db, organizationId, receitaId);
+  if (!isDeepStrictEqual(atual.ingredientes, lote.ingredientes) || !isDeepStrictEqual(atual.alergenos, [...lote.alergenos].sort())) return true;
+  return !isDeepStrictEqual(JSON.parse(JSON.stringify(await nutricaoDaReceita(db, organizationId, receitaId))), lote.nutricao);
+}
 
 /**
  * Ingredientes da receita em ordem decrescente de peso (1 ml conta como 1 g; o que é contado por
@@ -140,12 +193,12 @@ async function listarLotes(pool, organizationId, produtoId = null) {
 /** Lote com os códigos que ainda podem ser impressos e quem já cadastrou cada um. */
 async function obterLote(pool, organizationId, id) {
   const { rows } = await pool.query(
-    `SELECT ${COLUNAS}, p.receita_id FROM lotes_producao l ${JUNTA_PRODUTO} WHERE l.organization_id = $1 AND l.id = $2`,
+    `SELECT ${COLUNAS}, ${COLUNAS_SABOR} FROM lotes_producao l ${JUNTA_PRODUTO} WHERE l.organization_id = $1 AND l.id = $2`,
     [organizationId, id]
   );
   if (rows.length === 0) throw regraDeNegocio(MSG_NAO_ENCONTRADO, 404);
   const { rows: codigos } = await pool.query(
-    `SELECT c.codigo, c.usado_em, c.cancelado_em, cl.nome AS cliente_nome,
+    `SELECT c.codigo, c.usado_em, c.cancelado_em, c.impresso_em, cl.nome AS cliente_nome,
             o.created_at AS vendido_em, cp.nome AS comprador_nome
        FROM fidelidade_codigos c
        LEFT JOIN fidelidade_clientes cl ON cl.id = c.usado_por_cliente_id AND cl.organization_id = c.organization_id
@@ -154,7 +207,16 @@ async function obterLote(pool, organizationId, id) {
       WHERE c.organization_id = $1 AND c.lote_id = $2 AND c.cancelado_em IS NULL ORDER BY c.id`,
     [organizationId, id]
   );
-  return { ...montarLote(await comNutricao(pool, organizationId, rows[0])), codigos };
+  const receitaId = rows[0].receita_id;
+  const lote = montarLote(await comNutricao(pool, organizationId, rows[0]));
+  return {
+    ...lote,
+    codigos,
+    receita_id: receitaId === null ? null : Number(receitaId),
+    zero_lactose: vendidoComoZero(rows[0]),
+    composicao: await ingredientesDaReceita(pool, organizationId, receitaId),
+    receita_mudou: await receitaMudou(pool, organizationId, lote, receitaId),
+  };
 }
 
 /** Cria os códigos de um lote feito quando a loja usava código por venda. Nunca cria duas vezes. */
@@ -304,7 +366,7 @@ async function editarLote(pool, organizationId, id, corpo) {
       `UPDATE fidelidade_codigos SET cancelado_em = now() WHERE id IN (
          SELECT id FROM fidelidade_codigos
           WHERE organization_id = $1 AND lote_id = $2 AND usado_em IS NULL AND cancelado_em IS NULL AND pedido_id IS NULL
-          ORDER BY id DESC LIMIT $3 FOR UPDATE)`,
+          ORDER BY (impresso_em IS NOT NULL), id DESC LIMIT $3 FOR UPDATE)`,
       [organizationId, id, -diferenca]
     );
     if (rowCount < -diferenca) throw regraDeNegocio('Há mais etiquetas já vendidas ou cadastradas do que esta quantidade.', 409);
@@ -312,18 +374,86 @@ async function editarLote(pool, organizationId, id, corpo) {
   return obterLote(pool, organizationId, id);
 }
 
+function validarCodigos(codigos) {
+  if (!Array.isArray(codigos) || codigos.length < 1 || codigos.length > MAX_ETIQUETAS * 2
+    || codigos.some((c) => typeof c !== 'string' || !/^[A-Z0-9]{4}$/.test(c))) {
+    throw regraDeNegocio('Informe os códigos das etiquetas.');
+  }
+  return [...new Set(codigos)];
+}
+
+/**
+ * Reserva os códigos ANTES de imprimir (impresso = true): tudo ou nada, então dois aparelhos não imprimem o
+ * mesmo código. impresso = false devolve os que não saíram no papel.
+ */
+async function marcarImpressao(pool, organizationId, id, corpo) {
+  const codigos = validarCodigos(corpo?.codigos);
+  if (typeof corpo.impresso !== 'boolean') throw regraDeNegocio('Informe se as etiquetas saíram.');
+  await emTransacao(pool, async (cliente) => {
+    const { rowCount } = await cliente.query(
+      `UPDATE fidelidade_codigos SET impresso_em = CASE WHEN $4 THEN now() END
+        WHERE organization_id = $1 AND lote_id = $2 AND codigo = ANY($3::text[])
+          AND usado_em IS NULL AND cancelado_em IS NULL AND (NOT $4 OR impresso_em IS NULL)
+          AND ($4 OR pedido_id IS NULL)`,
+      [organizationId, id, codigos, corpo.impresso]
+    );
+    if (corpo.impresso && rowCount !== codigos.length) {
+      throw regraDeNegocio('Parte destas etiquetas já foi impressa em outro aparelho. Feche e abra o lote de novo.', 409);
+    }
+  });
+  return obterLote(pool, organizationId, id);
+}
+
+/**
+ * Etiqueta de reposição: código NOVO no mesmo lote, sem mexer no freezer nem na quantidade do lote.
+ * Com o código da estragada, ele é cancelado e o novo herda a venda a que pertencia.
+ */
+async function reimprimir(pool, organizationId, id, corpo) {
+  const antigo = corpo?.codigo ? validarCodigos([String(corpo.codigo).trim().toUpperCase()])[0] : null;
+  const quantidade = antigo ? 1 : corpo?.quantidade;
+  if (!Number.isSafeInteger(quantidade) || quantidade < 1 || quantidade > MAX_REPOSICAO) {
+    throw regraDeNegocio(`Reimprima de 1 a ${MAX_REPOSICAO} etiquetas por vez.`);
+  }
+  const codigos = await emTransacao(pool, async (cliente) => {
+    const { rows } = await cliente.query(
+      `SELECT ${COLUNAS} FROM lotes_producao l WHERE l.organization_id = $1 AND l.id = $2 FOR UPDATE`, [organizationId, id]
+    );
+    if (rows.length === 0) throw regraDeNegocio(MSG_NAO_ENCONTRADO, 404);
+    const { codigo_por: codigoPor } = await obterOuCriarConfig(cliente, organizationId);
+    if (codigoPor !== 'unidade') throw regraDeNegocio('A loja usa código por venda: imprima a etiqueta em branco.', 409);
+    let pedidoId = null;
+    if (antigo) {
+      const { rows: achado } = await cliente.query(
+        `SELECT id, usado_em, cancelado_em, pedido_id FROM fidelidade_codigos
+          WHERE organization_id = $1 AND lote_id = $2 AND codigo = $3 FOR UPDATE`, [organizationId, id, antigo]
+      );
+      if (achado.length === 0) throw regraDeNegocio(`O código ${antigo} não é deste lote.`, 404);
+      if (achado[0].usado_em) throw regraDeNegocio(`O código ${antigo} já virou selo de um cliente. Não precisa de outra etiqueta.`, 409);
+      if (achado[0].cancelado_em) throw regraDeNegocio(`O código ${antigo} já foi trocado ou cancelado.`, 409);
+      pedidoId = achado[0].pedido_id;
+      await cliente.query('UPDATE fidelidade_codigos SET cancelado_em = now() WHERE id = $1', [achado[0].id]);
+    }
+    const novos = await gerarCodigosDoLote(cliente, organizationId, montarLote(rows[0]), quantidade, pedidoId);
+    await cliente.query(
+      'UPDATE fidelidade_codigos SET impresso_em = now() WHERE organization_id = $1 AND codigo = ANY($2::text[])', [organizationId, novos]
+    );
+    return novos;
+  });
+  return { lote: await obterLote(pool, organizationId, id), codigos };
+}
+
 /** Página do QR: só o que está na etiqueta e os ingredientes. Nada de custo, quantidade, cliente ou código. */
 async function lotePublico(pool, token) {
   if (!/^[2-9A-Z]{10}$/.test(String(token))) throw regraDeNegocio(MSG_NAO_ENCONTRADO, 404);
   const { rows } = await pool.query(
-    `SELECT ${COLUNAS}, l.organization_id, p.receita_id, o.nome AS loja_nome, o.slug AS loja_slug
+    `SELECT ${COLUNAS}, l.organization_id, ${COLUNAS_SABOR}, o.nome AS loja_nome, o.slug AS loja_slug
        FROM lotes_producao l ${JUNTA_PRODUTO} JOIN organizations o ON o.id = l.organization_id AND o.ativa
       WHERE l.token = $1`,
     [token]
   );
   if (rows.length === 0) throw regraDeNegocio(MSG_NAO_ENCONTRADO, 404);
   const l = await comNutricao(pool, rows[0].organization_id, rows[0]);
-  const { completo, contem_lactose, estimado, porcao_g, linhas } = l.nutricao;
+  const { completo, contem_lactose, estimado, medida, porcao_g, linhas } = l.nutricao;
   return {
     loja: { nome: l.loja_nome, slug: l.loja_slug },
     sabor_nome: l.sabor_nome,
@@ -333,9 +463,11 @@ async function lotePublico(pool, token) {
     ingredientes: l.ingredientes,
     alergenos: l.alergenos,
     contem_lactose,
+    // Só afirma quando o sabor é vendido assim E o cálculo confirma.
+    zero_lactose: contem_lactose === false && vendidoComoZero(l),
     // O que falta no cadastro é assunto da loja: aqui só vai a tabela pronta, ou null.
-    nutricao: completo ? { estimado, porcao_g, linhas } : null,
+    nutricao: completo ? { estimado, medida, porcao_g, linhas } : null,
   };
 }
 
-module.exports = { MAX_ETIQUETAS, criarLote, criarDeProducao, editarLote, listarSemEtiqueta, listarLotes, obterLote, criarCodigos, atualizarComposicao, lotePublico };
+module.exports = { marcarImpressao, reimprimir, MAX_ETIQUETAS, criarLote, criarDeProducao, editarLote, listarSemEtiqueta, listarLotes, obterLote, criarCodigos, atualizarComposicao, lotePublico };

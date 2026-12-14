@@ -232,6 +232,12 @@ export async function listarInsumos(parametros: ParametrosListagem): Promise<Pag
   return lerPagina(data, parametros);
 }
 
+/** GET /api/insumos/:id. */
+export async function buscarInsumo(id: number): Promise<Insumo> {
+  const { data } = await api.get(`/insumos/${id}`);
+  return lerInsumo(data);
+}
+
 export async function criarInsumo(corpo: CorpoInsumo): Promise<Insumo> {
   const { data } = await api.post('/insumos', corpo);
   return lerInsumo(data);

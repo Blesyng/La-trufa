@@ -183,7 +183,7 @@ async function cadastrar({ pool, dados, atribuirPlano = atribuirPlanoInicial }) 
         if (erro.constraint === 'organizations_slug_key' && tentativa < MAX_TENTATIVAS_SLUG) continue;
         // Corrida: outro cadastro levou o e-mail. Vira caminho de duplicado, sem criar nada.
         if (erro.constraint === 'users_email_lower_uq') {
-          const existente = await buscarUsuarioPorEmail(pool, dados.email);
+          const existente = await buscarUsuarioPorEmail(cliente, dados.email);
           if (existente) {
             return { duplicado: { email: existente.email, organization_id: Number(existente.organization_id) } };
           }

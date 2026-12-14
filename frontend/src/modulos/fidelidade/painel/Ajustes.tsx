@@ -1,13 +1,19 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { BotaoPilula, CartaoMarca } from '../../../componentes/marca';
 import { mensagemDeErro } from '../../../utils/apiError';
-import { lerConfigPainel, listarLeads, salvarConfigPainel, type ConfigPainel } from '../api';
+import { lerConfigPainel, listarLeads, salvarConfigPainel, type CodigoPor, type ConfigPainel } from '../api';
 import { exibirInstagram, mascararWhatsapp } from '../formatacao';
 import AjusteSelos from './AjusteSelos';
 import { Estado, classeCampo } from './ui';
 import { useCarga } from './useCarga';
 
+const OPCOES_CODIGO: { valor: CodigoPor; titulo: string; texto: string }[] = [
+  { valor: 'venda', titulo: 'Um código por venda', texto: 'O código aparece ao registrar a venda. A etiqueta sai com o espaço em branco para você escrever. 5 dindins na mesma venda = 1 código.' },
+  { valor: 'unidade', titulo: 'Um código em cada dindin', texto: 'Cada etiqueta do lote já sai com o seu código. A venda não gera código. 5 dindins = 5 códigos.' },
+];
+
 interface FormularioConfig {
+  codigo_por: CodigoPor;
   nome_promocao: string;
   selos_necessarios: number;
   descricao_premio: string;
@@ -23,6 +29,7 @@ interface FormularioConfig {
 
 function configParaFormulario(c: ConfigPainel): FormularioConfig {
   return {
+    codigo_por: c.codigo_por,
     nome_promocao: c.nome_promocao,
     selos_necessarios: c.selos_necessarios,
     descricao_premio: c.descricao_premio,
@@ -71,6 +78,7 @@ function Configuracao() {
     setSalvando(true);
     try {
       const atualizado = await salvarConfigPainel({
+        codigo_por: cfg.codigo_por,
         nome_promocao: cfg.nome_promocao,
         selos_necessarios: cfg.selos_necessarios,
         descricao_premio: cfg.descricao_premio,
@@ -105,6 +113,17 @@ function Configuracao() {
           <input type="checkbox" checked={cfg.ativo} onChange={(e) => setCfg({ ...cfg, ativo: e.target.checked })} className="size-6 accent-vinho" />
           Cartão fidelidade ativo
         </label>
+
+        <fieldset className="space-y-2 border-t border-border-subtle pt-4">
+          <legend className="font-marca text-lg text-titulo">Código do selo</legend>
+          {OPCOES_CODIGO.map((o) => (
+            <label key={o.valor} className={`flex min-h-12 cursor-pointer gap-3 rounded-card border-2 bg-surface p-3 ${cfg.codigo_por === o.valor ? 'border-vinho' : 'border-border-subtle'}`}>
+              <input type="radio" name="codigo_por" aria-label={o.titulo} checked={cfg.codigo_por === o.valor} onChange={() => setCfg({ ...cfg, codigo_por: o.valor })} className="mt-0.5 size-5 shrink-0 accent-vinho" />
+              <span><span className="block text-sm font-bold">{o.titulo}</span><span className="block text-xs text-text-muted">{o.texto}</span></span>
+            </label>
+          ))}
+          <p className="px-2 text-xs text-text-muted">Ao trocar, os códigos que já foram impressos ou enviados continuam valendo.</p>
+        </fieldset>
 
         <fieldset className="space-y-3 border-t border-border-subtle pt-4">
           <legend className="font-marca text-lg text-titulo">Página do cliente (Cardápio e contato)</legend>

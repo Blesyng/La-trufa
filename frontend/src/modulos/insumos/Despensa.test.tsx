@@ -323,6 +323,7 @@ describe('Freezer (/freezer)', () => {
 
     await waitFor(() => expect(ultimaChamadaDe(registro, 'POST', '/estoque/produtos/movimentos')).toBeDefined());
     expect(ultimaChamadaDe(registro, 'POST', '/estoque/produtos/movimentos')?.corpo).toEqual({
+      gerar_etiquetas: true,
       product_id: 10,
       tipo: 'producao',
       quantidade: 15,

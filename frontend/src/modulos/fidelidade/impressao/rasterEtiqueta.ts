@@ -36,7 +36,7 @@ export function bitsParaEscPos(bits: Uint8Array, largura: number, altura: number
   return new Uint8Array(partes);
 }
 
-function carregarImagem(src: string): Promise<HTMLImageElement> {
+export function carregarImagem(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     const limite = setTimeout(() => reject(new Error('Logo demorou demais para carregar.')), 4000);

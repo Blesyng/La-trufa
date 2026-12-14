@@ -55,7 +55,9 @@ function Linha({
       </p>
       {c.sabores && <p className="mt-1 text-sm font-semibold">{c.sabores}</p>}
       {(c.canal || c.total_centavos) && <p className="text-xs">{[nomeCanal(c.canal), c.total_centavos ? dinheiro(c.total_centavos) : ''].filter(Boolean).join(' · ')}</p>}
+      {c.codigo_lote && <p className="text-xs text-text-muted">Lote {c.codigo_lote}</p>}
       {c.observacao && !c.sabores && <p className="text-xs text-text-muted">{c.observacao}</p>}
+      {c.comprador_nome && c.comprador_nome !== c.usado_por_nome && <p className="mt-1 text-sm">Vendido para: <strong>{c.comprador_nome}</strong></p>}
       {c.usado_por_nome && <p className="mt-1 text-sm">Cliente: <strong>{c.usado_por_nome}</strong> ({exibirWhatsapp(c.usado_por_whatsapp ?? '')})</p>}
       {c.status === 'aberto' && (
         <div className="mt-2 flex items-center justify-between gap-3">

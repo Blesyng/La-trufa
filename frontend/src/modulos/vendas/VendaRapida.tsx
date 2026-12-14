@@ -1,18 +1,23 @@
 import React, { useContext, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Gift, Hash, MessageCircle, PenLine, Plus, Printer, RotateCcw } from 'lucide-react';
+import { Gift, Hash, MessageCircle, PenLine, Plus, Printer, RotateCcw, Tag } from 'lucide-react';
 import { BotaoPilula, BrilhoDourado, CaixasCodigo, CampoPilula, CartaoMarca, Coracao, TituloMarca } from '../../componentes/marca';
 import { AuthContext } from '../../context/AuthContextValue';
 import { nomeDaLoja } from '../casca/perfil';
 import EtiquetaCodigoTermica from '../fidelidade/impressao/EtiquetaCodigoTermica';
 import { acionarImpressaoNavegadorCodigo, imprimirCodigoEscPos } from '../fidelidade/impressao/impressoraTermica';
 import { useImpressoraTermica } from '../fidelidade/impressao/useImpressoraTermica';
+import { lerConfigPainel } from '../fidelidade/api';
 import {
+  acharOuCriarComprador,
+  ErroComprador,
   erroDaApi,
   listarProdutosVenda,
   registrarVendaRapida,
+  type Cliente,
   type ResultadoVenda,
 } from './api';
+import CompradorVenda from './CompradorVenda';
 import {
   centavosParaTexto,
   contarUnidades,
@@ -47,6 +52,10 @@ const VendaRapida: React.FC = () => {
   const [canal, setCanal] = useState<Canal>('whatsapp');
   const [forma, setForma] = useState<FormaPagamento>('pix');
   const [pedido99, setPedido99] = useState('');
+  const [nomeComprador, setNomeComprador] = useState('');
+  const [comprador, setComprador] = useState<Cliente | null>(null);
+  const [porUnidade, setPorUnidade] = useState(false);
+  const [etiquetas, setEtiquetas] = useState('');
   const [precoAberto, setPrecoAberto] = useState(false);
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState('');
@@ -61,6 +70,10 @@ const VendaRapida: React.FC = () => {
       .catch((e) => {
         if (vivo) setErroLista(erroDaApi(e, 'Não foi possível carregar os sabores.'));
       });
+    // Só decide se mostra o campo das etiquetas; se falhar, a venda segue normalmente.
+    lerConfigPainel()
+      .then((c) => vivo && setPorUnidade(c?.codigo_por === 'unidade'))
+      .catch(() => undefined);
     return () => {
       vivo = false;
     };
@@ -119,8 +132,24 @@ const VendaRapida: React.FC = () => {
       }
     }
 
+    // Aceita os códigos separados por espaço, vírgula ou linha.
+    const codigos = porUnidade ? [...new Set(etiquetas.toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean))] : [];
+    if (codigos.some((c) => c.length !== 4)) {
+      setErro('Cada código de etiqueta tem 4 letras ou números. Separe um do outro com espaço.');
+      return;
+    }
+    if (codigos.length > unidades) {
+      setErro(`Você digitou ${codigos.length} etiquetas para ${unidades} ${unidades === 1 ? 'unidade' : 'unidades'}.`);
+      return;
+    }
+
     setSalvando(true);
     try {
+      let quem = comprador;
+      if (!quem && nomeComprador.trim()) {
+        quem = await acharOuCriarComprador(nomeComprador);
+        setComprador(quem);
+      }
       const itens = escolhidos.map((p) => {
         const item = { product_id: p.id, quantidade: quantidades[p.id] };
         const preco = precoDaVenda(p, canal, precos[p.id]);
@@ -135,10 +164,12 @@ const VendaRapida: React.FC = () => {
         itens,
         totalCentavos: total,
         codigoExterno: canal === '99food' ? pedido99 : undefined,
+        comprador: quem,
+        etiquetas: codigos,
       });
       setResultado(feito);
     } catch (e) {
-      setErro(erroDaApi(e, 'Não foi possível registrar a venda. Tente de novo.'));
+      setErro(e instanceof ErroComprador ? e.message : erroDaApi(e, 'Não foi possível registrar a venda. Tente de novo.'));
     } finally {
       setSalvando(false);
     }
@@ -149,6 +180,9 @@ const VendaRapida: React.FC = () => {
     setQuantidades({});
     setPrecos({});
     setPedido99('');
+    setNomeComprador('');
+    setComprador(null);
+    setEtiquetas('');
     setPrecoAberto(false);
     setErro('');
   };
@@ -280,6 +314,17 @@ const VendaRapida: React.FC = () => {
         />
       )}
 
+      <section aria-labelledby="titulo-comprador" className="space-y-2">
+        <h2 id="titulo-comprador" className="px-1 text-sm font-bold text-text-main">Quem está comprando</h2>
+        <CompradorVenda nome={nomeComprador} escolhido={comprador} aoMudar={(nome, c) => { setErro(''); setNomeComprador(nome); setComprador(c); }} />
+        {porUnidade && (
+          <>
+            <CampoPilula id="venda-etiquetas" rotulo="Códigos das etiquetas (opcional)" icone={<Tag size={20} />} placeholder="Códigos das etiquetas (opcional)" autoCapitalize="characters" autoComplete="off" value={etiquetas} onChange={(e) => { setErro(''); setEtiquetas(e.target.value); }} />
+            <p className="px-3 text-xs text-text-muted">Separe com espaço, ex.: K7M2 P4QX. Assim você sabe qual lote a pessoa levou, mesmo que ela não cadastre.</p>
+          </>
+        )}
+      </section>
+
       {erro && <p role="alert" className="text-sm font-semibold text-danger">{erro}</p>}
 
       {unidades > 0 && (
@@ -308,7 +353,7 @@ interface SucessoProps {
 }
 
 const SucessoVenda: React.FC<SucessoProps> = ({ resultado, onNova }) => {
-  const { pedido, codigo, avisos } = resultado;
+  const { pedido, codigo, codigoNaEtiqueta, compradorNome, avisos } = resultado;
   const auth = useContext(AuthContext);
   const loja = nomeDaLoja(auth?.user ?? null) ?? 'La Truffa Doces';
   const impressora = useImpressoraTermica();
@@ -370,6 +415,7 @@ const SucessoVenda: React.FC<SucessoProps> = ({ resultado, onNova }) => {
         <TituloMarca centralizado tamanho="xl">Venda registrada!</TituloMarca>
         <p className="text-sm text-text-muted">
           Pedido nº {pedido.numero} · {formatarReais(pedido.total_centavos)}
+          {compradorNome && <> · {compradorNome}</>}
         </p>
       </header>
 
@@ -421,6 +467,11 @@ const SucessoVenda: React.FC<SucessoProps> = ({ resultado, onNova }) => {
             </p>
           )}
           <EtiquetaCodigoTermica loja={loja} codigo={codigo.codigo} expiraEm={codigo.expira_em} urlCartao={urlCartao} />
+        </CartaoMarca>
+      ) : codigoNaEtiqueta ? (
+        <CartaoMarca className="space-y-1 py-5">
+          <p className="font-bold text-titulo">O código já está em cada etiqueta</p>
+          <p className="text-sm text-text-muted">O cliente aponta a câmera para o QR do dindin e ganha o selo.</p>
         </CartaoMarca>
       ) : (
         <CartaoMarca className="space-y-1 py-5">

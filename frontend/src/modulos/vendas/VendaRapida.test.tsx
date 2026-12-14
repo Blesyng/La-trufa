@@ -413,3 +413,66 @@ describe('venda rápida: barra fixa, canal Balcão e atalhos', () => {
     expect(screen.getByRole('link', { name: /Entregar prêmio de fidelidade/ })).toHaveAttribute('href', '/fidelidade-painel?aba=premio');
   });
 });
+
+describe('venda rápida: comprador e código por unidade', () => {
+  const abrirCom = async (clientes: { id: number; nome: string }[], codigo_por = 'venda') => {
+    http.get.mockImplementation(((url: string) => Promise.resolve({
+      data: url === '/fidelidade/config' ? { config: { codigo_por } } : { items: url === '/clientes' ? clientes : PRODUTOS },
+    })) as never);
+    await abrir();
+    mais('Ninho');
+  };
+  const digitar = (rotulo: string, value: string) => fireEvent.change(screen.getByLabelText(rotulo), { target: { value } });
+  const COMPRADOR = 'Nome do comprador (opcional)';
+  const ETIQUETAS = 'Códigos das etiquetas (opcional)';
+
+  it('sugere o cliente cadastrado e liga a venda a ele', async () => {
+    await abrirCom([{ id: 5, nome: 'Maria Silva' }]);
+    digitar(COMPRADOR, 'mar');
+    fireEvent.click(await screen.findByRole('button', { name: /Maria Silva/ }));
+    registrarVenda();
+    expect(await screen.findByText('Venda registrada!')).toBeInTheDocument();
+    expect(corpos('/pedidos')[0]).toMatchObject({ customer_id: 5 });
+    expect(corpos('/clientes')).toHaveLength(0);
+  });
+
+  it('nome novo é salvo como cliente e ligado à venda', async () => {
+    rotasPost['/clientes'] = () => ({ data: { id: 9, nome: 'João' } });
+    await abrirCom([{ id: 5, nome: 'João Pedro' }]);
+    digitar(COMPRADOR, 'João');
+    registrarVenda();
+    await screen.findByText('Venda registrada!');
+    expect(corpos('/clientes')).toEqual([{ nome: 'João' }]);
+    expect(corpos('/pedidos')[0]).toMatchObject({ customer_id: 9 });
+  });
+
+  it('nome repetido pede para escolher e não registra', async () => {
+    await abrirCom([{ id: 5, nome: 'Ana' }, { id: 6, nome: 'ana' }]);
+    digitar(COMPRADOR, 'Ana');
+    registrarVenda();
+    expect(await screen.findByText(/mais de um cliente chamado Ana/)).toBeInTheDocument();
+    expect(corpos('/pedidos')).toHaveLength(0);
+  });
+
+  it('por unidade: liga as etiquetas digitadas, não pede código da venda e confere a quantidade', async () => {
+    rotasPost['/fidelidade/codigos/vincular'] = () => ({ data: { vinculados: 1 } });
+    await abrirCom([], 'unidade');
+    await screen.findByLabelText(ETIQUETAS);
+    digitar(ETIQUETAS, 'k7m2, p4qx');
+    registrarVenda();
+    expect(await screen.findByText('Você digitou 2 etiquetas para 1 unidade.')).toBeInTheDocument();
+    digitar(ETIQUETAS, 'k7m2');
+    registrarVenda();
+    expect(await screen.findByText('O código já está em cada etiqueta')).toBeInTheDocument();
+    expect(corpos('/fidelidade/codigos/vincular')).toEqual([{ pedido_id: 77, codigos: ['K7M2'] }]);
+    expect(corpos('/fidelidade/codigos')).toHaveLength(0);
+  });
+
+  it('por unidade sem digitar etiquetas: a venda não mostra código nem aviso de falha', async () => {
+    rotasPost['/fidelidade/codigos'] = () => ({ data: { codigos: [] } });
+    await abrirCom([], 'unidade');
+    registrarVenda();
+    expect(await screen.findByText('O código já está em cada etiqueta')).toBeInTheDocument();
+    expect(screen.queryByText('Código indisponível')).not.toBeInTheDocument();
+  });
+});

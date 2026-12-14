@@ -27,6 +27,7 @@ const custo = require('../../servicos/custo');
 const { regraDeNegocio } = require('../../utils/http');
 const { milesimosDeTexto, formatarMilesimos } = require('../../utils/quantidade');
 const { diaValido } = require('../relatorios/calculo');
+const { criarLote } = require('../lotes/servico');
 
 const ITENS_SUPORTADOS = ['insumo', 'produto'];
 const TIPOS = ['entrada', 'producao', 'venda', 'consumo', 'perda', 'ajuste', 'estorno'];
@@ -746,6 +747,7 @@ async function registrarManual(pool, organizationId, {
 /**
  * Movimento manual de produto pronto (ex.: dindin): 'producao' (+), 'perda' (-) ou 'ajuste' (sentido + motivo).
  * Produção aceita fabricadoEm ('AAAA-MM-DD') + validadeDias (os dois juntos).
+ * gerarEtiquetas (só produção com validade) cria o lote (com um código por unidade, se a loja usa esse modo).
  * Se tipo === 'producao' e baixar_insumos === true e o produto tem receita, deduz os insumos na mesma transação.
  */
 async function registrarMovimentoProduto(pool, organizationId, {
@@ -759,6 +761,7 @@ async function registrarMovimentoProduto(pool, organizationId, {
   baixar_insumos,
   fabricadoEm = null,
   validadeDias = null,
+  gerarEtiquetas = false,
   usuarioId = null,
 } = {}) {
   const prodId = productId !== undefined ? productId : product_id;
@@ -789,6 +792,10 @@ async function registrarMovimentoProduto(pool, organizationId, {
     }
     const { rows } = await pool.query("SELECT $1::date > (now() AT TIME ZONE 'America/Sao_Paulo')::date AS futura", [fabricadoEm]);
     if (rows[0].futura) throw regraDeNegocio('A data de produção não pode ser no futuro.');
+  }
+  if (typeof gerarEtiquetas !== 'boolean') throw regraDeNegocio('Campo gerar_etiquetas inválido.');
+  if (gerarEtiquetas && !temValidade) {
+    throw regraDeNegocio('Para gerar etiquetas, informe a data de produção e a validade.');
   }
   const deveBaixarInsumos = tipo === 'producao' && flagBaixar === true;
 
@@ -842,7 +849,13 @@ async function registrarMovimentoProduto(pool, organizationId, {
       baixar_insumos: deveBaixarInsumos,
     });
 
-    return { movimento, saldo_unidades: saldoUnidades };
+    const lote = gerarEtiquetas
+      ? await criarLote(cliente, organizationId, {
+        movimentoId: movimento.id, produto: { ...produto, id: prodId }, quantidade, fabricadoEm, validadeDias, usuarioId,
+      })
+      : null;
+
+    return { movimento, saldo_unidades: saldoUnidades, ...(lote ? { lote } : {}) };
   });
 }
 

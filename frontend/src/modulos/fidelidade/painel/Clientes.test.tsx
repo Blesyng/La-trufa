@@ -15,6 +15,7 @@ import { MemoryRouter } from 'react-router-dom';
 import Clientes from './Clientes';
 
 const configPainel: ConfigPainel = {
+  codigo_por: 'venda',
   nome_promocao: 'Clube La Truffa',
   selos_necessarios: 8,
   descricao_premio: '1 Dindin Especial Grátis',

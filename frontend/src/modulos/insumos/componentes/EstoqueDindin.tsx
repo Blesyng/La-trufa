@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Minus, Plus, SlidersHorizontal, Snowflake } from 'lucide-react';
 import { BotaoPilula, CartaoMarca } from '../../../componentes/marca';
 import Modal from '../../../components/Modal';
@@ -14,6 +14,12 @@ import {
   type ProdutoEstoque,
 } from '../api';
 
+// O desenho da etiqueta e o QR só carregam quando alguém gera um lote.
+const EtiquetasLote = lazy(() => import('../../fidelidade/lotes/EtiquetasLote'));
+
+/** Mesmo teto do servidor. */
+const MAX_ETIQUETAS = 300;
+
 interface PropsEstoqueDindin {
   /** Perda, ajuste e estoque mínimo: só owner e manager. */
   podeEscrever: boolean;
@@ -27,7 +33,8 @@ type EstadoLista =
 
 type AcaoModal =
   | { tipo: 'producao'; produto: ProdutoEstoque }
-  | { tipo: 'perda_ajuste'; produto: ProdutoEstoque };
+  | { tipo: 'perda_ajuste'; produto: ProdutoEstoque }
+  | { tipo: 'etiquetas'; produto: ProdutoEstoque; loteId: number };
 
 const CLASSE_CAMPO =
   'w-full min-h-12 px-4 rounded-pilula border-2 border-coral-claro bg-surface text-text-main focus:border-vinho outline-none';
@@ -379,6 +386,8 @@ const EstoqueDindin: React.FC<PropsEstoqueDindin> = ({ podeEscrever, podeProduzi
         label={
           modal?.tipo === 'producao'
             ? `Registrar produção de ${modal.produto.nome}`
+            : modal?.tipo === 'etiquetas'
+              ? `Etiquetas de ${modal.produto.nome}`
             : modal
               ? `Registrar perda ou ajuste de ${modal.produto.nome}`
               : 'Movimento de estoque'
@@ -389,11 +398,19 @@ const EstoqueDindin: React.FC<PropsEstoqueDindin> = ({ podeEscrever, podeProduzi
           <FormularioProducao
             produto={modal.produto}
             onCancelar={() => setModal(null)}
-            onSalvo={() => {
-              setModal(null);
+            onSalvo={(loteId) => {
+              setModal(loteId ? { tipo: 'etiquetas', produto: modal.produto, loteId } : null);
               recarregar();
             }}
           />
+        )}
+        {modal?.tipo === 'etiquetas' && (
+          <div className="space-y-4 p-6 md:p-8">
+            <Suspense fallback={<p role="status" className="text-center text-sm text-text-muted">Carregando...</p>}>
+              <EtiquetasLote loteId={modal.loteId} />
+            </Suspense>
+            <BotaoPilula variante="secundaria" seta={false} onClick={() => setModal(null)}>Fechar</BotaoPilula>
+          </div>
         )}
         {modal?.tipo === 'perda_ajuste' && (
           <FormularioPerdaAjuste
@@ -413,7 +430,8 @@ const EstoqueDindin: React.FC<PropsEstoqueDindin> = ({ podeEscrever, podeProduzi
 const FormularioProducao: React.FC<{
   produto: ProdutoEstoque;
   onCancelar: () => void;
-  onSalvo: () => void;
+  /** Recebe o id do lote quando a produção gerou etiquetas. */
+  onSalvo: (loteId?: number) => void;
 }> = ({ produto, onCancelar, onSalvo }) => {
   const { success } = useToast();
   const temReceita = produto.recipe_id !== null;
@@ -421,6 +439,7 @@ const FormularioProducao: React.FC<{
   const [fabricadoEm, setFabricadoEm] = useState(hojeIso);
   const [validade, setValidade] = useState(String(produto.validade_dias));
   const [baixarInsumos, setBaixarInsumos] = useState(temReceita);
+  const [gerarEtiquetas, setGerarEtiquetas] = useState(true);
   const [motivo, setMotivo] = useState('');
   const [erro, setErro] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
@@ -434,6 +453,10 @@ const FormularioProducao: React.FC<{
     const qtd = lerInteiro(quantidade);
     if (qtd === null || qtd < 1 || qtd > 100000) {
       setErro('Informe quantas unidades você produziu (de 1 a 100000).');
+      return;
+    }
+    if (gerarEtiquetas && qtd > MAX_ETIQUETAS) {
+      setErro(`Cada lote com etiquetas tem até ${MAX_ETIQUETAS} unidades. Divida a produção ou desmarque as etiquetas.`);
       return;
     }
     if (!fabricadoEm || fabricadoEm > hojeIso()) {
@@ -455,10 +478,11 @@ const FormularioProducao: React.FC<{
         fabricado_em: fabricadoEm,
         validade_dias: diasValidade,
         baixar_insumos: temReceita ? baixarInsumos : false,
+        ...(gerarEtiquetas ? { gerar_etiquetas: true } : {}),
         ...(motivo.trim() ? { motivo: motivo.trim() } : {}),
       });
       success(`Produção de ${produto.nome} registrada! Saldo atual: ${resp.saldo_unidades} un.`);
-      onSalvo();
+      onSalvo(resp.lote?.id);
     } catch (e) {
       setErro(mensagemDeErro(e, 'Não foi possível registrar a produção agora.'));
     } finally {
@@ -571,6 +595,14 @@ const FormularioProducao: React.FC<{
             ? 'Desconta automaticamente os ingredientes e embalagens da receita deste sabor na despensa.'
             : 'Este sabor ainda não tem receita vinculada; a produção vai somar apenas no estoque do freezer.'}
         </p>
+      </div>
+
+      <div className="space-y-2 rounded-card border-2 border-coral-claro bg-background p-4">
+        <label className="flex min-h-12 cursor-pointer items-center gap-3 text-sm font-extrabold text-text-main">
+          <input type="checkbox" checked={gerarEtiquetas} onChange={(e) => setGerarEtiquetas(e.target.checked)} className="h-5 w-5 accent-primary" />
+          <span>Gerar etiquetas do lote</span>
+        </label>
+        <p className={CLASSE_AJUDA}>Uma etiqueta por unidade, com sabor, validade e lote. O código do selo segue o que você escolheu em Fidelidade → Ajustes.</p>
       </div>
 
       <div className="space-y-1">

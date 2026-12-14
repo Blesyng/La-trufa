@@ -15,6 +15,7 @@ import * as api from '../api';
 import Ajustes from './Ajustes';
 
 const configInicial: ConfigPainel = {
+  codigo_por: 'venda',
   nome_promocao: 'Clube La Truffa',
   selos_necessarios: 10,
   descricao_premio: '1 Dindin Gourmet Grátis',
@@ -34,6 +35,15 @@ describe('aba Ajustes da fidelidade', () => {
     vi.mocked(api.listarLeads).mockResolvedValue([]);
     vi.mocked(api.listarResgates).mockResolvedValue([]);
     vi.mocked(api.lerConfigPainel).mockResolvedValue(configInicial);
+  });
+
+  it('troca o código por venda pelo código em cada dindin e salva', async () => {
+    vi.mocked(api.salvarConfigPainel).mockResolvedValue({ ...configInicial, codigo_por: 'unidade' });
+    render(<Ajustes versao={0} aoMudar={vi.fn()} />);
+    expect(await screen.findByRole('radio', { name: 'Um código por venda' })).toBeChecked();
+    fireEvent.click(screen.getByRole('radio', { name: 'Um código em cada dindin' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+    await waitFor(() => expect(api.salvarConfigPainel).toHaveBeenCalledWith(expect.objectContaining({ codigo_por: 'unidade' })));
   });
 
   it('edita a seção Página do cliente', async () => {

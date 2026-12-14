@@ -19,10 +19,19 @@ const SQL_LEADS = `
          AND (o.status = 'entregue' OR o.pago_centavos >= o.total_centavos)
     ) v ON true
     LEFT JOIN LATERAL (
-      SELECT i.nome_produto AS sabor
-        FROM order_items i JOIN orders o ON o.id = i.order_id AND o.organization_id = i.organization_id
-       WHERE o.organization_id = cl.organization_id AND o.customer_id = cl.customer_id AND o.status <> 'cancelado'
-       GROUP BY i.nome_produto ORDER BY sum(i.quantidade) DESC, i.nome_produto LIMIT 1
+      -- Junta as vendas registradas com as etiquetas de lote que o cliente cadastrou (1 etiqueta = 1 unidade).
+      SELECT s.sabor FROM (
+        SELECT i.nome_produto AS sabor, i.quantidade
+          FROM order_items i JOIN orders o ON o.id = i.order_id AND o.organization_id = i.organization_id
+         WHERE o.organization_id = cl.organization_id AND o.customer_id = cl.customer_id AND o.status <> 'cancelado'
+        UNION ALL
+        SELECT lt.sabor_nome, 1
+          FROM fidelidade_codigos c JOIN lotes_producao lt ON lt.id = c.lote_id AND lt.organization_id = c.organization_id
+         WHERE c.organization_id = cl.organization_id AND c.usado_por_cliente_id = cl.id
+           -- Etiqueta de uma venda deste mesmo cliente já entrou na conta acima.
+           AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.id = c.pedido_id AND o.organization_id = c.organization_id
+                            AND o.customer_id = cl.customer_id AND o.status <> 'cancelado')
+      ) s GROUP BY s.sabor ORDER BY sum(s.quantidade) DESC, s.sabor LIMIT 1
     ) fav ON true
    WHERE cl.organization_id = $1`;
 
@@ -39,17 +48,27 @@ async function obterLead(pool, organizationId, clienteId) {
   const { rows } = await pool.query(`${SQL_LEADS} AND cl.id = $2`, [organizationId, id]);
   if (rows.length === 0) throw new ErroFidelidade('Cliente não encontrado.', 404);
   const { rows: historico } = await pool.query(
-    `SELECT m.id, m.created_at AS data, m.tipo, m.quantidade, m.motivo, c.codigo, o.canal, o.total_centavos,
-            (SELECT string_agg(i.quantidade || 'x ' || i.nome_produto, ', ' ORDER BY i.id)
-               FROM order_items i WHERE i.order_id = c.pedido_id AND i.organization_id = m.organization_id) AS sabores
+    `SELECT m.id, m.created_at AS data, m.tipo, m.quantidade, m.motivo, c.codigo, o.canal,
+            CASE WHEN c.lote_id IS NULL THEN o.total_centavos END AS total_centavos, o.created_at AS vendido_em,
+            lt.codigo_lote, to_char(lt.fabricado_em, 'YYYY-MM-DD') AS lote_fabricado_em,
+            COALESCE(lt.sabor_nome, (SELECT string_agg(i.quantidade || 'x ' || i.nome_produto, ', ' ORDER BY i.id)
+               FROM order_items i WHERE i.order_id = c.pedido_id AND i.organization_id = m.organization_id)) AS sabores
        FROM fidelidade_movimentos m
        LEFT JOIN fidelidade_codigos c ON c.id = m.codigo_id
        LEFT JOIN orders o ON o.id = c.pedido_id AND o.organization_id = m.organization_id
+       LEFT JOIN lotes_producao lt ON lt.id = c.lote_id AND lt.organization_id = m.organization_id
       WHERE m.organization_id = $1 AND m.cliente_id = $2
       ORDER BY m.created_at DESC, m.id DESC LIMIT 100`,
     [organizationId, id]
   );
-  return { ...rows[0], historico };
+  const { rows: etiquetas } = await pool.query(
+    `SELECT lt.sabor_nome AS sabor, count(*)::int AS quantidade, max(c.usado_em) AS ultima
+       FROM fidelidade_codigos c JOIN lotes_producao lt ON lt.id = c.lote_id AND lt.organization_id = c.organization_id
+      WHERE c.organization_id = $1 AND c.usado_por_cliente_id = $2
+      GROUP BY lt.sabor_nome ORDER BY quantidade DESC, sabor`,
+    [organizationId, id]
+  );
+  return { ...rows[0], historico, sabores_etiquetas: etiquetas };
 }
 
 /** Gera um link novo de acesso (troca de aparelho). O token antigo deixa de valer. */
@@ -90,6 +109,13 @@ async function insights(pool, organizationId) {
       GROUP BY o.canal, i.nome_produto ORDER BY o.canal, quantidade DESC, sabor`,
     [organizationId]
   );
+  const { rows: etiquetas } = await pool.query(
+    `SELECT lt.sabor_nome AS sabor, count(*)::int AS quantidade
+       FROM fidelidade_codigos c JOIN lotes_producao lt ON lt.id = c.lote_id AND lt.organization_id = c.organization_id
+      WHERE c.organization_id = $1 AND c.usado_em IS NOT NULL
+      GROUP BY lt.sabor_nome ORDER BY quantidade DESC, sabor LIMIT 10`,
+    [organizationId]
+  );
   const canais = {};
   for (const r of porCanal) {
     (canais[r.canal] ||= []);
@@ -113,6 +139,7 @@ async function insights(pool, organizationId) {
     selos_necessarios: config.selos_necessarios,
     sabores_geral: geral,
     sabores_por_canal: canais,
+    sabores_etiquetas: etiquetas,
     perto_do_premio: perto.map((c) => ({ ...c, faltam: config.selos_necessarios - c.selos_atuais })),
     sumidos: sumidos.map((c) => {
       const faltam = Math.max(0, config.selos_necessarios - c.selos_atuais);

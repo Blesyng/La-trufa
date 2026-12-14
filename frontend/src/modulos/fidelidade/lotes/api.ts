@@ -72,7 +72,8 @@ export interface LotePublico {
 
 const publico = axios.create({ baseURL: import.meta.env.VITE_API_URL || '/api' });
 
-export const listarLotes = async () => (await api.get<{ lotes: LoteProducao[] }>('/lotes')).data.lotes;
+export const listarLotes = async (produtoId: number) =>
+  (await api.get<{ lotes: LoteProducao[] }>('/lotes', { params: { produto: produtoId } })).data.lotes;
 export const lerLote = async (id: number) => (await api.get<{ lote: LoteDetalhe }>(`/lotes/${id}`)).data.lote;
 export const atualizarComposicao = async (id: number) =>
   (await api.post<{ lote: LoteDetalhe }>(`/lotes/${id}/atualizar-composicao`)).data.lote;
@@ -81,8 +82,8 @@ export const criarCodigosDoLote = async (id: number) =>
   (await api.post<{ lote: LoteDetalhe }>(`/lotes/${id}/codigos`)).data.lote;
 export const editarLote = async (id: number, dados: DadosLote) =>
   (await api.patch<{ lote: LoteDetalhe }>(`/lotes/${id}`, dados)).data.lote;
-export const listarSemEtiqueta = async () =>
-  (await api.get<{ producoes: ProducaoSemEtiqueta[] }>('/lotes/sem-etiqueta')).data.producoes;
+export const listarSemEtiqueta = async (produtoId: number) =>
+  (await api.get<{ producoes: ProducaoSemEtiqueta[] }>('/lotes/sem-etiqueta', { params: { produto: produtoId } })).data.producoes;
 export const criarLoteDeProducao = async (movimentoId: number, dados: DadosLote) =>
   (await api.post<{ lote: LoteDetalhe }>('/lotes', { movimento_id: movimentoId, ...dados })).data.lote;
 export const lerLotePublico = async (token: string) =>

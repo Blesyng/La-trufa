@@ -127,12 +127,12 @@ async function criarLote(cliente, organizationId, { movimentoId, produto, quanti
   return lote;
 }
 
-async function listarLotes(pool, organizationId) {
+async function listarLotes(pool, organizationId, produtoId = null) {
   const { rows } = await pool.query(
     `SELECT ${COLUNAS}, (SELECT count(*)::int FROM fidelidade_codigos c
                           WHERE c.lote_id = l.id AND c.organization_id = l.organization_id AND c.usado_em IS NOT NULL) AS cadastrados
-       FROM lotes_producao l WHERE l.organization_id = $1 ORDER BY l.id DESC LIMIT 50`,
-    [organizationId]
+       FROM lotes_producao l WHERE l.organization_id = $1 AND ($2::bigint IS NULL OR l.product_id = $2) ORDER BY l.id DESC LIMIT 50`,
+    [organizationId, produtoId]
   );
   return rows.map((l) => ({ ...montarLote(l), cadastrados: l.cadastrados }));
 }
@@ -232,7 +232,7 @@ const FILTRO_SEM_LOTE = `sm.organization_id = $1 AND sm.item_tipo = 'produto' AN
   AND NOT EXISTS (SELECT 1 FROM lotes_producao l WHERE l.movimento_id = sm.id)`;
 
 /** Produções já lançadas que ficaram sem etiqueta (as 50 mais novas). */
-async function listarSemEtiqueta(pool, organizationId) {
+async function listarSemEtiqueta(pool, organizationId, produtoId = null) {
   const { rows } = await pool.query(
     `SELECT sm.id, p.nome, (sm.delta_milesimos / 1000)::int AS quantidade,
             to_char(COALESCE(sm.fabricado_em, (sm.created_at AT TIME ZONE 'America/Sao_Paulo')::date), 'YYYY-MM-DD') AS fabricado_em,
@@ -240,9 +240,9 @@ async function listarSemEtiqueta(pool, organizationId) {
        FROM stock_movements sm
        JOIN products p ON p.id = sm.item_id AND p.organization_id = sm.organization_id AND p.ativo
        LEFT JOIN recipes r ON r.id = p.receita_id AND r.organization_id = p.organization_id
-      WHERE ${FILTRO_SEM_LOTE}
+      WHERE ${FILTRO_SEM_LOTE} AND ($2::bigint IS NULL OR sm.item_id = $2)
       ORDER BY sm.id DESC LIMIT 50`,
-    [organizationId]
+    [organizationId, produtoId]
   );
   return rows.map((r) => ({ movimento_id: Number(r.id), sabor_nome: r.nome, quantidade: r.quantidade, fabricado_em: r.fabricado_em, validade_em: r.validade_em }));
 }

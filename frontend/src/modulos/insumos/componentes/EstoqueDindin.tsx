@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Minus, Plus, SlidersHorizontal, Snowflake } from 'lucide-react';
+import { AlertTriangle, Minus, Plus, Printer, SlidersHorizontal, Snowflake } from 'lucide-react';
 import { BotaoPilula, CartaoMarca } from '../../../componentes/marca';
 import Modal from '../../../components/Modal';
 import { SkeletonList } from '../../../components/ui/Skeleton';
@@ -15,6 +15,7 @@ import {
 } from '../api';
 
 // O desenho da etiqueta e o QR só carregam quando alguém gera um lote.
+const EtiquetasDoSabor = lazy(() => import('../../fidelidade/lotes/EtiquetasDoSabor'));
 const EtiquetasLote = lazy(() => import('../../fidelidade/lotes/EtiquetasLote'));
 
 /** Mesmo teto do servidor. */
@@ -34,7 +35,8 @@ type EstadoLista =
 type AcaoModal =
   | { tipo: 'producao'; produto: ProdutoEstoque }
   | { tipo: 'perda_ajuste'; produto: ProdutoEstoque }
-  | { tipo: 'etiquetas'; produto: ProdutoEstoque; loteId: number };
+  /** Sem loteId: a pessoa escolhe a produção. */
+  | { tipo: 'etiquetas'; produto: ProdutoEstoque; loteId?: number };
 
 const CLASSE_CAMPO =
   'w-full min-h-12 px-4 rounded-pilula border-2 border-coral-claro bg-surface text-text-main focus:border-vinho outline-none';
@@ -317,6 +319,16 @@ const EstoqueDindin: React.FC<PropsEstoqueDindin> = ({ podeEscrever, podeProduzi
                         )}
                       </div>
 
+                      <button
+                        type="button"
+                        onClick={() => setModal({ tipo: 'etiquetas', produto })}
+                        aria-label={`Etiquetas de ${produto.nome}`}
+                        className="flex min-h-12 w-full items-center justify-center gap-2 rounded-pilula bg-dourado px-3 text-sm font-extrabold text-tinta"
+                      >
+                        <Printer size={18} aria-hidden="true" />
+                        <span>Etiquetas: imprimir ou editar</span>
+                      </button>
+
                       {!podeEscrever ? null : editandoMinimo ? (
                         <div className="space-y-2 rounded-card border border-border-subtle bg-background p-3">
                           <label htmlFor={`minimo-produto-${produto.id}`} className="block text-xs font-extrabold text-text-main">
@@ -407,7 +419,11 @@ const EstoqueDindin: React.FC<PropsEstoqueDindin> = ({ podeEscrever, podeProduzi
         {modal?.tipo === 'etiquetas' && (
           <div className="space-y-4 p-6 md:p-8">
             <Suspense fallback={<p role="status" className="text-center text-sm text-text-muted">Carregando...</p>}>
-              <EtiquetasLote loteId={modal.loteId} />
+              {modal.loteId ? (
+                <EtiquetasLote loteId={modal.loteId} />
+              ) : (
+                <EtiquetasDoSabor produtoId={modal.produto.id} nome={modal.produto.nome} saldo={modal.produto.saldo_unidades} aoMudar={recarregar} />
+              )}
             </Suspense>
             <BotaoPilula variante="secundaria" seta={false} onClick={() => setModal(null)}>Fechar</BotaoPilula>
           </div>

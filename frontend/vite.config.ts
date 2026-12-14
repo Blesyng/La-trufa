@@ -20,10 +20,7 @@ function preloadCssPlugin(): Plugin {
   }
 }
 
-// Carimbo do build. É o que permite ao app saber se ele mesmo está velho:
-// o servidor guarda o carimbo mínimo aceitável e quem estiver abaixo dele
-// atualiza sozinho, sem depender de alguém tocar no aviso. Ver
-// components/UpdatePrompt.tsx e /api/public/app-version.
+// Carimbo do build.
 const CARIMBO_DO_BUILD = Date.now();
 
 export default defineConfig({
@@ -33,12 +30,9 @@ export default defineConfig({
     tailwindcss(),
     preloadCssPlugin(),
     VitePWA({
-      // 'prompt' (não 'autoUpdate'): quando um deploy novo aparece, o SW novo
-      // fica ESPERANDO em vez de assumir sozinho. Quem mostra o aviso "nova
-      // versão disponível" e só troca no toque do usuário é components/UpdatePrompt.tsx.
-      // Bônus: enquanto ninguém toca, o SW antigo segue servindo os chunks
-      // antigos — nada muda sob os pés de quem está no meio de uma venda.
-      registerType: 'prompt',
+      // 'autoUpdate': a versão nova assume sozinha na próxima abertura. O modo 'prompt' dependia de um
+      // aviso que não existe neste app, e os celulares ficavam presos na versão antiga.
+      registerType: 'autoUpdate',
       // 'masked-icon.svg' saiu: nunca existiu em public/, e listar um arquivo
       // ausente só polui o precache.
       includeAssets: ['marca/favicon.png', 'marca/apple-touch-icon.png'],
@@ -75,10 +69,9 @@ export default defineConfig({
       },
       workbox: {
         maximumFileSizeToCacheInBytes: 40 * 1024 * 1024, // 40 MB para suportar os wasm de IA
-        // skipWaiting NÃO entra aqui de propósito: no modo 'prompt' o SW novo
-        // precisa esperar. Quem dispara o skipWaiting é o botão "Atualizar" do
-        // UpdatePrompt (via updateServiceWorker(true)), e só então o SW novo
-        // assume e a página recarrega — sem tela branca, sem reload silencioso.
+        skipWaiting: true,
+        // Páginas do cliente (QR) vêm sempre da rede: nunca mostram uma versão guardada.
+        navigateFallbackDenylist: [/^\/api\//, /^\/lote\//, /^\/fidelidade(?:[/?]|$)/],
         clientsClaim: true,        // ao assumir (no toque), controla as abas abertas
         cleanupOutdatedCaches: true // remove os precaches de versões anteriores
       }

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Bluetooth, Pencil, Printer } from 'lucide-react';
 import { BotaoPilula } from '../../../componentes/marca';
 import { mensagemDeErro } from '../../../utils/apiError';
@@ -222,12 +223,12 @@ export default function EtiquetasLote({ loteId }: { loteId: number }) {
           <p className="font-bold">A tabela nutricional ainda não aparece na página do QR.</p>
           {nutricao.faltando.length > 0 ? (
             <>
-              <p>Na Despensa, abra cada item e preencha a informação nutricional do rótulo:</p>
+              <p>Na <Link to="/despensa" className="font-bold text-titulo underline">Despensa</Link>, abra cada item e preencha a informação nutricional do rótulo:</p>
               <ul className="list-disc pl-5">
                 {nutricao.faltando.map((f) => <li key={f.nome}><strong>{f.nome}</strong>{f.motivo === 'peso' && ': falta o peso de 1 unidade'}</li>)}
               </ul>
             </>
-          ) : <p>Este sabor precisa de uma receita com ingredientes.</p>}
+          ) : <p>Este sabor está sem receita. Em <Link to="/sabores" className="font-bold text-titulo underline">Cardápio e preços</Link>, ligue o sabor a uma receita com os ingredientes.</p>}
           <p>Pode imprimir antes: a tabela aparece sozinha nas etiquetas já coladas.</p>
         </div>
       )}

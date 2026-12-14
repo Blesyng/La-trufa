@@ -216,6 +216,11 @@ describe('/api/lotes', () => {
     await produzir(ids.dona, { gerar_etiquetas: undefined, quantidade: 8, fabricado_em: undefined, validade_dias: undefined });
     const sem = (await chamar(base, 'GET', '/api/lotes/sem-etiqueta', { cookies: cookie(ids.dona) })).json.producoes[0];
     assert.equal(sem.quantidade, 8);
+    const doSabor = async (id, rota) => (await chamar(base, 'GET', `/api/lotes${rota}?produto=${id}`, { cookies: cookie(ids.dona) })).json;
+    assert.ok((await doSabor(ids.coco, '/sem-etiqueta')).producoes.some((p) => p.movimento_id === sem.movimento_id));
+    assert.ok(!(await doSabor(ids.uva, '/sem-etiqueta')).producoes.some((p) => p.movimento_id === sem.movimento_id));
+    assert.ok((await doSabor(ids.coco, '')).lotes.every((l) => l.product_id === ids.coco));
+    assert.equal((await chamar(base, 'GET', '/api/lotes?produto=x', { cookies: cookie(ids.dona) })).status, 400);
     const saldo = () => umValor("SELECT sum(delta_milesimos) FROM stock_movements WHERE item_tipo = 'produto'");
     const antes = await saldo();
     const corpo = { movimento_id: sem.movimento_id, quantidade: 6, fabricado_em: '2026-03-01', validade_em: '2035-03-01' };

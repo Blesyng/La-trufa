@@ -11,7 +11,8 @@ describe('referência pelo nome', () => {
     for (const [nome, rotulo] of [
       ['Leite Condensado Moça 395g', 'leite condensado'], ['Leite Moça', 'leite condensado'], ['LEITE EM PÓ Ninho', 'leite em po'],
       ['Leite integral Piracanjuba', 'leite integral'], ['Açúcar União', 'acucar'], ['Coco ralado Sococo', 'coco ralado'],
-      ['Leite de coco', 'leite de coco'], ['Morango congelado', 'morango'], ['Nutella', 'nutella'], ['Creme de leite', 'creme de leite'],
+      ['Leite de coco', 'leite de coco'], ['Morango congelado', 'morango'], ['Nutella', 'nutella'], ['Leite Italac 1L', 'leite integral'], ['Leite líquido', 'leite integral'],
+      ['Emustab', 'uso em pequena quantidade'], ['Super liga neutra', 'uso em pequena quantidade'], ['Creme de leite', 'creme de leite'],
     ]) assert.equal(buscarReferencia(nome)?.rotulo, rotulo, nome);
   });
 

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { comandosDaEtiqueta, fraseAlergenos, quebrarTexto, urlDaEtiqueta } from './etiqueta';
+import { avisoDaEtiqueta, comandosDaEtiqueta, fraseAlergenos, quebrarTexto, urlDaEtiqueta } from './etiqueta';
 import { CHAVE_PAPEL_LOTE, PAPEL_PADRAO, lerPapelLote, pontosDoPapel, salvarPapelLote } from './papel';
 
 describe('papel da etiqueta', () => {
@@ -25,6 +25,13 @@ describe('etiqueta', () => {
     expect(fraseAlergenos(['leite'])).toBe('ALÉRGICOS: CONTÉM LEITE');
     expect(fraseAlergenos(['gluten', 'leite', 'soja'])).toBe('ALÉRGICOS: CONTÉM GLÚTEN, LEITE E SOJA');
     expect(fraseAlergenos([])).toBe('');
+  });
+
+  it('só declara lactose quando o cálculo confirma', () => {
+    const nutricao = (contem_lactose: boolean | null) => ({ completo: true, faltando: [], contem_lactose });
+    expect(avisoDaEtiqueta({ alergenos: ['leite'], nutricao: nutricao(true) })).toBe('ALÉRGICOS: CONTÉM LEITE. CONTÉM LACTOSE');
+    expect(avisoDaEtiqueta({ alergenos: ['leite'], nutricao: nutricao(null) })).toBe('ALÉRGICOS: CONTÉM LEITE');
+    expect(avisoDaEtiqueta({ alergenos: [], nutricao: null })).toBe('');
   });
 
   it('QR aponta para o lote no domínio da loja, com o código da unidade', () => {

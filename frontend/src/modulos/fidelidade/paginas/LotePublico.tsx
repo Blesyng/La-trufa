@@ -4,6 +4,7 @@ import { BotaoPilula, CaldaChocolate, CartaoMarca, LogoMarca, TituloMarca } from
 import { mensagemDeErro } from '../../../utils/apiError';
 import { lerLotePublico, type LotePublico as Lote } from '../lotes/api';
 import { fraseAlergenos } from '../lotes/etiqueta';
+import TabelaNutricional from '../lotes/TabelaNutricional';
 
 const diaBr = (iso: string) => iso.split('-').reverse().join('/');
 
@@ -59,9 +60,15 @@ export default function LotePublico() {
                 <div><dt className="text-text-muted">Lote</dt><dd className="font-bold">{lote.codigo_lote}</dd></div>
               </dl>
             </CartaoMarca>
-            {lote.alergenos.length > 0 && (
-              <p className="rounded-card border-2 border-danger bg-surface p-4 text-base font-extrabold">{fraseAlergenos(lote.alergenos).replace(' (VEJA O QR)', '')}</p>
+            {(lote.alergenos.length > 0 || lote.contem_lactose) && (
+              <div className="rounded-card border-2 border-danger bg-surface p-4 text-base font-extrabold">
+                {lote.alergenos.length > 0 && <p>{fraseAlergenos(lote.alergenos).replace(' (VEJA O QR)', '')}</p>}
+                {lote.contem_lactose && <p>CONTÉM LACTOSE</p>}
+              </div>
             )}
+            {lote.nutricao
+              ? <TabelaNutricional tabela={lote.nutricao} />
+              : <p className="rounded-card bg-surface p-4 text-sm text-text-muted">A tabela nutricional deste sabor está sendo preparada. Se tiver dúvida, fale com a loja.</p>}
             {lote.ingredientes.length > 0 && (
               <CartaoMarca como="section" aria-labelledby="lote-ingredientes">
                 <h2 id="lote-ingredientes" className="font-marca text-xl text-titulo">Ingredientes</h2>

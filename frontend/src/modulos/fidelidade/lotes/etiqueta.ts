@@ -22,6 +22,11 @@ export function fraseAlergenos(alergenos: string[]): string {
   return `ALÉRGICOS: CONTÉM ${nomes.length ? `${nomes.join(', ')} E ` : ''}${ultimo}`.toUpperCase();
 }
 
+/** Aviso impresso: alérgenos e lactose (só quando o cálculo confirma). */
+export function avisoDaEtiqueta(lote: Pick<LoteProducao, 'alergenos' | 'nutricao'>): string {
+  return [fraseAlergenos(lote.alergenos), lote.nutricao?.contem_lactose === true ? 'CONTÉM LACTOSE' : ''].filter(Boolean).join('. ');
+}
+
 /** Endereço do QR: página do lote, já com o código da unidade (se houver) para o cartão fidelidade. */
 export function urlDaEtiqueta(urlFidelidade: string, token: string, codigo: string): string {
   return `${new URL(urlFidelidade).origin}/lote/${token}${codigo ? `?c=${codigo}` : ''}`;
@@ -61,12 +66,12 @@ function escreverNaCaixa(
 }
 
 /**
- * Esquerda: símbolo, sabor, fabricação, validade, lote e código. Direita: QR e aviso de alérgenos.
+ * Esquerda: logo, sabor, fabricação, validade, lote e código. Direita: QR da tabela nutricional e alérgenos.
  * Sem código (loja com código por venda), saem quatro caixas vazias para escrever à mão.
  * O QR usa módulos de pontos inteiros (sem cinza), o que o mantém legível em 203 dpi.
  */
 export async function desenharEtiqueta(
-  lote: Pick<LoteProducao, 'sabor_nome' | 'codigo_lote' | 'token' | 'fabricado_em' | 'validade_em' | 'alergenos'>,
+  lote: Pick<LoteProducao, 'sabor_nome' | 'codigo_lote' | 'token' | 'fabricado_em' | 'validade_em' | 'alergenos' | 'nutricao'>,
   codigo: string,
   papel: PapelLote,
   urlFidelidade: string
@@ -78,7 +83,7 @@ export async function desenharEtiqueta(
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) throw new Error('Este aparelho não conseguiu desenhar a etiqueta.');
   if (document.fonts?.load) await Promise.all([document.fonts.load('800 40px Montserrat'), document.fonts.load('600 20px Montserrat')]);
-  const simbolo = await carregarImagem('/marca/simbolo-mono.png');
+  const logo = await carregarImagem('/marca/logo-etiqueta.png');
 
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, largura, altura);
@@ -88,48 +93,64 @@ export async function desenharEtiqueta(
   const s = Math.min(largura / 384, altura / 240);
   const p = (v: number) => Math.round(v * s);
   const margem = p(8);
-  const util = altura - 2 * margem;
 
-  // Coluna do QR.
+  // Coluna do QR, de cima para baixo: título, QR, "aponte a câmera" e aviso de alérgenos. O QR cede
+  // espaço (nunca abaixo de 3 pontos por módulo) para o aviso caber inteiro.
   const qr = QRCode.create(urlDaEtiqueta(urlFidelidade, lote.token, codigo), { errorCorrectionLevel: 'L' }).modules;
   const modulos = qr.size + 2 * BORDA_QR;
-  const modulo = Math.max(3, Math.floor(Math.min(largura * 0.42, util * 0.68) / modulos));
+  const aviso = avisoDaEtiqueta(lote);
+  const alturaTitulo = p(19);
+  const alturaConvite = p(12);
+  const medirAviso = (lado: number) => {
+    ctx.font = `800 12px ${FONTE}`;
+    return Math.ceil(quebrarTexto(aviso, lado, (t) => ctx.measureText(t).width).length * 12 * 1.12);
+  };
+  let modulo = Math.max(3, Math.floor((largura * 0.42) / modulos));
+  while (modulo > 3 && margem + alturaTitulo + modulo * modulos + alturaConvite + medirAviso(modulo * modulos) > altura - p(4)) modulo--;
   const ladoQr = modulo * modulos;
-  const xQr = largura - ladoQr - p(2);
-  const alturaTitulo = escreverNaCaixa(ctx, 'APONTE A CÂMERA', { x: xQr, y: margem, largura: ladoQr, altura: p(16) }, { max: p(15), min: 10, peso: 800, centro: true });
+  // A coluna tem largura própria: com QR menor, o título e o aviso continuam legíveis.
+  const larguraQr = Math.max(ladoQr, p(140));
+  const xCol = largura - larguraQr - p(2);
+  const xQr = xCol + Math.floor((larguraQr - ladoQr) / 2);
+  escreverNaCaixa(ctx, 'TABELA NUTRICIONAL', { x: xCol, y: margem, largura: larguraQr, altura: p(15) }, { max: p(15), min: 9, peso: 800, centro: true });
   const yQr = margem + alturaTitulo;
   for (let l = 0; l < qr.size; l++) {
     for (let c = 0; c < qr.size; c++) {
       if (qr.get(l, c)) ctx.fillRect(xQr + (c + BORDA_QR) * modulo, yQr + (l + BORDA_QR) * modulo, modulo, modulo);
     }
   }
-  const yAviso = yQr + ladoQr;
-  escreverNaCaixa(ctx, fraseAlergenos(lote.alergenos), { x: xQr, y: yAviso, largura: ladoQr, altura: altura - margem - yAviso }, { max: p(18), min: 12, peso: 800, centro: true });
+  const yConvite = yQr + ladoQr;
+  escreverNaCaixa(ctx, 'Aponte a câmera', { x: xCol, y: yConvite, largura: larguraQr, altura: alturaConvite }, { max: p(11), min: 9, peso: 600, centro: true });
+  const yAviso = yConvite + alturaConvite + p(1);
+  escreverNaCaixa(ctx, aviso, { x: xCol, y: yAviso, largura: larguraQr, altura: altura - p(3) - yAviso }, { max: p(17), min: 11, peso: 800, centro: true });
 
   // Coluna dos dados.
-  const larguraEsq = xQr - margem - p(6);
-  const logo = p(60);
-  ctx.drawImage(simbolo, margem, margem, logo, logo);
-  escreverNaCaixa(ctx, lote.sabor_nome, { x: margem + logo + p(8), y: margem, largura: larguraEsq - logo - p(8), altura: p(64) }, { max: p(34), min: 13, peso: 800 });
-  let y = margem + p(72);
+  const larguraEsq = xCol - margem - p(6);
+  const larguraLogo = p(108);
+  const alturaLogo = Math.round((larguraLogo * logo.naturalHeight) / logo.naturalWidth);
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(logo, margem - p(4), p(4), larguraLogo, alturaLogo);
+  const xSabor = margem + larguraLogo + p(2);
+  escreverNaCaixa(ctx, lote.sabor_nome, { x: xSabor, y: p(12), largura: margem + larguraEsq - xSabor, altura: alturaLogo - p(12) }, { max: p(30), min: 12, peso: 800 });
+  let y = p(4) + alturaLogo + p(5);
   for (const [rotulo, valor] of [['Fab.', diaCurto(lote.fabricado_em)], ['Val.', diaCurto(lote.validade_em)], ['Lote', lote.codigo_lote]]) {
     ctx.textAlign = 'left';
-    ctx.font = `600 ${p(20)}px ${FONTE}`;
+    ctx.font = `600 ${p(19)}px ${FONTE}`;
     ctx.fillText(rotulo, margem, y);
-    ctx.font = `800 ${p(20)}px ${FONTE}`;
-    ctx.fillText(valor, margem + p(50), y, larguraEsq - p(50));
-    y += p(24);
+    ctx.font = `800 ${p(19)}px ${FONTE}`;
+    ctx.fillText(valor, margem + p(48), y, larguraEsq - p(48));
+    y += p(21);
   }
-  ctx.font = `600 ${p(15)}px ${FONTE}`;
-  ctx.fillText('Código do cartão fidelidade', margem, y + p(4), larguraEsq);
-  y += p(22);
+  ctx.font = `600 ${p(14)}px ${FONTE}`;
+  ctx.fillText('Código do cartão fidelidade', margem, y + p(2), larguraEsq);
+  y += p(18);
   if (codigo) {
-    ctx.font = `800 ${p(52)}px ${FONTE}`;
+    ctx.font = `800 ${p(46)}px ${FONTE}`;
     ctx.fillText(codigo.split('').join(' '), margem, y, larguraEsq);
   } else {
     const vao = p(6);
     const lado = Math.floor((larguraEsq - 3 * vao) / 4);
-    const alto = Math.min(p(52), altura - y - p(4));
+    const alto = Math.min(p(48), altura - y - p(4));
     ctx.lineWidth = 2;
     for (let i = 0; i < 4; i++) ctx.strokeRect(margem + i * (lado + vao) + 1, y + 1, lado - 2, alto - 2);
   }

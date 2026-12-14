@@ -84,6 +84,28 @@ describe('EtiquetasLote', () => {
     expect(await screen.findByRole('button', { name: 'Imprimir 3 etiquetas' })).toBeEnabled();
   });
 
+  it('avisa quais ingredientes faltam para a tabela nutricional, sem impedir a impressão', async () => {
+    vi.mocked(api.lerLote).mockResolvedValue({ ...lote, nutricao: { completo: false, contem_lactose: null, faltando: [{ nome: 'Geleia', motivo: 'valores' }] } });
+    render(<EtiquetasLote loteId={7} />);
+    expect(await screen.findByText('Geleia')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Imprimir 3 etiquetas' })).toBeEnabled();
+  });
+
+  it('edita as datas e a quantidade do lote', async () => {
+    vi.mocked(api.editarLote).mockResolvedValue({ ...lote, validade_em: '2027-02-10', quantidade: 2, codigos: lote.codigos.slice(0, 2) });
+    render(<EtiquetasLote loteId={7} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Editar lote' }));
+    fireEvent.change(screen.getByLabelText('Data de validade'), { target: { value: '2026-01-01' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar lote' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('depois da produção');
+    fireEvent.change(screen.getByLabelText('Data de validade'), { target: { value: '2027-02-10' } });
+    fireEvent.change(screen.getByLabelText('Quantidade de etiquetas'), { target: { value: '2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar lote' }));
+    expect(await screen.findByText(/vence 10\/02\/2027/)).toBeInTheDocument();
+    expect(api.editarLote).toHaveBeenCalledWith(7, { fabricado_em: '2026-12-14', validade_em: '2027-02-10', quantidade: 2 });
+    expect(screen.getByRole('button', { name: 'Imprimir 1 etiqueta' })).toBeEnabled();
+  });
+
   it('erro ao abrir o lote aparece na tela', async () => {
     vi.mocked(api.lerLote).mockRejectedValue(new Error('x'));
     render(<EtiquetasLote loteId={7} />);

@@ -5,6 +5,8 @@
  */
 const { regraDeNegocio } = require('../../utils/http');
 const { gerarTexto, gerarCodigosDoLote } = require('../fidelidade/lote');
+const { diaValido } = require('../relatorios/calculo');
+const { calcularNutricao } = require('../../dominio/nutricao/calculo');
 const { obterOuCriarConfig } = require('../fidelidade/servico');
 
 const MAX_ETIQUETAS = 300;
@@ -13,7 +15,7 @@ const MSG_NAO_ENCONTRADO = 'Lote não encontrado.';
 
 const COLUNAS = `l.id, l.product_id, l.sabor_nome, l.codigo_lote, l.token, l.quantidade,
   to_char(l.fabricado_em, 'YYYY-MM-DD') AS fabricado_em, to_char(l.validade_em, 'YYYY-MM-DD') AS validade_em,
-  l.ingredientes, l.alergenos, l.created_at`;
+  l.ingredientes, l.alergenos, l.nutricao, l.created_at`;
 
 function montarLote(l) {
   return {
@@ -27,9 +29,44 @@ function montarLote(l) {
     validade_em: l.validade_em,
     ingredientes: l.ingredientes,
     alergenos: l.alergenos,
+    nutricao: l.nutricao,
     created_at: l.created_at,
   };
 }
+
+const SEM_NUTRICAO = Object.freeze({ completo: false, faltando: [], contem_lactose: null });
+
+/** Tabela nutricional de uma unidade, pela receita atual. */
+async function nutricaoDaReceita(db, organizationId, receitaId) {
+  if (receitaId === null || receitaId === undefined) return SEM_NUTRICAO;
+  const { rows: receita } = await db.query(
+    'SELECT rendimento_unidades, peso_por_unidade_g FROM recipes WHERE organization_id = $1 AND id = $2',
+    [organizationId, receitaId]
+  );
+  if (receita.length === 0) return SEM_NUTRICAO;
+  const { rows: itens } = await db.query(
+    `SELECT i.nome, i.nutricao, ri.quantidade, ri.unidade
+       FROM recipe_items ri
+       JOIN ingredients i ON i.id = ri.ingredient_id AND i.organization_id = ri.organization_id
+      WHERE ri.organization_id = $1 AND ri.recipe_id = $2 AND i.tipo = 'ingrediente'
+      ORDER BY ri.id`,
+    [organizationId, receitaId]
+  );
+  return calcularNutricao({
+    itens, rendimento: Number(receita[0].rendimento_unidades), pesoUnidadeG: Number(receita[0].peso_por_unidade_g) || null,
+  });
+}
+
+/**
+ * A tabela completa fica congelada no lote. Enquanto falta algum valor (ou o lote é anterior ao cálculo),
+ * usa a receita atual: completar o cadastro já conserta a página das etiquetas coladas.
+ */
+async function comNutricao(db, organizationId, linha) {
+  if (linha.nutricao?.completo) return linha;
+  return { ...linha, nutricao: await nutricaoDaReceita(db, organizationId, linha.receita_id) };
+}
+
+const JUNTA_PRODUTO = 'JOIN products p ON p.id = l.product_id AND p.organization_id = l.organization_id';
 
 /**
  * Ingredientes da receita em ordem decrescente de peso (1 ml conta como 1 g; o que é contado por
@@ -71,16 +108,17 @@ async function criarLote(cliente, organizationId, { movimentoId, produto, quanti
     throw regraDeNegocio(`Cada lote com etiquetas tem no máximo ${MAX_ETIQUETAS} unidades. Divida a produção em mais lotes.`);
   }
   const { ingredientes, alergenos } = await composicaoDaReceita(cliente, organizationId, produto.receita_id);
+  const nutricao = await nutricaoDaReceita(cliente, organizationId, produto.receita_id);
   const codigoLote = await proximoCodigoLote(cliente, organizationId, fabricadoEm);
   const { rows } = await cliente.query(
     `INSERT INTO lotes_producao AS l
        (organization_id, movimento_id, product_id, sabor_nome, codigo_lote, token, quantidade,
-        fabricado_em, validade_em, ingredientes, alergenos, criado_por)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::date, $8::date + $9::int, $10::jsonb, $11, $12)
+        fabricado_em, validade_em, ingredientes, alergenos, criado_por, nutricao)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::date, $8::date + $9::int, $10::jsonb, $11, $12, $13::jsonb)
      RETURNING ${COLUNAS}`,
     [
       organizationId, movimentoId, produto.id, produto.nome, codigoLote, gerarTexto(TAMANHO_TOKEN), quantidade,
-      fabricadoEm, validadeDias, JSON.stringify(ingredientes), alergenos, usuarioId,
+      fabricadoEm, validadeDias, JSON.stringify(ingredientes), alergenos, usuarioId, JSON.stringify(nutricao),
     ]
   );
   const lote = montarLote(rows[0]);
@@ -102,7 +140,7 @@ async function listarLotes(pool, organizationId) {
 /** Lote com os códigos que ainda podem ser impressos e quem já cadastrou cada um. */
 async function obterLote(pool, organizationId, id) {
   const { rows } = await pool.query(
-    `SELECT ${COLUNAS} FROM lotes_producao l WHERE l.organization_id = $1 AND l.id = $2`,
+    `SELECT ${COLUNAS}, p.receita_id FROM lotes_producao l ${JUNTA_PRODUTO} WHERE l.organization_id = $1 AND l.id = $2`,
     [organizationId, id]
   );
   if (rows.length === 0) throw regraDeNegocio(MSG_NAO_ENCONTRADO, 404);
@@ -113,17 +151,15 @@ async function obterLote(pool, organizationId, id) {
        LEFT JOIN fidelidade_clientes cl ON cl.id = c.usado_por_cliente_id AND cl.organization_id = c.organization_id
        LEFT JOIN orders o ON o.id = c.pedido_id AND o.organization_id = c.organization_id AND o.status <> 'cancelado'
        LEFT JOIN customers cp ON cp.id = o.customer_id AND cp.organization_id = o.organization_id
-      WHERE c.organization_id = $1 AND c.lote_id = $2 ORDER BY c.id`,
+      WHERE c.organization_id = $1 AND c.lote_id = $2 AND c.cancelado_em IS NULL ORDER BY c.id`,
     [organizationId, id]
   );
-  return { ...montarLote(rows[0]), codigos };
+  return { ...montarLote(await comNutricao(pool, organizationId, rows[0])), codigos };
 }
 
 /** Cria os códigos de um lote feito quando a loja usava código por venda. Nunca cria duas vezes. */
 async function criarCodigos(pool, organizationId, id) {
-  const cliente = await pool.connect();
-  try {
-    await cliente.query('BEGIN');
+  await emTransacao(pool, async (cliente) => {
     const { rows } = await cliente.query(
       `SELECT ${COLUNAS} FROM lotes_producao l WHERE l.organization_id = $1 AND l.id = $2 FOR UPDATE`,
       [organizationId, id]
@@ -135,17 +171,11 @@ async function criarCodigos(pool, organizationId, id) {
       'SELECT 1 FROM fidelidade_codigos WHERE organization_id = $1 AND lote_id = $2 LIMIT 1', [organizationId, id]
     );
     if (ja.length === 0) await gerarCodigosDoLote(cliente, organizationId, montarLote(rows[0]));
-    await cliente.query('COMMIT');
-  } catch (erro) {
-    await cliente.query('ROLLBACK').catch(() => {});
-    throw erro;
-  } finally {
-    cliente.release();
-  }
+  });
   return obterLote(pool, organizationId, id);
 }
 
-/** Copia de novo ingredientes e alérgenos da receita (quando o cadastro foi corrigido antes de imprimir). */
+/** Copia de novo ingredientes, alérgenos e tabela nutricional da receita (quando o cadastro foi corrigido antes de imprimir). */
 async function atualizarComposicao(pool, organizationId, id) {
   const { rows } = await pool.query(
     `SELECT p.receita_id FROM lotes_producao l
@@ -155,10 +185,130 @@ async function atualizarComposicao(pool, organizationId, id) {
   );
   if (rows.length === 0) throw regraDeNegocio(MSG_NAO_ENCONTRADO, 404);
   const { ingredientes, alergenos } = await composicaoDaReceita(pool, organizationId, rows[0].receita_id);
+  const nutricao = await nutricaoDaReceita(pool, organizationId, rows[0].receita_id);
   await pool.query(
-    'UPDATE lotes_producao SET ingredientes = $3::jsonb, alergenos = $4 WHERE organization_id = $1 AND id = $2',
-    [organizationId, id, JSON.stringify(ingredientes), alergenos]
+    'UPDATE lotes_producao SET ingredientes = $3::jsonb, alergenos = $4, nutricao = $5::jsonb WHERE organization_id = $1 AND id = $2',
+    [organizationId, id, JSON.stringify(ingredientes), alergenos, JSON.stringify(nutricao)]
   );
+  return obterLote(pool, organizationId, id);
+}
+
+const DIA_MS = 24 * 60 * 60 * 1000;
+
+/** Datas e quantidade de um lote digitadas pela loja. */
+function validarDadosLote(corpo) {
+  const { fabricado_em: fabricadoEm, validade_em: validadeEm, quantidade } = corpo ?? {};
+  for (const [dia, nome] of [[fabricadoEm, 'produção'], [validadeEm, 'validade']]) {
+    if (typeof dia !== 'string' || !diaValido(dia) || dia < '2000-01-01') throw regraDeNegocio(`Data de ${nome} inválida.`);
+  }
+  const validadeDias = Math.round((Date.parse(validadeEm) - Date.parse(fabricadoEm)) / DIA_MS);
+  if (validadeDias < 1 || validadeDias > 3650) throw regraDeNegocio('A validade precisa ser depois da produção.');
+  const hoje = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+  if (fabricadoEm > hoje) throw regraDeNegocio('A data de produção não pode ser no futuro.');
+  if (!Number.isSafeInteger(quantidade) || quantidade < 1 || quantidade > MAX_ETIQUETAS) {
+    throw regraDeNegocio(`Informe de 1 a ${MAX_ETIQUETAS} etiquetas.`);
+  }
+  return { fabricadoEm, validadeEm, validadeDias, quantidade };
+}
+
+async function emTransacao(pool, trabalho) {
+  const cliente = await pool.connect();
+  try {
+    await cliente.query('BEGIN');
+    const resultado = await trabalho(cliente);
+    await cliente.query('COMMIT');
+    return resultado;
+  } catch (erro) {
+    await cliente.query('ROLLBACK').catch(() => {});
+    throw erro;
+  } finally {
+    cliente.release();
+  }
+}
+
+// Entradas no freezer que ainda não viraram lote: produções e contagens para mais.
+const FILTRO_SEM_LOTE = `sm.organization_id = $1 AND sm.item_tipo = 'produto' AND sm.delta_milesimos >= 1000
+  AND (sm.tipo = 'producao' OR (sm.tipo = 'ajuste' AND sm.delta_milesimos > 0))
+  AND NOT EXISTS (SELECT 1 FROM lotes_producao l WHERE l.movimento_id = sm.id)`;
+
+/** Produções já lançadas que ficaram sem etiqueta (as 50 mais novas). */
+async function listarSemEtiqueta(pool, organizationId) {
+  const { rows } = await pool.query(
+    `SELECT sm.id, p.nome, (sm.delta_milesimos / 1000)::int AS quantidade,
+            to_char(COALESCE(sm.fabricado_em, (sm.created_at AT TIME ZONE 'America/Sao_Paulo')::date), 'YYYY-MM-DD') AS fabricado_em,
+            to_char(COALESCE(sm.validade_em, (sm.created_at AT TIME ZONE 'America/Sao_Paulo')::date + COALESCE(r.validade_dias, 45)), 'YYYY-MM-DD') AS validade_em
+       FROM stock_movements sm
+       JOIN products p ON p.id = sm.item_id AND p.organization_id = sm.organization_id AND p.ativo
+       LEFT JOIN recipes r ON r.id = p.receita_id AND r.organization_id = p.organization_id
+      WHERE ${FILTRO_SEM_LOTE}
+      ORDER BY sm.id DESC LIMIT 50`,
+    [organizationId]
+  );
+  return rows.map((r) => ({ movimento_id: Number(r.id), sabor_nome: r.nome, quantidade: r.quantidade, fabricado_em: r.fabricado_em, validade_em: r.validade_em }));
+}
+
+/** Cria o lote (e os códigos, conforme o modo da loja) de uma produção antiga. Não mexe no saldo. */
+async function criarDeProducao(pool, organizationId, corpo, usuarioId) {
+  const dados = validarDadosLote(corpo);
+  const movimentoId = corpo.movimento_id;
+  if (!Number.isSafeInteger(movimentoId) || movimentoId < 1) throw regraDeNegocio('Produção inválida.');
+  const id = await emTransacao(pool, async (cliente) => {
+    // Serializa a loja antes de conferir: dois toques no botão não criam dois lotes.
+    await cliente.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))', [`lotes:${organizationId}`]);
+    const { rows } = await cliente.query(
+      `SELECT p.id, p.nome, p.receita_id FROM stock_movements sm
+         JOIN products p ON p.id = sm.item_id AND p.organization_id = sm.organization_id
+        WHERE ${FILTRO_SEM_LOTE} AND sm.id = $2`,
+      [organizationId, movimentoId]
+    );
+    if (rows.length === 0) throw regraDeNegocio('Produção não encontrada ou já com etiquetas.', 404);
+    const lote = await criarLote(cliente, organizationId, { movimentoId, produto: rows[0], usuarioId, ...dados });
+    return lote.id;
+  });
+  return obterLote(pool, organizationId, id);
+}
+
+/**
+ * Corrige datas e quantidade de etiquetas. O número do lote e o QR não mudam (podem já estar colados).
+ * Menos etiquetas: cancela os últimos códigos livres. Nova validade: move o prazo dos códigos não usados.
+ */
+async function editarLote(pool, organizationId, id, corpo) {
+  const dados = validarDadosLote(corpo);
+  await emTransacao(pool, async (cliente) => {
+    const { rows } = await cliente.query(
+      `SELECT ${COLUNAS}, ($3::date - l.validade_em) AS dias FROM lotes_producao l
+        WHERE l.organization_id = $1 AND l.id = $2 FOR UPDATE`,
+      [organizationId, id, dados.validadeEm]
+    );
+    if (rows.length === 0) throw regraDeNegocio(MSG_NAO_ENCONTRADO, 404);
+    const atual = montarLote(rows[0]);
+    await cliente.query(
+      `UPDATE lotes_producao SET fabricado_em = $3, validade_em = $4, quantidade = $5 WHERE organization_id = $1 AND id = $2`,
+      [organizationId, id, dados.fabricadoEm, dados.validadeEm, dados.quantidade]
+    );
+    await cliente.query(
+      `UPDATE fidelidade_codigos SET expira_em = expira_em + make_interval(days => $3)
+        WHERE organization_id = $1 AND lote_id = $2 AND usado_em IS NULL AND cancelado_em IS NULL`,
+      [organizationId, id, rows[0].dias]
+    );
+    const { rows: total } = await cliente.query(
+      'SELECT count(*)::int AS n FROM fidelidade_codigos WHERE organization_id = $1 AND lote_id = $2', [organizationId, id]
+    );
+    const diferenca = dados.quantidade - atual.quantidade;
+    if (total[0].n === 0 || diferenca === 0) return;
+    if (diferenca > 0) {
+      await gerarCodigosDoLote(cliente, organizationId, { ...atual, validade_em: dados.validadeEm }, diferenca);
+      return;
+    }
+    const { rowCount } = await cliente.query(
+      `UPDATE fidelidade_codigos SET cancelado_em = now() WHERE id IN (
+         SELECT id FROM fidelidade_codigos
+          WHERE organization_id = $1 AND lote_id = $2 AND usado_em IS NULL AND cancelado_em IS NULL AND pedido_id IS NULL
+          ORDER BY id DESC LIMIT $3 FOR UPDATE)`,
+      [organizationId, id, -diferenca]
+    );
+    if (rowCount < -diferenca) throw regraDeNegocio('Há mais etiquetas já vendidas ou cadastradas do que esta quantidade.', 409);
+  });
   return obterLote(pool, organizationId, id);
 }
 
@@ -166,13 +316,14 @@ async function atualizarComposicao(pool, organizationId, id) {
 async function lotePublico(pool, token) {
   if (!/^[2-9A-Z]{10}$/.test(String(token))) throw regraDeNegocio(MSG_NAO_ENCONTRADO, 404);
   const { rows } = await pool.query(
-    `SELECT ${COLUNAS}, o.nome AS loja_nome, o.slug AS loja_slug
-       FROM lotes_producao l JOIN organizations o ON o.id = l.organization_id AND o.ativa
+    `SELECT ${COLUNAS}, l.organization_id, p.receita_id, o.nome AS loja_nome, o.slug AS loja_slug
+       FROM lotes_producao l ${JUNTA_PRODUTO} JOIN organizations o ON o.id = l.organization_id AND o.ativa
       WHERE l.token = $1`,
     [token]
   );
   if (rows.length === 0) throw regraDeNegocio(MSG_NAO_ENCONTRADO, 404);
-  const l = rows[0];
+  const l = await comNutricao(pool, rows[0].organization_id, rows[0]);
+  const { completo, contem_lactose, estimado, porcao_g, linhas } = l.nutricao;
   return {
     loja: { nome: l.loja_nome, slug: l.loja_slug },
     sabor_nome: l.sabor_nome,
@@ -181,7 +332,10 @@ async function lotePublico(pool, token) {
     validade_em: l.validade_em,
     ingredientes: l.ingredientes,
     alergenos: l.alergenos,
+    contem_lactose,
+    // O que falta no cadastro é assunto da loja: aqui só vai a tabela pronta, ou null.
+    nutricao: completo ? { estimado, porcao_g, linhas } : null,
   };
 }
 
-module.exports = { MAX_ETIQUETAS, criarLote, listarLotes, obterLote, criarCodigos, atualizarComposicao, lotePublico };
+module.exports = { MAX_ETIQUETAS, criarLote, criarDeProducao, editarLote, listarSemEtiqueta, listarLotes, obterLote, criarCodigos, atualizarComposicao, lotePublico };

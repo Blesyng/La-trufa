@@ -1,11 +1,27 @@
 import { api } from '../../services/apiClient';
 import type { Direcao, OrdemInsumos, TipoInsumo, UnidadeBase, UnidadeEmbalagem } from './dominio';
 import type { CorpoInsumo } from './validacao';
+import type { Nutriente } from '../fidelidade/lotes/api';
 
 // Chamadas da tela de insumos e do estoque de dindin. Tudo passa pelo apiClient (cookie httpOnly, sem token).
 // A busca vai em `params` do axios, nunca concatenada na URL.
 
 export type { TipoInsumo };
+
+export type ValoresNutricao = Record<Exclude<Nutriente, 'lactose_g'>, number> & { lactose_g: number | null };
+
+/** Rótulo digitado pela loja: por 100 g (ou 100 ml). */
+export interface NutricaoInsumo {
+  por_100: ValoresNutricao | null;
+  peso_unidade_g: number | null;
+}
+
+export interface ReferenciaNutricional {
+  rotulo: string;
+  desprezivel: boolean;
+  por_100: ValoresNutricao | null;
+  peso_unidade_g?: number | null;
+}
 
 export interface Insumo {
   id: number;
@@ -24,6 +40,7 @@ export interface Insumo {
   /** Atual <= mínimo (com mínimo cadastrado): alerta "Estoque Baixo". */
   estoque_baixo: boolean;
   ativo: boolean;
+  nutricao?: NutricaoInsumo | null;
   created_at: string;
   updated_at: string;
 }
@@ -109,6 +126,11 @@ export interface RespostaMovimentoProduto {
   lote?: { id: number; codigo_lote: string };
 }
 
+export async function buscarReferenciaNutricional(nome: string): Promise<ReferenciaNutricional | null> {
+  const { data } = await api.get<{ referencia?: ReferenciaNutricional | null }>('/insumos/referencia-nutricional', { params: { nome } });
+  return data.referencia ?? null;
+}
+
 type Dicionario = Record<string, unknown>;
 
 function ehDicionario(valor: unknown): valor is Dicionario {
@@ -148,6 +170,7 @@ export function lerInsumo(valor: unknown): Insumo {
     saldo_base: numero(dados.saldo_base),
     estoque_baixo: dados.estoque_baixo === true,
     ativo: dados.ativo === true,
+    nutricao: ehDicionario(dados.nutricao) ? (dados.nutricao as unknown as NutricaoInsumo) : null,
     created_at: texto(dados.created_at),
     updated_at: texto(dados.updated_at),
   };

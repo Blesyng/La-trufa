@@ -1006,11 +1006,17 @@ async function listarProdutosProntos(pool, organizationId) {
     [organizationId]
   );
   const { rows: comValidade } = await pool.query(
-    `SELECT item_id, (delta_milesimos / 1000)::int AS quantidade,
-            to_char(fabricado_em, 'YYYY-MM-DD') AS fabricado_em, to_char(validade_em, 'YYYY-MM-DD') AS validade_em
-       FROM stock_movements
-      WHERE organization_id = $1 AND item_tipo = 'produto' AND tipo = 'producao' AND validade_em IS NOT NULL
-      ORDER BY stock_movements.validade_em DESC, stock_movements.fabricado_em DESC, id DESC`,
+    // O movimento é imutável: a data corrigida depois fica no lote e vale mais.
+    `SELECT m.item_id, (m.delta_milesimos / 1000)::int AS quantidade,
+            to_char(m.fab, 'YYYY-MM-DD') AS fabricado_em, to_char(m.val, 'YYYY-MM-DD') AS validade_em
+       FROM (SELECT sm.id, sm.item_id, sm.delta_milesimos,
+                    COALESCE(l.fabricado_em, sm.fabricado_em) AS fab, COALESCE(l.validade_em, sm.validade_em) AS val
+               FROM stock_movements sm
+               LEFT JOIN lotes_producao l ON l.movimento_id = sm.id AND l.organization_id = sm.organization_id
+              WHERE sm.organization_id = $1 AND sm.item_tipo = 'produto' AND sm.delta_milesimos > 0
+                AND sm.tipo IN ('producao', 'ajuste')) m
+      WHERE m.val IS NOT NULL
+      ORDER BY m.val DESC, m.fab DESC, m.id DESC`,
     [organizationId]
   );
   const producoes = new Map();

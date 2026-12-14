@@ -15,6 +15,7 @@
  * 1500 g dá "0.8333". É texto para não perder precisão no JSON; o motor de preço (B2)
  * lê com a mesma escala de 4 casas.
  */
+const { isDeepStrictEqual } = require('node:util');
 const {
   quantidadeParaMilesimos,
   precoParaCentavos,
@@ -23,6 +24,8 @@ const {
 } = require('../../utils/quantidade');
 const { regraDeNegocio } = require('../../utils/http');
 const { diaValido } = require('../relatorios/calculo');
+const { NUTRIENTES } = require('../../dominio/nutricao/calculo');
+const { buscarReferencia } = require('../../dominio/nutricao/catalogo');
 
 const CODIGO_UNIQUE_VIOLATION = '23505';
 
@@ -63,7 +66,7 @@ const LIMITE_MILESIMOS_BASE = 10n ** 14n - 1n;
 // Colunas devolvidas pela API. organization_id nunca sai daqui.
 const COLUNAS = [
   'id', 'nome', 'tipo', 'unidade_base', 'tamanho_embalagem_base', 'preco_embalagem_centavos',
-  'alergenos', 'estoque_minimo_base', 'ativo', 'created_at', 'updated_at',
+  'alergenos', 'estoque_minimo_base', 'ativo', 'nutricao', 'created_at', 'updated_at',
 ].join(', ');
 
 // Saldo atual em milésimos da unidade base: soma do livro-razão de estoque (módulo estoque).
@@ -179,6 +182,48 @@ function validarAlergenos(valor) {
   return ALERGENOS.filter((a) => escolhidos.has(a));
 }
 
+const MAX_NUTRIENTE = { kcal: 1000, sodio_mg: 45000 };
+// Cada parte cabe no todo: [parte, todo, mensagem].
+const PARTES_NUTRICAO = [
+  ['acucares_totais_g', 'carboidratos_g', 'Os açúcares totais não podem passar dos carboidratos.'],
+  ['acucares_adicionados_g', 'acucares_totais_g', 'Os açúcares adicionados não podem passar dos açúcares totais.'],
+  ['lactose_g', 'acucares_totais_g', 'A lactose não pode passar dos açúcares totais.'],
+  ['gorduras_saturadas_g', 'gorduras_totais_g', 'As gorduras saturadas não podem passar das gorduras totais.'],
+];
+
+/**
+ * Rótulo do ingrediente: { por_100: { kcal, ... } | null, peso_unidade_g | null }, ou null para voltar à
+ * referência pelo nome. Tudo é obrigatório em por_100, menos a lactose (null = o rótulo não informa).
+ */
+function validarNutricao(valor) {
+  if (valor === null) return null;
+  const obj = objetoSimples(valor);
+  if (!obj) throw regraDeNegocio('Informação nutricional inválida.');
+  const numero = (v, maximo, nome) => {
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > maximo) {
+      throw regraDeNegocio(`Informação nutricional inválida: confira o campo ${nome}.`);
+    }
+    return Math.round(v * 1000) / 1000;
+  };
+  let por100 = null;
+  if (obj.por_100 !== null && obj.por_100 !== undefined) {
+    const entrada = objetoSimples(obj.por_100);
+    if (!entrada) throw regraDeNegocio('Informação nutricional inválida.');
+    por100 = {};
+    for (const n of NUTRIENTES) {
+      const vazio = entrada[n] === null || entrada[n] === undefined;
+      por100[n] = n === 'lactose_g' && vazio ? null : numero(entrada[n], MAX_NUTRIENTE[n] ?? 200, n.replace(/_(g|mg)$/, '').replace(/_/g, ' '));
+    }
+    for (const [parte, todo, mensagem] of PARTES_NUTRICAO) {
+      if (por100[parte] !== null && por100[parte] > por100[todo]) throw regraDeNegocio(mensagem);
+    }
+  }
+  const semPeso = obj.peso_unidade_g === null || obj.peso_unidade_g === undefined;
+  const peso = semPeso ? null : numero(obj.peso_unidade_g, 100000, 'peso de 1 unidade');
+  if (peso === 0) throw regraDeNegocio('O peso de 1 unidade precisa ser maior que zero.');
+  return por100 === null && peso === null ? null : { por_100: por100, peso_unidade_g: peso };
+}
+
 /** Valida os campos opcionais de lançamento automático da compra no financeiro (apenas na criação). */
 function validarCompraFinanceiro(obj, dados) {
   if (!('registrar_financeiro' in obj) || obj.registrar_financeiro === undefined) return;
@@ -229,6 +274,7 @@ function validarCorpo(corpo, { criacao }) {
   if (criacao || 'embalagem' in obj) dados.embalagem = validarEmbalagem(obj.embalagem);
   if (criacao || 'preco' in obj) dados.preco_embalagem_centavos = validarPreco(obj.preco);
   if ('alergenos' in obj) dados.alergenos = validarAlergenos(obj.alergenos);
+  if ('nutricao' in obj) dados.nutricao = validarNutricao(obj.nutricao);
   if ('tipo' in obj) {
     if (!TIPOS.includes(obj.tipo)) {
       throw regraDeNegocio('Tipo inválido: use ingrediente, embalagem ou utensilio.');
@@ -356,6 +402,9 @@ function montarIngrediente(linha) {
     estoque_minimo_base: Number(linha.estoque_minimo_base),
     ...(comSaldo ? { saldo_base: Number(saldo) / 1000, estoque_baixo: minimo > 0n && saldo <= minimo } : {}),
     ativo: linha.ativo,
+    nutricao: linha.nutricao,
+    // O que o cálculo usa quando a loja não digitou o rótulo (null = nome não reconhecido).
+    nutricao_referencia: linha.tipo === 'ingrediente' ? buscarReferencia(linha.nome) : null,
     created_at: linha.created_at,
     updated_at: linha.updated_at,
   };
@@ -498,8 +547,8 @@ async function criarInsumo(pool, organizationId, corpo, usuarioId) {
       const { rows } = await cliente.query(
         `INSERT INTO ingredients
            (organization_id, nome, unidade_base, tamanho_embalagem_base,
-            preco_embalagem_centavos, alergenos, estoque_minimo_base, tipo)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            preco_embalagem_centavos, alergenos, estoque_minimo_base, tipo, nutricao)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)
          RETURNING ${COLUNAS}`,
         [
           organizationId,
@@ -510,6 +559,7 @@ async function criarInsumo(pool, organizationId, corpo, usuarioId) {
           dados.alergenos ?? [],
           formatarMilesimos(estoqueMilesimos),
           dados.tipo ?? 'ingrediente',
+          dados.nutricao ? JSON.stringify(dados.nutricao) : null,
         ]
       );
       linha = rows[0];
@@ -582,6 +632,7 @@ async function atualizarInsumo(pool, organizationId, id, corpo, usuarioId, { emU
       estoque: dados.estoque_minimo ? dados.estoque_minimo.milesimos : estoqueAtual,
       ativo: dados.ativo ?? atual.ativo,
       tipo: dados.tipo ?? atual.tipo,
+      nutricao: dados.nutricao === undefined ? atual.nutricao : dados.nutricao,
     };
 
     const campos = [];
@@ -592,6 +643,7 @@ async function atualizarInsumo(pool, organizationId, id, corpo, usuarioId, { emU
     if (novo.estoque !== estoqueAtual) campos.push('estoque_minimo');
     if (novo.ativo !== atual.ativo) campos.push('ativo');
     if (novo.tipo !== atual.tipo) campos.push('tipo');
+    if (!isDeepStrictEqual(novo.nutricao, atual.nutricao)) campos.push('nutricao');
     if (campos.length === 0) return montarIngrediente(atual);
 
     // Trocar o tipo (ingrediente, embalagem ou utensilio) muda como a receita conta o custo: só sem uso.
@@ -615,6 +667,7 @@ async function atualizarInsumo(pool, organizationId, id, corpo, usuarioId, { emU
                 estoque_minimo_base = $5,
                 ativo = $6,
                 tipo = $9,
+                nutricao = $10::jsonb,
                 updated_at = now()
           WHERE id = $7 AND organization_id = $8
         RETURNING ${COLUNAS}`,
@@ -628,6 +681,7 @@ async function atualizarInsumo(pool, organizationId, id, corpo, usuarioId, { emU
           id,
           organizationId,
           novo.tipo,
+          novo.nutricao ? JSON.stringify(novo.nutricao) : null,
         ]
       );
       linha = rows[0];

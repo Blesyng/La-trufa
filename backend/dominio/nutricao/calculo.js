@@ -5,7 +5,7 @@
  * Não é dinheiro: aqui float é aceitável, porque o resultado é arredondado uma única vez, pela regra
  * da IN 75/2020 (Anexo III). Valores diários: Anexo II da mesma norma.
  */
-const { buscarReferencia } = require('./catalogo');
+const { buscarReferencia, ehZeroLactose } = require('./catalogo');
 
 /** VDR para rotulagem (IN 75/2020, Anexo II). Açúcares totais e lactose não têm. */
 const VDR = Object.freeze({
@@ -27,20 +27,40 @@ function arredondar(nutriente, valor) {
   return Math.round(v * 10) / 10;
 }
 
+/** Lactose por 100 g do item: número, ou null quando não dá para saber. O rótulo da loja vale mais que o nome. */
+function lactoseDoItem({ nome, nutricao }) {
+  const digitada = nutricao?.por_100?.lactose_g;
+  if (digitada !== null && digitada !== undefined) return Number(digitada);
+  if (ehZeroLactose(nome)) return 0;
+  // Rótulo digitado sem a linha de lactose: o valor da referência pode não ser o desta marca.
+  if (nutricao?.por_100) return null;
+  const ref = buscarReferencia(nome);
+  if (!ref) return null;
+  return ref.desprezivel ? 0 : ref.por_100.lactose_g;
+}
+
+/** Muda quando a conta muda: tabela congelada com versão antiga é refeita pela receita. */
+const VERSAO_TABELA = 2;
+
 /**
  * itens: [{ nome, quantidade, unidade (g|kg|ml|L|un), nutricao }] já só com ingredientes.
  * nutricao (rótulo da loja): { por_100: {...}, peso_unidade_g } ou null.
  * pesoUnidadeG: peso final da unidade, se a receita informar; senão, massa total / rendimento.
+ * porcaoMl: porção padronizada em volume (dindim). A conta passa a ser por 100 ml e por essa porção, sem usar
+ * o rendimento; volume_por_unidade_ml mostra quanto a receita daria de fato.
  */
-function calcularNutricao({ itens, rendimento, pesoUnidadeG = null }) {
+function calcularNutricao({ itens, rendimento, pesoUnidadeG = null, porcaoMl = null }) {
   const faltando = [];
   const soma = Object.fromEntries(NUTRIENTES.map((n) => [n, 0]));
   let massa = 0;
+  let volumeTotal = 0;
   let estimado = false;
   let lactoseIncerta = false;
   const despreziveis = [];
 
   for (const item of itens) {
+    const lactose = lactoseDoItem(item);
+    if (lactose === null) lactoseIncerta = true;
     const proprio = item.nutricao?.por_100 ?? null;
     const ref = buscarReferencia(item.nome);
     const quantidade = Number(item.quantidade) * (item.unidade === 'kg' || item.unidade === 'L' ? 1000 : 1);
@@ -48,12 +68,14 @@ function calcularNutricao({ itens, rendimento, pesoUnidadeG = null }) {
     const pesoUn = item.nutricao?.peso_unidade_g ?? ref?.peso_unidade_g ?? null;
     if (item.unidade === 'un' && !pesoUn) {
       faltando.push({ nome: item.nome, motivo: 'peso' });
+      if (lactose > 0) lactoseIncerta = true;
       continue;
     }
     let gramas = quantidade;
     if (item.unidade === 'un') gramas = quantidade * Number(pesoUn);
     else if (volume) gramas = quantidade * (ref?.densidade ?? 1);
     massa += gramas;
+    volumeTotal += volume ? quantidade : gramas / (ref?.densidade ?? 1);
 
     const valores = proprio ?? ref?.por_100 ?? null;
     if (!valores) {
@@ -64,30 +86,34 @@ function calcularNutricao({ itens, rendimento, pesoUnidadeG = null }) {
     if (!proprio) estimado = true;
     // O rótulo da loja é por 100 g ou 100 ml, conforme o item; a referência é sempre por 100 g.
     const base = (proprio && volume ? quantidade : gramas) / 100;
-    for (const n of NUTRIENTES) soma[n] += Number(valores[n] ?? 0) * base;
-    if (valores.lactose_g === null || valores.lactose_g === undefined) lactoseIncerta = true;
+    for (const n of NUTRIENTES) soma[n] += Number((n === 'lactose_g' ? lactose : valores[n]) ?? 0) * base;
   }
   for (const d of despreziveis) if (d.gramas > massa * MAX_DESPREZIVEL) faltando.push({ nome: d.nome, motivo: 'valores' });
 
   const temLactose = massa > 0 && (soma.lactose_g / massa) * 100 > LIMITE_LACTOSE_G;
-  const contemLactose = temLactose ? true : faltando.length > 0 || lactoseIncerta || massa === 0 ? null : false;
+  const contemLactose = temLactose ? true : lactoseIncerta || itens.length === 0 ? null : false;
   if (faltando.length > 0 || massa <= 0 || !(rendimento > 0)) {
     return { completo: false, faltando, contem_lactose: contemLactose };
   }
 
-  const porcao = pesoUnidadeG > 0 ? Number(pesoUnidadeG) : massa / rendimento;
+  const porcao = porcaoMl ?? (pesoUnidadeG > 0 ? Number(pesoUnidadeG) : massa / rendimento);
   const linhas = {};
   for (const n of NUTRIENTES) {
     // Lactose sem valor informado em algum item: não publica um número que pode ser menor que o real.
     if (n === 'lactose_g' && lactoseIncerta) continue;
-    const unidade = soma[n] / rendimento;
+    const unidade = porcaoMl ? (soma[n] / volumeTotal) * porcaoMl : soma[n] / rendimento;
     linhas[n] = {
       por_100g: arredondar(n, (unidade / porcao) * 100),
       por_porcao: arredondar(n, unidade),
       vd: VDR[n] ? Math.round((unidade / VDR[n]) * 100) : null,
     };
   }
-  return { completo: true, faltando: [], contem_lactose: contemLactose, estimado, porcao_g: arredondar('g', porcao), linhas };
+  return {
+    completo: true, faltando: [], contem_lactose: contemLactose, estimado, versao: VERSAO_TABELA,
+    medida: porcaoMl ? 'ml' : 'g', porcao_g: arredondar('g', porcao),
+    ...(porcaoMl && { volume_por_unidade_ml: Math.round(volumeTotal / rendimento) }),
+    linhas,
+  };
 }
 
-module.exports = { NUTRIENTES, VDR, calcularNutricao, arredondar };
+module.exports = { VERSAO_TABELA, lactoseDoItem, NUTRIENTES, VDR, calcularNutricao, arredondar };

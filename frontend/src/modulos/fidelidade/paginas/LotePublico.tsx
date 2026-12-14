@@ -60,10 +60,11 @@ export default function LotePublico() {
                 <div><dt className="text-text-muted">Lote</dt><dd className="font-bold">{lote.codigo_lote}</dd></div>
               </dl>
             </CartaoMarca>
-            {(lote.alergenos.length > 0 || lote.contem_lactose) && (
+            {(lote.alergenos.length > 0 || lote.contem_lactose || lote.zero_lactose) && (
               <div className="rounded-card border-2 border-danger bg-surface p-4 text-base font-extrabold">
                 {lote.alergenos.length > 0 && <p>{fraseAlergenos(lote.alergenos).replace(' (VEJA O QR)', '')}</p>}
                 {lote.contem_lactose && <p>CONTÉM LACTOSE</p>}
+                {lote.zero_lactose && <p>ZERO LACTOSE</p>}
               </div>
             )}
             {lote.nutricao

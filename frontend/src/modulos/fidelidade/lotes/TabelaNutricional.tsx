@@ -18,18 +18,19 @@ const RECUO = ['', 'pl-3', 'pl-6'];
 const numero = (n: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: 1 });
 
 export default function TabelaNutricional({ tabela }: { tabela: TabelaNutricao }) {
+  const medida = tabela.medida ?? 'g';
   return (
     <div className="border-2 border-black bg-white p-2 text-black">
       <table className="w-full border-collapse text-sm">
         <caption className="border-b-4 border-black pb-1 text-left">
           <span className="block text-center text-base font-extrabold">INFORMAÇÃO NUTRICIONAL</span>
-          <span className="block">Porção: {numero(tabela.porcao_g)} g (1 unidade)</span>
+          <span className="block">Porção: {numero(tabela.porcao_g)} {medida} (1 unidade)</span>
         </caption>
         <thead>
           <tr className="border-b-2 border-black text-right">
             <td />
-            <th scope="col" className="px-1 py-1">100 g</th>
-            <th scope="col" className="px-1 py-1">{numero(tabela.porcao_g)} g</th>
+            <th scope="col" className="px-1 py-1 whitespace-nowrap">100 {medida}</th>
+            <th scope="col" className="px-1 py-1 whitespace-nowrap">{numero(tabela.porcao_g)} {medida}</th>
             <th scope="col" className="py-1 pl-1">%VD*</th>
           </tr>
         </thead>

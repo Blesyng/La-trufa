@@ -63,6 +63,11 @@ function criarRotasLotes({ pool, limites } = {}) {
     lote: await servico.criarCodigos(pool, org(req), idDoParametro(req.params.id)),
   })));
 
+  router.post('/:id/impressao', rota(async (req) => ({
+    lote: await servico.marcarImpressao(pool, org(req), idDoParametro(req.params.id), req.body),
+  })));
+  router.post('/:id/reimprimir', rota((req) => servico.reimprimir(pool, org(req), idDoParametro(req.params.id), req.body)));
+
   return router;
 }
 

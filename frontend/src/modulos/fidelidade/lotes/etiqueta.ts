@@ -22,14 +22,22 @@ export function fraseAlergenos(alergenos: string[]): string {
   return `ALÉRGICOS: CONTÉM ${nomes.length ? `${nomes.join(', ')} E ` : ''}${ultimo}`.toUpperCase();
 }
 
-/** Aviso impresso: alérgenos e lactose (só quando o cálculo confirma). */
-export function avisoDaEtiqueta(lote: Pick<LoteProducao, 'alergenos' | 'nutricao'>): string {
-  return [fraseAlergenos(lote.alergenos), lote.nutricao?.contem_lactose === true ? 'CONTÉM LACTOSE' : ''].filter(Boolean).join('. ');
+/** No lugar do código na etiqueta de teste: não gasta um código de verdade. */
+export const CODIGO_TESTE = 'TESTE';
+
+/**
+ * Aviso impresso: alérgenos e lactose (só quando o cálculo confirma). Zero lactose muda a frase da lactose,
+ * nunca o alérgeno: leite sem lactose ainda tem a proteína do leite.
+ */
+export function avisoDaEtiqueta(lote: Pick<LoteProducao, 'alergenos' | 'nutricao' | 'zero_lactose'>): string {
+  const contem = lote.nutricao?.contem_lactose;
+  const lactose = contem === true ? 'CONTÉM LACTOSE' : contem === false && lote.zero_lactose ? 'ZERO LACTOSE' : '';
+  return [fraseAlergenos(lote.alergenos), lactose].filter(Boolean).join('. ');
 }
 
 /** Endereço do QR: página do lote, já com o código da unidade (se houver) para o cartão fidelidade. */
 export function urlDaEtiqueta(urlFidelidade: string, token: string, codigo: string): string {
-  return `${new URL(urlFidelidade).origin}/lote/${token}${codigo ? `?c=${codigo}` : ''}`;
+  return `${new URL(urlFidelidade).origin}/lote/${token}${codigo && codigo !== CODIGO_TESTE ? `?c=${codigo}` : ''}`;
 }
 
 /** Quebra por palavras no limite de largura. */
@@ -71,7 +79,7 @@ function escreverNaCaixa(
  * O QR usa módulos de pontos inteiros (sem cinza), o que o mantém legível em 203 dpi.
  */
 export async function desenharEtiqueta(
-  lote: Pick<LoteProducao, 'sabor_nome' | 'codigo_lote' | 'token' | 'fabricado_em' | 'validade_em' | 'alergenos' | 'nutricao'>,
+  lote: Pick<LoteProducao, 'sabor_nome' | 'codigo_lote' | 'token' | 'fabricado_em' | 'validade_em' | 'alergenos' | 'nutricao' | 'zero_lactose'>,
   codigo: string,
   papel: PapelLote,
   urlFidelidade: string

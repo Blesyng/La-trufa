@@ -287,7 +287,8 @@ describe('fidelidade: /api/fidelidade', () => {
     });
 
     it('lista de códigos filtra por status e por dia', async () => {
-      const dia = new Date().toISOString().slice(0, 10);
+      // O filtro é pelo dia de Brasília; em UTC o teste falhava das 21h à meia-noite.
+      const dia = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
       const todos = await chamar(base, 'GET', `/api/fidelidade/codigos?dia=${dia}`, { cookies: A.cookies });
       assert.equal(todos.status, 200);
       const statusVistos = new Set(todos.json.codigos.map((c) => c.status));

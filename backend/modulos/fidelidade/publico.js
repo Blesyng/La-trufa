@@ -8,7 +8,6 @@
 const { ErroFidelidade, normalizarWhatsapp, gerarTexto, hashToken, novoToken } = require('./comum');
 const { obterOuCriarConfig } = require('./servico');
 
-const MAX_FALHAS = 5;
 const JANELA_MIN = 15;
 
 // ---------------------------------------------------------------------------
@@ -35,29 +34,37 @@ async function resolverLoja(pool, slug) {
   return { id: Number(rows[0].id), nome: rows[0].nome, slug: rows[0].slug };
 }
 
-async function verificarLimite(pool, chaves) {
-  for (const chave of chaves.filter(Boolean)) {
+/** Cada balde é { chave, max }: motivos diferentes não dividem contador (CGNAT/Wi-Fi da loja não bloqueia todas). */
+async function verificarLimite(pool, baldes) {
+  for (const { chave, max } of baldes) {
     const { rows } = await pool.query(
       `SELECT count(*)::int AS n FROM fidelidade_tentativas
         WHERE chave = $1 AND criada_em > now() - make_interval(mins => $2)`,
       [chave, JANELA_MIN]
     );
-    if (rows[0].n >= MAX_FALHAS) {
+    if (rows[0].n >= max) {
       throw new ErroFidelidade('Muitas tentativas erradas seguidas. Por segurança, aguarde 15 minutos e tente de novo.', 429);
     }
   }
 }
 
-async function registrarFalha(pool, chaves) {
-  for (const chave of chaves.filter(Boolean)) {
+async function registrarFalha(pool, baldes) {
+  for (const { chave } of baldes) {
     await pool.query('INSERT INTO fidelidade_tentativas (chave) VALUES ($1)', [chave]);
   }
   await pool.query(`DELETE FROM fidelidade_tentativas WHERE criada_em < now() - interval '1 day'`);
 }
 
-function chavesIp(ip) {
-  return [`ip:${ip || 'desconhecido'}`];
-}
+const ipDe = (ip) => ip || 'desconhecido';
+const baldesToken = (ip) => [{ chave: `token:ip:${ipDe(ip)}`, max: 10 }];
+const baldesCodigo = (clienteId, ip) => [
+  { chave: `codigo:cli:${clienteId}`, max: 5 },
+  { chave: `codigo:ip:${ipDe(ip)}`, max: 30 },
+];
+const baldesCadastro = (lojaId, wa, ip) => [
+  { chave: `cadastro:ip:${ipDe(ip)}`, max: 10 },
+  { chave: `wa:${lojaId}:${wa}`, max: 5 },
+];
 
 // ---------------------------------------------------------------------------
 // Config, cadastro, cartão
@@ -112,11 +119,11 @@ function montarCartao(cliente, config, resgateAberto) {
   };
 }
 
-async function resgateEmAberto(db, clienteId) {
+async function resgateEmAberto(db, clienteId, organizationId) {
   const { rows } = await db.query(
     `SELECT codigo, gerado_em, descricao_premio FROM fidelidade_resgates
-      WHERE cliente_id = $1 AND usado_em IS NULL ORDER BY gerado_em DESC LIMIT 1`,
-    [clienteId]
+      WHERE cliente_id = $1 AND organization_id = $2 AND usado_em IS NULL ORDER BY gerado_em DESC LIMIT 1`,
+    [clienteId, organizationId]
   );
   return rows[0] || null;
 }
@@ -129,7 +136,7 @@ async function cadastrar(pool, { slug, nome, whatsapp, ip }) {
   const nomeLimpo = String(nome || '').trim();
   if (nomeLimpo.length < 2 || nomeLimpo.length > 120) throw new ErroFidelidade('Informe seu nome (mínimo 2 letras).', 400);
   const wa = normalizarWhatsapp(whatsapp);
-  const chaves = [...chavesIp(ip), `wa:${loja.id}:${wa}`];
+  const chaves = baldesCadastro(loja.id, wa, ip);
   await verificarLimite(pool, chaves);
 
   const token = novoToken();
@@ -158,14 +165,14 @@ async function clientePorToken(pool, token, ip) {
   if (t.length < 20 || t.length > 200) {
     throw new ErroFidelidade('Cadastro não encontrado neste aparelho. Cadastre-se de novo.', 401);
   }
-  await verificarLimite(pool, chavesIp(ip));
+  await verificarLimite(pool, baldesToken(ip));
   const { rows } = await pool.query(
     `SELECT id, organization_id, nome, whatsapp, selos_atuais, customer_id
        FROM fidelidade_clientes WHERE token_hash = $1`,
     [hashToken(t)]
   );
   if (rows.length === 0) {
-    await registrarFalha(pool, chavesIp(ip));
+    await registrarFalha(pool, baldesToken(ip));
     throw new ErroFidelidade('Cadastro não encontrado neste aparelho. Cadastre-se de novo.', 401);
   }
   return {
@@ -179,7 +186,7 @@ async function clientePorToken(pool, token, ip) {
 async function cartao(pool, token, ip) {
   const cliente = await clientePorToken(pool, token, ip);
   const config = await obterOuCriarConfig(pool, cliente.organization_id);
-  return montarCartao(cliente, config, await resgateEmAberto(pool, cliente.id));
+  return montarCartao(cliente, config, await resgateEmAberto(pool, cliente.id, cliente.organization_id));
 }
 
 // ---------------------------------------------------------------------------
@@ -314,7 +321,7 @@ async function validarCodigo(pool, token, codigoBruto, ip) {
   const config = await obterOuCriarConfig(pool, cliente.organization_id);
   if (!config.ativo) throw new ErroFidelidade('O Cartão Fidelidade está pausado no momento.', 403);
 
-  const chaves = [...chavesIp(ip), `cli:${cliente.id}`];
+  const chaves = baldesCodigo(cliente.id, ip);
   await verificarLimite(pool, chaves);
 
   const codigo = String(codigoBruto || '').trim().toUpperCase();
@@ -333,6 +340,9 @@ async function validarCodigo(pool, token, codigoBruto, ip) {
           SET usado_em = now(), usado_por_cliente_id = $3
         WHERE organization_id = $1 AND codigo = $2
           AND usado_em IS NULL AND cancelado_em IS NULL AND expira_em > now()
+          AND NOT EXISTS (SELECT 1 FROM orders o
+                           WHERE o.id = fidelidade_codigos.pedido_id AND o.organization_id = fidelidade_codigos.organization_id
+                             AND o.status = 'cancelado')
         RETURNING id, pedido_id`,
       [cliente.organization_id, codigo, cliente.id]
     );
@@ -340,16 +350,19 @@ async function validarCodigo(pool, token, codigoBruto, ip) {
       await client.query('ROLLBACK');
       // Na mesma conexão: pedir outra ao pool segurando esta trava o servidor quando várias recusas coincidem.
       const { rows: motivo } = await client.query(
-        `SELECT usado_em, cancelado_em, lote_id, expira_em <= now() AS expirado
-           FROM fidelidade_codigos WHERE organization_id = $1 AND codigo = $2`,
+        `SELECT c.usado_em, c.cancelado_em, c.expira_em <= now() AS expirado,
+                to_char(c.expira_em AT TIME ZONE 'America/Sao_Paulo', 'DD/MM/YYYY') AS expira_dia,
+                EXISTS (SELECT 1 FROM orders o WHERE o.id = c.pedido_id AND o.organization_id = c.organization_id
+                           AND o.status = 'cancelado') AS venda_cancelada
+           FROM fidelidade_codigos c WHERE c.organization_id = $1 AND c.codigo = $2`,
         [cliente.organization_id, codigo]
       );
       let msg = 'Código não encontrado. Confira os 4 caracteres anotados na sua compra e tente de novo.';
       if (motivo[0]) {
         if (motivo[0].usado_em) msg = 'Este código já foi usado e não vale mais um selo. Cada código vale uma única vez.';
         else if (motivo[0].cancelado_em) msg = 'Este código foi cancelado pela loja. Fale com a loja se achar que é um engano.';
-        else if (motivo[0].expirado && motivo[0].lote_id) msg = 'Este código expirou: o prazo para cadastrar a etiqueta deste lote já passou.';
-        else if (motivo[0].expirado) msg = `Este código expirou. A validade é de ${config.validade_codigo_dias} dias após a compra.`;
+        else if (motivo[0].venda_cancelada) msg = 'Esta compra foi cancelada, então o código não vale selo. Fale com a loja se achar que é um engano.';
+        else if (motivo[0].expirado) msg = `Este código expirou em ${motivo[0].expira_dia}. Fale com a loja se achar que é um engano.`;
       }
       falha = new ErroFidelidade(msg, 400);
     } else {
@@ -413,11 +426,18 @@ async function resgatar(pool, token, ip) {
     await client.query('BEGIN');
     const config = await obterOuCriarConfig(client, cliente.organization_id);
     const { rows } = await client.query(
-      'SELECT id, selos_atuais FROM fidelidade_clientes WHERE id = $1 FOR UPDATE',
-      [cliente.id]
+      'SELECT id, selos_atuais FROM fidelidade_clientes WHERE id = $1 AND organization_id = $2 FOR UPDATE',
+      [cliente.id, cliente.organization_id]
     );
     if (rows[0].selos_atuais < config.selos_necessarios) {
       throw new ErroFidelidade(`Você tem ${rows[0].selos_atuais} de ${config.selos_necessarios} selos.`, 409);
+    }
+    const aberto = await resgateEmAberto(client, cliente.id, cliente.organization_id);
+    if (aberto) {
+      throw new ErroFidelidade(
+        `Você já tem um prêmio para retirar (código ${aberto.codigo}). Mostre esse código na loja; depois da baixa você pode resgatar o próximo.`,
+        409
+      );
     }
     let resgate = null;
     for (let i = 0; i < 20 && !resgate; i++) {

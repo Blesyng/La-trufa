@@ -503,7 +503,7 @@ describe('fidelidade: /api/fidelidade', () => {
       const [exp] = await gerar(A.cookies, { quantidade: 1 });
       await banco.pool.query(`UPDATE fidelidade_codigos SET expira_em = now() - interval '1 hour' WHERE id = $1`, [exp.id]);
       const r = await pub('POST', '/api/fidelidade/publico/validar', { token, ip: ipNovo(), corpo: { codigo: exp.codigo } });
-      assert.match(r.json.error, /expirou.*validade é de \d+ dias/);
+      assert.match(r.json.error, /^Este código expirou em \d{2}\/\d{2}\/\d{4}\./);
     });
 
     it('PATCH /config atualiza e normaliza whatsapp_loja, instagram_loja, horario_funcionamento e mensagem_cliente', async () => {
@@ -928,6 +928,130 @@ describe('fidelidade: /api/fidelidade', () => {
       assert.equal(r.json.pedidos.length, 20);
       assert.equal(r.json.pedidos[0].id, ids[22]);
       assert.equal(r.json.pedidos[19].id, ids[3]);
+    });
+  });
+
+  describe('regras do cartão: baldes de bloqueio, venda cancelada e resgate aberto', () => {
+    const VAL = '/api/fidelidade/publico/validar';
+
+    it('uma cliente errando 5 códigos não impede outra do mesmo IP de abrir o cartão e validar; ela mesma leva 429 na 6ª', async () => {
+      const ip = ipNovo();
+      const a = await cadastrar('loja-a');
+      const b = await cadastrar('loja-a');
+      for (let i = 0; i < 5; i++) {
+        assert.equal((await pub('POST', VAL, { token: a.token, ip, corpo: { codigo: 'QQQQ' } })).status, 400);
+      }
+      const [c] = await gerar(A.cookies);
+      assert.equal((await pub('GET', '/api/fidelidade/publico/cartao', { token: b.token, ip })).status, 200);
+      const ok = await pub('POST', VAL, { token: b.token, ip, corpo: { codigo: c.codigo } });
+      assert.equal(ok.status, 200, ok.texto);
+      assert.equal((await pub('POST', VAL, { token: a.token, ip, corpo: { codigo: 'QQQQ' } })).status, 429);
+    });
+
+    it('token inexistente: 10 falhas por IP bloqueiam a leitura; falhas de código não bloqueiam a leitura do cartão', async () => {
+      const ip = ipNovo();
+      const a = await cadastrar('loja-a');
+      for (let i = 0; i < 5; i++) await pub('POST', VAL, { token: a.token, ip, corpo: { codigo: 'QQQQ' } });
+      assert.equal((await pub('GET', '/api/fidelidade/publico/cartao', { token: a.token, ip })).status, 200);
+      const ip2 = ipNovo();
+      for (let i = 0; i < 10; i++) {
+        assert.equal((await pub('GET', '/api/fidelidade/publico/cartao', { token: 'y'.repeat(43), ip: ip2 })).status, 401);
+      }
+      assert.equal((await pub('GET', '/api/fidelidade/publico/cartao', { token: 'y'.repeat(43), ip: ip2 })).status, 429);
+    });
+
+    it('30 falhas de clientes diferentes no mesmo IP bloqueiam a validação por IP', async () => {
+      const ip = ipNovo();
+      for (let i = 0; i < 6; i++) {
+        const { token } = await cadastrar('loja-a');
+        for (let j = 0; j < 5; j++) await pub('POST', VAL, { token, ip, corpo: { codigo: 'QQQQ' } });
+      }
+      const nova = await cadastrar('loja-a');
+      const [c] = await gerar(A.cookies);
+      const r = await pub('POST', VAL, { token: nova.token, ip, corpo: { codigo: c.codigo } });
+      assert.equal(r.status, 429);
+    });
+
+    it('venda cancelada: não dá selo, a mensagem diz o motivo e o código de venda é cancelado junto', async () => {
+      const pedido = await criarPedido(A.org, [{ nome: 'Ninho', qtd: 1, preco: 600 }], 'whatsapp', { status: 'recebido' });
+      const [cod] = await gerar(A.cookies, { pedido_id: pedido });
+      const canc = await chamar(base, 'POST', `/api/pedidos/${pedido}/cancelar`, { cookies: A.cookies, corpo: { motivo: 'Cliente desistiu' } });
+      assert.equal(canc.status, 200, canc.texto);
+      const { rows } = await banco.pool.query('SELECT cancelado_em FROM fidelidade_codigos WHERE id = $1', [cod.id]);
+      assert.ok(rows[0].cancelado_em, 'código de venda deveria ser cancelado com o pedido');
+
+      // Mesmo que o código escape do cancelamento, a validação olha o pedido.
+      await banco.pool.query('UPDATE fidelidade_codigos SET cancelado_em = NULL WHERE id = $1', [cod.id]);
+      const cli = await cadastrar('loja-a');
+      const r = await pub('POST', VAL, { token: cli.token, ip: ipNovo(), corpo: { codigo: cod.codigo } });
+      assert.equal(r.status, 400);
+      assert.equal(r.json.error, 'Esta compra foi cancelada, então o código não vale selo. Fale com a loja se achar que é um engano.');
+      const sel = await banco.pool.query('SELECT selos_atuais FROM fidelidade_clientes WHERE organization_id = $1 AND whatsapp = $2', [A.org, cli.whatsapp]);
+      assert.equal(sel.rows[0].selos_atuais, 0);
+    });
+
+    it('cancelar a venda desvincula a etiqueta de lote (continua valendo) e mantém o código já usado', async () => {
+      const pedido = await criarPedido(A.org, [{ nome: 'Ninho', qtd: 2, preco: 600 }], 'whatsapp', { status: 'recebido' });
+      const prod = await criarProduto(A.org, { nome: 'Ninho lote' });
+      const mov = await banco.pool.query(
+        `INSERT INTO stock_movements (organization_id, item_tipo, item_id, tipo, delta_milesimos)
+         VALUES ($1, 'produto', $2, 'producao', 2000) RETURNING id`, [A.org, prod]
+      );
+      n += 1;
+      const lote = await banco.pool.query(
+        `INSERT INTO lotes_producao (organization_id, movimento_id, product_id, sabor_nome, codigo_lote, token, quantidade, fabricado_em, validade_em)
+         VALUES ($1, $2, $3, 'Ninho', $4, $5, 2, current_date, current_date + 30) RETURNING id`,
+        [A.org, mov.rows[0].id, prod, `LT${n}`, `tok${n}`.padEnd(20, 'x')]
+      );
+      const cod = async (c, extra = '') => (await banco.pool.query(
+        `INSERT INTO fidelidade_codigos (organization_id, codigo, expira_em, pedido_id, lote_id)
+         VALUES ($1, $2, now() + interval '10 days', $3, $4) RETURNING id`, [A.org, c, pedido, lote.rows[0].id]
+      )).rows[0].id;
+      const idLivre = await cod('LT01');
+      const idUsado = await cod('LT02');
+      const cli = await cadastrar('loja-a');
+      const idCli = await leadId(A.cookies, cli.whatsapp);
+      await banco.pool.query('UPDATE fidelidade_codigos SET usado_em = now(), usado_por_cliente_id = $2 WHERE id = $1', [idUsado, idCli]);
+
+      const canc = await chamar(base, 'POST', `/api/pedidos/${pedido}/cancelar`, { cookies: A.cookies, corpo: { motivo: 'Cliente desistiu' } });
+      assert.equal(canc.status, 200, canc.texto);
+      const { rows } = await banco.pool.query('SELECT id, pedido_id, cancelado_em FROM fidelidade_codigos WHERE id = ANY($1) ORDER BY id', [[idLivre, idUsado]]);
+      const livre = rows.find((x) => Number(x.id) === Number(idLivre));
+      const usado = rows.find((x) => Number(x.id) === Number(idUsado));
+      assert.equal(livre.pedido_id, null);
+      assert.equal(livre.cancelado_em, null);
+      assert.equal(Number(usado.pedido_id), pedido, 'código já usado fica como estava');
+      assert.equal(usado.cancelado_em, null);
+      const cli2 = await cadastrar('loja-a');
+      assert.equal((await pub('POST', VAL, { token: cli2.token, ip: ipNovo(), corpo: { codigo: 'LT01' } })).status, 200);
+    });
+
+    it('resgate com outro aberto: 409 com o código, sem gastar selos; depois da baixa libera', async () => {
+      const { token, whatsapp } = await cadastrar('loja-a');
+      const id = await leadId(A.cookies, whatsapp);
+      await chamar(base, 'POST', `/api/fidelidade/leads/${id}/ajuste`, { cookies: A.cookies, corpo: { delta: 20, motivo: 'Teste dois resgates' } });
+      const r1 = await pub('POST', '/api/fidelidade/publico/resgatar', { token, ip: ipNovo() });
+      assert.equal(r1.status, 200, r1.texto);
+      const r2 = await pub('POST', '/api/fidelidade/publico/resgatar', { token, ip: ipNovo() });
+      assert.equal(r2.status, 409);
+      assert.equal(r2.json.error, `Você já tem um prêmio para retirar (código ${r1.json.resgate.codigo}). Mostre esse código na loja; depois da baixa você pode resgatar o próximo.`);
+      const { rows } = await banco.pool.query('SELECT selos_atuais, total_resgates FROM fidelidade_clientes WHERE id = $1', [id]);
+      assert.equal(rows[0].selos_atuais, 10);
+      assert.equal(rows[0].total_resgates, 1);
+      // Corrida: dois pedidos ao mesmo tempo geram só um resgate.
+      const baixa = await chamar(base, 'POST', '/api/fidelidade/resgates/validar', { cookies: A.cookies, corpo: { codigo: r1.json.resgate.codigo } });
+      assert.equal(baixa.status, 200);
+      const par = await Promise.all([0, 1].map(() => pub('POST', '/api/fidelidade/publico/resgatar', { token, ip: ipNovo() })));
+      assert.deepEqual(par.map((x) => x.status).sort(), [200, 409]);
+    });
+
+    it('código expirado usa linguagem da cliente e a data real do código', async () => {
+      const { token } = await cadastrar('loja-a');
+      const [exp, expLote] = await gerar(A.cookies, { quantidade: 2 });
+      await banco.pool.query(`UPDATE fidelidade_codigos SET expira_em = '2026-03-05 15:00:00-03' WHERE id = $1`, [exp.id]);
+      const r = await pub('POST', VAL, { token, ip: ipNovo(), corpo: { codigo: exp.codigo } });
+      assert.equal(r.json.error, 'Este código expirou em 05/03/2026. Fale com a loja se achar que é um engano.');
+      assert.ok(expLote);
     });
   });
 });

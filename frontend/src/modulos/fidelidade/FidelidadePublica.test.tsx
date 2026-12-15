@@ -128,7 +128,8 @@ describe('página pública do cartão fidelidade', () => {
   it.each([
     [429, 'Muitas tentativas erradas seguidas. Aguarde.', 'Muitas tentativas'],
     [400, 'Código não encontrado. Confira.', 'Código não encontrado'],
-    [400, 'Este código expirou. A validade é de 15 dias após a compra.', 'Código expirado'],
+    [400, 'Este código expirou em 05/03/2026. Fale com a loja se achar que é um engano.', 'Código expirado'],
+    [400, 'Esta compra foi cancelada, então o código não vale selo. Fale com a loja.', 'Compra cancelada'],
     [400, 'Este código foi cancelado pela loja.', 'Código cancelado'],
   ])('erro %i vira cartão de alerta com título específico (%s)', async (status, error, titulo) => {
     localStorage.setItem('latruffa_fidelidade_token', 'x'.repeat(43));
@@ -215,6 +216,20 @@ describe('página pública do cartão fidelidade', () => {
     const alerta = await screen.findByRole('alert');
     expect(alerta).toHaveTextContent('Selos insuficientes');
     expect(alerta).toHaveTextContent('Você tem 8 de 10 selos.');
+  });
+
+  it('resgate recusado por já haver prêmio aberto mostra a mensagem e deixa tentar de novo', async () => {
+    localStorage.setItem('latruffa_fidelidade_token', 'x'.repeat(43));
+    vi.mocked(api.lerCartao).mockResolvedValue(cartao(10));
+    const msg = 'Você já tem um prêmio para retirar (código K7M3QZ). Mostre esse código na loja; depois da baixa você pode resgatar o próximo.';
+    vi.mocked(api.resgatarPremio).mockRejectedValue({ response: { status: 409, data: { error: msg } } });
+    render(<FidelidadePublica />);
+    await screen.findByRole('heading', { name: 'Parabéns!' });
+    fireEvent.click(screen.getByRole('button', { name: /Resgatar prêmio/ }));
+    const alerta = await screen.findByRole('alert');
+    expect(alerta).toHaveTextContent('K7M3QZ');
+    expect(alerta).not.toHaveTextContent('Selos insuficientes');
+    expect(screen.getByRole('button', { name: /Resgatar prêmio/ })).toBeEnabled();
   });
 
   it('botões de contato: aparecem no cartão só com o dado existente, abrindo em nova aba', async () => {

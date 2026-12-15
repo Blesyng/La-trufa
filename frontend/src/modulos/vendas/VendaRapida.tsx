@@ -364,6 +364,7 @@ const VendaRapida: React.FC = () => {
         <div
           role="region"
           aria-label="Resumo da venda"
+          data-barra-fixa
           className="fixed inset-x-0 bottom-[5.5rem] z-30 border-t-2 border-dourado bg-creme px-4 py-2 shadow-[0_-6px_18px_-8px_rgb(0_0_0/0.3)] lg:bottom-0 lg:left-64"
         >
           <div className="mx-auto flex max-w-3xl items-center gap-3">

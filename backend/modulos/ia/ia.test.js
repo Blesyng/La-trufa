@@ -360,6 +360,7 @@ describe('ia: modo Gemini, sanitização e fallback explícito', () => {
       assert.deepEqual(servico.obterStatus(), {
         provedor: 'local',
         configurado: false,
+        voz: false,
         modelo: 'local',
       });
     });
@@ -369,14 +370,15 @@ describe('ia: modo Gemini, sanitização e fallback explícito', () => {
       assert.deepEqual(status, {
         provedor: 'gemini',
         configurado: true,
-        modelo: 'gemini-2.5-flash-lite',
+        modelo: 'gemini-3.5-flash-lite',
+        voz: true,
       });
       assert.equal(JSON.stringify(status).includes('chave-ficticia'), false);
     });
 
     // Modelo com caracteres inválidos cai no padrão seguro.
     await comEnvGemini({ apiKey: 'chave-ficticia', modelo: '../hack?x=1' }, () => {
-      assert.equal(servico.obterStatus().modelo, 'gemini-2.5-flash-lite');
+      assert.equal(servico.obterStatus().modelo, 'gemini-3.5-flash-lite');
     });
   });
 
@@ -629,7 +631,7 @@ describe('ia: rotas HTTP /api/ia', () => {
     await comEnvGemini({ apiKey: undefined, modelo: undefined }, async () => {
       const rOwner = await chamar(base, 'GET', '/api/ia/status', { cookies: cookieDe(ids.donaA) });
       assert.equal(rOwner.status, 200);
-      assert.deepEqual(rOwner.json, { provedor: 'local', configurado: false, modelo: 'local' });
+      assert.deepEqual(rOwner.json, { provedor: 'local', configurado: false, modelo: 'local', voz: false });
 
       const rManager = await chamar(base, 'GET', '/api/ia/status', { cookies: cookieDe(ids.gerenteA) });
       assert.equal(rManager.status, 200);
@@ -639,7 +641,7 @@ describe('ia: rotas HTTP /api/ia', () => {
     await comEnvGemini({ apiKey: 'segredo-ficticio-status', modelo: undefined }, async () => {
       const r = await chamar(base, 'GET', '/api/ia/status', { cookies: cookieDe(ids.donaA) });
       assert.equal(r.status, 200);
-      assert.deepEqual(r.json, { provedor: 'gemini', configurado: true, modelo: 'gemini-2.5-flash-lite' });
+      assert.deepEqual(r.json, { provedor: 'gemini', configurado: true, modelo: 'gemini-3.5-flash-lite', voz: true });
       assert.equal(r.texto.includes('segredo-ficticio-status'), false);
     });
   });
@@ -780,6 +782,315 @@ describe('ia: rotas HTTP /api/ia', () => {
       assert.equal(r2.status, 200);
       assert.equal(r3.status, 429);
       assert.equal(typeof r3.json.error, 'string');
+    });
+  });
+});
+
+// ===========================================================================
+// Voz (POST /preencher-audio), tipo 'encomenda', status.voz e modelo padrão
+// ===========================================================================
+
+describe('ia: voz e encomenda', () => {
+  const ids = {};
+  let banco;
+  const servidores = [];
+  // Quarta-feira 2026-12-16 12:00 em America/Sao_Paulo.
+  const AGORA_QUA = new Date('2026-12-16T15:00:00Z');
+  const AUDIO = Buffer.from('bytes-de-audio-falsos');
+
+  function cookieDe(id) {
+    return { ladoces_access: emitirAccess({ id }) };
+  }
+
+  async function subirRotas(opcoes) {
+    const app = express();
+    app.use(express.json({ limit: '100kb' }));
+    app.use(cookieParser());
+    app.use('/api/ia', criarRotasIa(opcoes));
+    app.use((_erro, _req, res, _next) => res.status(500).json({ error: 'Erro interno' }));
+    const srv = await subir(app);
+    servidores.push(srv);
+    return srv.base;
+  }
+
+  async function postarAudio(base, tipo, { corpo = AUDIO, mime = 'audio/webm;codecs=opus', usuario = ids.donaA } = {}) {
+    const res = await fetch(`${base}/api/ia/preencher-audio${tipo === undefined ? '' : `?tipo=${tipo}`}`, {
+      method: 'POST',
+      headers: {
+        'content-type': mime,
+        cookie: `ladoces_access=${emitirAccess({ id: usuario })}`,
+      },
+      body: corpo,
+    });
+    const texto = await res.text();
+    let json = null;
+    try { json = JSON.parse(texto); } catch { json = null; }
+    return { status: res.status, json };
+  }
+
+  before(async () => {
+    banco = await criarBanco('ia_voz');
+    const { pool } = banco;
+    ids.orgA = await criarOrganizacao(pool, { nome: 'Voz A', slug: 'voz-a' });
+    ids.orgB = await criarOrganizacao(pool, { nome: 'Voz B', slug: 'voz-b' });
+    ids.donaA = await criarUsuario(pool, { org: ids.orgA, email: 'dona@voz-a.test', papel: 'owner', nome: 'Dona A' });
+    ids.staffA = await criarUsuario(pool, { org: ids.orgA, email: 'staff@voz-a.test', papel: 'staff', nome: 'Staff A' });
+    const prod = async (org, nome, ativo = true) => Number((await pool.query(
+      'INSERT INTO products (organization_id, nome, preco_centavos, ativo) VALUES ($1, $2, 500, $3) RETURNING id',
+      [org, nome, ativo]
+    )).rows[0].id);
+    ids.prodA = await prod(ids.orgA, 'Trufa de Maracujá');
+    ids.prodB = await prod(ids.orgB, 'Trufa de Pistache');
+    ids.prodInativo = await prod(ids.orgA, 'Trufa antiga', false);
+    const cli = async (org, nome, telefone) => Number((await pool.query(
+      'INSERT INTO customers (organization_id, nome, telefone) VALUES ($1, $2, $3) RETURNING id',
+      [org, nome, telefone]
+    )).rows[0].id);
+    ids.cliTel = await cli(ids.orgA, 'Maria Souza', '5511987654321');
+    ids.cliNome = await cli(ids.orgA, 'João Pereira', null);
+    await cli(ids.orgA, 'Ana Lima', null);
+    await cli(ids.orgA, 'ana  lima', null);
+    ids.cliOutraLoja = await cli(ids.orgB, 'Carla Dias', '5521999998888');
+  });
+
+  after(async () => {
+    for (const srv of servidores) await srv.fechar();
+    if (banco) await banco.derrubar();
+  });
+
+  it('modelo padrão é gemini-3.5-flash-lite e GEMINI_MODEL sobrescreve', async () => {
+    assert.equal(servico.MODELO_PADRAO, 'gemini-3.5-flash-lite');
+    await comEnvGemini({ apiKey: 'k', modelo: undefined }, async () => {
+      assert.equal(servico.obterStatus().modelo, 'gemini-3.5-flash-lite');
+    });
+    await comEnvGemini({ apiKey: 'k', modelo: 'gemini-x-y' }, async () => {
+      assert.equal(servico.obterStatus().modelo, 'gemini-x-y');
+    });
+  });
+
+  it('status.voz é true com chave e false sem chave, mantendo os campos atuais', async () => {
+    await comEnvGemini({ apiKey: 'k', modelo: undefined }, async () => {
+      assert.deepEqual(servico.obterStatus(), { provedor: 'gemini', configurado: true, modelo: 'gemini-3.5-flash-lite', voz: true });
+    });
+    await comEnvGemini({ apiKey: undefined, modelo: undefined }, async () => {
+      assert.deepEqual(servico.obterStatus(), { provedor: 'local', configurado: false, modelo: 'local', voz: false });
+    });
+  });
+
+  it('áudio: manda inline_data com mime base (mp4 vira m4a), chave só no header e sanitiza a transcrição', async () => {
+    const chamadas = [];
+    const base = await subirRotas({
+      pool: banco.pool,
+      limites: { iaMax: 100 },
+      fetchImpl: async (url, init) => {
+        chamadas.push({ url, init });
+        return respostaGeminiOk({
+          descricao: 'Gás',
+          valor_centavos: 10000,
+          data: '2026-12-10',
+          categoria: 'Gás, luz e água',
+          transcricao: `  gastei\n cem\treais ${'x'.repeat(2000)}`,
+        });
+      },
+    });
+    await comEnvGemini({ apiKey: 'chave-secreta-voz', modelo: undefined }, async () => {
+      const r = await postarAudio(base, 'gasto', { mime: 'audio/mp4; codecs=mp4a.40.2' });
+      assert.equal(r.status, 200);
+      assert.equal(r.json.modo, 'gemini');
+      assert.equal(r.json.sugestao.valor_centavos, 10000);
+      assert.ok(r.json.transcricao.length <= 1000);
+      assert.ok(r.json.transcricao.startsWith('gastei cem reais'));
+      assert.equal(chamadas.length, 1);
+      const { url, init } = chamadas[0];
+      assert.ok(url.includes('gemini-3.5-flash-lite:generateContent'));
+      assert.ok(!url.includes('chave-secreta-voz'));
+      assert.equal(init.headers['x-goog-api-key'], 'chave-secreta-voz');
+      const corpo = JSON.parse(init.body);
+      const partes = corpo.contents[0].parts;
+      const inline = partes.find((p) => p.inline_data);
+      assert.equal(inline.inline_data.mime_type, 'audio/m4a');
+      assert.equal(inline.inline_data.data, AUDIO.toString('base64'));
+      assert.ok(partes[0].text.includes('transcricao'));
+      assert.ok(!init.body.includes('chave-secreta-voz'));
+
+      const r2 = await postarAudio(base, 'gasto', { mime: 'audio/ogg;codecs=opus' });
+      assert.equal(r2.status, 200);
+      assert.equal(JSON.parse(chamadas[1].init.body).contents[0].parts[1].inline_data.mime_type, 'audio/ogg');
+    });
+  });
+
+  it('áudio: 503 sem chave, 413 acima de 1 MB, 400 para mime ou tipo inválido, 502 se o Gemini falhar', async () => {
+    let chamou = 0;
+    const base = await subirRotas({
+      pool: banco.pool,
+      limites: { iaMax: 100 },
+      fetchImpl: async () => { chamou += 1; return { ok: false, status: 500, async json() { return {}; } }; },
+    });
+    await comEnvGemini({ apiKey: undefined, modelo: undefined }, async () => {
+      const r = await postarAudio(base, 'gasto');
+      assert.equal(r.status, 503);
+      assert.equal(r.json.error, 'O assistente por voz precisa da chave do Gemini. Peça para configurar.');
+    });
+    await comEnvGemini({ apiKey: 'k', modelo: undefined }, async () => {
+      const grande = await postarAudio(base, 'gasto', { corpo: Buffer.alloc(1024 * 1024 + 1, 1) });
+      assert.equal(grande.status, 413);
+      assert.equal(grande.json.error, 'Áudio muito longo: grave até 1 minuto.');
+      assert.equal((await postarAudio(base, 'gasto', { mime: 'video/mp4' })).status, 400);
+      assert.equal((await postarAudio(base, 'gasto', { mime: 'application/json', corpo: '{}' })).status, 400);
+      assert.equal((await postarAudio(base, 'xpto')).status, 400);
+      assert.equal((await postarAudio(base, undefined)).status, 400);
+      assert.equal((await postarAudio(base, 'gasto', { corpo: Buffer.alloc(0) })).status, 400);
+      assert.equal(chamou, 0);
+      const falha = await postarAudio(base, 'gasto');
+      assert.equal(falha.status, 502);
+      assert.equal(falha.json.error, 'Não consegui entender o áudio agora. Tente de novo ou escreva.');
+    });
+  });
+
+  it('áudio: exige login (401) e papel owner/manager (403)', async () => {
+    const base = await subirRotas({ pool: banco.pool, limites: { iaMax: 100 } });
+    const semLogin = await fetch(`${base}/api/ia/preencher-audio?tipo=gasto`, {
+      method: 'POST', headers: { 'content-type': 'audio/webm' }, body: AUDIO,
+    });
+    assert.equal(semLogin.status, 401);
+    assert.equal((await postarAudio(base, 'gasto', { usuario: ids.staffA })).status, 403);
+  });
+
+  it('áudio: limita a 20/min por usuário por padrão', async () => {
+    const base = await subirRotas({ pool: banco.pool, limites: { iaMax: 2 } });
+    await comEnvGemini({ apiKey: undefined, modelo: undefined }, async () => {
+      assert.equal((await postarAudio(base, 'gasto')).status, 503);
+      assert.equal((await postarAudio(base, 'gasto')).status, 503);
+      assert.equal((await postarAudio(base, 'gasto')).status, 429);
+    });
+  });
+
+  it('encomenda por texto sem chave: sugestão vazia, aviso próprio, modo local e transcricao null', async () => {
+    await comEnvGemini({ apiKey: undefined, modelo: undefined }, async () => {
+      const r = await servico.preencher(banco.pool, ids.orgA, { tipo: 'encomenda', texto: '10 trufas para sexta' }, { agora: AGORA_QUA });
+      assert.equal(r.modo, 'local');
+      assert.equal(r.aviso, 'Para encomendas o assistente precisa da chave do Gemini.');
+      assert.equal(r.transcricao, null);
+      assert.deepEqual(r.sugestao.itens, []);
+      assert.equal(r.sugestao.customer_id, null);
+    });
+  });
+
+  it('texto de outros tipos devolve transcricao null', async () => {
+    await comEnvGemini({ apiKey: undefined, modelo: undefined }, async () => {
+      const r = await servico.preencher(banco.pool, ids.orgA, { tipo: 'gasto', texto: 'Gás R$ 100' }, { agora: AGORA_QUA });
+      assert.equal(r.transcricao, null);
+    });
+  });
+
+  it('encomenda: descarta product_id de outra loja/inativo, casa por nome e resolve "sexta" a partir de hoje', async () => {
+    let corpoEnviado = '';
+    const fetchImpl = async (_url, init) => {
+      corpoEnviado = init.body;
+      return respostaGeminiOk({
+        cliente_nome: 'Maria Souza',
+        cliente_telefone: '(11) 98765-4321',
+        itens: [
+          { product_id: ids.prodB, nome: 'Trufa de Pistache', quantidade: 5 },
+          { product_id: ids.prodInativo, nome: 'Trufa antiga', quantidade: 2 },
+          { product_id: null, nome: 'trufa de maracuja', quantidade: 10 },
+          { product_id: ids.prodA, nome: 'Trufa de Maracujá', quantidade: 0 },
+          { product_id: ids.prodA, nome: 'Trufa de Maracujá', quantidade: 3.5 },
+        ],
+        entrega_data: '2026-12-18', // sexta
+        entrega_hora: '15:30',
+        tipo_entrega: 'entrega',
+        endereco: 'Rua A, 10',
+        observacoes: null,
+      });
+    };
+    await comEnvGemini({ apiKey: 'k', modelo: undefined }, async () => {
+      const r = await servico.preencher(banco.pool, ids.orgA, { tipo: 'encomenda', texto: 'Maria quer 10 trufas de maracujá sexta às 15:30' }, { fetchImpl, agora: AGORA_QUA });
+      assert.equal(r.modo, 'gemini');
+      assert.equal(r.sugestao.entrega_data, '2026-12-18');
+      assert.equal(r.sugestao.entrega_hora, '15:30');
+      assert.equal(r.sugestao.cliente_telefone, '11987654321');
+      assert.equal(r.sugestao.customer_id, ids.cliTel);
+      assert.deepEqual(r.sugestao.itens, [
+        { product_id: null, nome: 'Trufa de Pistache', quantidade: 5 },
+        { product_id: null, nome: 'Trufa antiga', quantidade: 2 },
+        { product_id: ids.prodA, nome: 'trufa de maracuja', quantidade: 10 },
+      ]);
+      // O prompt informa hoje + dia da semana e lista só os sabores ativos da loja.
+      assert.ok(corpoEnviado.includes('quarta-feira'));
+      assert.ok(corpoEnviado.includes('2026-12-16'));
+      assert.ok(corpoEnviado.includes('Trufa de Maracujá'));
+      assert.ok(!corpoEnviado.includes('Trufa de Pistache'));
+      assert.ok(!corpoEnviado.includes('Trufa antiga'));
+    });
+  });
+
+  it('encomenda: casa cliente por nome único, ignora nome ambíguo e cliente de outra loja; nunca envia clientes ao Gemini', async () => {
+    const corpos = [];
+    const respostas = [
+      { cliente_nome: 'joão pereira', itens: [] },
+      { cliente_nome: 'Ana Lima', itens: [] },
+      { cliente_nome: 'Carla Dias', cliente_telefone: '21999998888', itens: [] },
+    ];
+    const fetchImpl = async (_url, init) => {
+      corpos.push(init.body);
+      return respostaGeminiOk(respostas[corpos.length - 1]);
+    };
+    await comEnvGemini({ apiKey: 'k', modelo: undefined }, async () => {
+      const run = () => servico.preencher(banco.pool, ids.orgA, { tipo: 'encomenda', texto: 'pedido de teste' }, { fetchImpl, agora: AGORA_QUA });
+      assert.equal((await run()).sugestao.customer_id, ids.cliNome);
+      assert.equal((await run()).sugestao.customer_id, null);
+      assert.equal((await run()).sugestao.customer_id, null);
+    });
+    for (const corpo of corpos) {
+      for (const proibido of ['Maria Souza', 'João Pereira', 'Ana Lima', '5511987654321', 'Carla Dias']) {
+        assert.ok(!corpo.includes(proibido), `corpo enviado não pode conter "${proibido}"`);
+      }
+    }
+  });
+
+  it('encomenda: data passada, > 365 dias ou inválida vira null; campos inválidos são limpos', async () => {
+    const s = (entrega_data, extra = {}) => servico.sanitizarSugestaoGemini(
+      'encomenda',
+      { itens: [], entrega_data, ...extra },
+      { sabores: [] },
+      AGORA_QUA
+    );
+    assert.equal(s('2026-12-15').entrega_data, null);
+    assert.equal(s('2026-12-16').entrega_data, '2026-12-16');
+    assert.equal(s('2027-12-16').entrega_data, '2027-12-16');
+    assert.equal(s('2027-12-17').entrega_data, null);
+    assert.equal(s('2026-02-30').entrega_data, null);
+    assert.equal(s('amanhã').entrega_data, null);
+    const lixo = s('2026-12-20', { entrega_hora: '25:00', tipo_entrega: 'drone', cliente_telefone: '123', itens: 'x' });
+    assert.equal(lixo.entrega_hora, null);
+    assert.equal(lixo.tipo_entrega, null);
+    assert.equal(lixo.cliente_telefone, null);
+    assert.deepEqual(lixo.itens, []);
+  });
+
+  it('encomenda por voz: devolve transcricao e casa o cliente no servidor', async () => {
+    const base = await subirRotas({
+      pool: banco.pool,
+      limites: { iaMax: 100 },
+      fetchImpl: async () => respostaGeminiOk({
+        cliente_nome: 'Maria Souza',
+        cliente_telefone: '5511987654321',
+        itens: [{ product_id: ids.prodA, nome: 'Trufa de Maracujá', quantidade: 12 }],
+        entrega_data: null,
+        entrega_hora: null,
+        tipo_entrega: 'retirada',
+        endereco: null,
+        observacoes: null,
+        transcricao: 'doze trufas de maracujá para a Maria',
+      }),
+    });
+    await comEnvGemini({ apiKey: 'k', modelo: undefined }, async () => {
+      const r = await postarAudio(base, 'encomenda');
+      assert.equal(r.status, 200);
+      assert.equal(r.json.transcricao, 'doze trufas de maracujá para a Maria');
+      assert.equal(r.json.sugestao.customer_id, ids.cliTel);
+      assert.deepEqual(r.json.sugestao.itens, [{ product_id: ids.prodA, nome: 'Trufa de Maracujá', quantidade: 12 }]);
     });
   });
 });

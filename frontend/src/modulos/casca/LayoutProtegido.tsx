@@ -14,6 +14,7 @@ import TelaCarregando from './TelaCarregando';
 import { instalarGanchoPlano } from './gatilhoPlano';
 import { registrarAceitesPendentes } from './consentimentos';
 import { usePlanosCatalogo } from './planosCatalogo';
+import { BotaoTrufinha, EVENTO_DADOS_ALTERADOS, PainelTrufinha, ProvedorTrufinha } from '../trufinha';
 import type { RotaModulo } from '../tipos';
 
 type PerfilAtual = NonNullable<ReturnType<typeof useAuth>['user']>;
@@ -50,6 +51,14 @@ const CascaProtegida: React.FC<{ rotas: RotaModulo[]; perfil: PerfilAtual }> = (
 
   const [recursoModal, setRecursoModal] = useState<{ recurso: string | null } | null>(null);
   const [maisAberto, setMaisAberto] = useState(false);
+  // A Trufinha mudou dados: remonta o conteúdo da rota atual para recarregar tudo.
+  const [chaveConteudo, setChaveConteudo] = useState(0);
+  useEffect(() => {
+    const aoAlterar = () => setChaveConteudo((n) => n + 1);
+    window.addEventListener(EVENTO_DADOS_ALTERADOS, aoAlterar);
+    return () => window.removeEventListener(EVENTO_DADOS_ALTERADOS, aoAlterar);
+  }, []);
+  const comTrufinha = papel === 'owner' || papel === 'manager';
   const abrirPlanos = useCallback((recurso: string | null) => setRecursoModal({ recurso }), []);
   const catalogo = usePlanosCatalogo(recursoModal !== null);
 
@@ -92,13 +101,21 @@ const CascaProtegida: React.FC<{ rotas: RotaModulo[]; perfil: PerfilAtual }> = (
             className="flex-1 w-full max-w-5xl mx-auto px-4 py-4 md:px-8 outline-none"
           >
             <React.Suspense fallback={<TelaCarregando />}>
-              <Outlet />
+              <React.Fragment key={chaveConteudo}>
+                <Outlet />
+              </React.Fragment>
             </React.Suspense>
           </main>
         </div>
 
         <BarraInferior itens={itens} aoAbrirMais={() => setMaisAberto(true)} maisAberto={maisAberto} />
         <FolhaMais aberto={maisAberto} aoFechar={() => setMaisAberto(false)} itens={itens} />
+        {comTrufinha && (
+          <ProvedorTrufinha>
+            <BotaoTrufinha />
+            <PainelTrufinha />
+          </ProvedorTrufinha>
+        )}
 
         <PlanUpgradeModal
           aberto={recursoModal !== null}

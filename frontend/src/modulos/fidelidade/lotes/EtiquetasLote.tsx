@@ -288,9 +288,9 @@ export default function EtiquetasLote({ loteId }: { loteId: number }) {
       )}
       {zeroComLactose && (
         <div role="alert" className="space-y-2 rounded-card border-2 border-danger bg-surface p-4 text-sm">
-          <p className="font-bold">Este sabor é vendido como zero lactose, mas você digitou lactose no rótulo de um ingrediente.</p>
+          <p className="font-bold">Este sabor é vendido como zero lactose, mas um ingrediente aparece com lactose.</p>
           {comLactose && <p>Vem de: <strong>{comLactose}</strong>.</p>}
-          <p>Num sabor zero lactose, o sistema já entende que "Leite condensado", "Creme de leite" e parecidos são a versão zero lactose, a não ser que você tenha digitado a lactose do rótulo. Se o produto é zero mesmo, apague a lactose digitada (ou coloque 0) em “Alterar tabela nutricional e alérgenos”. A impressão fica travada até corrigir.</p>
+          <p>Leite, creme de leite, leite condensado, leite em pó, iogurte, requeijão, cream cheese e manteiga já contam como zero lactose num sabor zero. Chocolate, doce de leite e Nutella não, porque quase sempre têm lactose: se você usa a versão zero, coloque “zero lactose” no nome do ingrediente na Despensa. Se você digitou a lactose do rótulo, confira o número em “Alterar tabela nutricional e alérgenos”. A impressão fica travada até corrigir.</p>
         </div>
       )}
       {precisaConferir && !zeroComLactose && (

@@ -65,6 +65,13 @@ describe('cálculo', () => {
     assert.equal(calcularNutricao({ itens: [item('Pó mágico', 10)], rendimento: 10, vendidoZero: true }).contem_lactose, null);
   });
 
+  it('sabor vendido como zero: só laticínio básico vale como zero; chocolate, doce de leite e Nutella pedem confirmação', () => {
+    const zero = (nome) => calcularNutricao({ itens: [item(nome, 100)], rendimento: 10, vendidoZero: true }).contem_lactose;
+    for (const nome of ['Leite em pó', 'Leite integral', 'Iogurte natural', 'Requeijão', 'Cream cheese']) assert.equal(zero(nome), false, nome);
+    for (const nome of ['Chocolate ao leite', 'Chocolate branco', 'Doce de leite', 'Nutella']) assert.equal(zero(nome), true, nome);
+    assert.equal(zero('Chocolate ao leite zero lactose'), false);
+  });
+
   it('conta feita à mão: leite condensado e creme de leite', () => {
     // 790 g de condensado + 400 g de creme, 10 unidades de 119 g.
     const r = calcularNutricao({ itens: [item('Leite condensado', 790), item('Creme de leite', 0.4, 'kg')], rendimento: 10 });

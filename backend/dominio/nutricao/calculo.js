@@ -27,13 +27,19 @@ function arredondar(nutriente, valor) {
   return Math.round(v * 10) / 10;
 }
 
+/**
+ * Laticínios básicos (pelo nome da referência). Num sabor vendido como zero lactose, a loja usa a versão zero
+ * deles, então o nome genérico ("Leite condensado") não trava. Chocolate, doce de leite e Nutella ficam de fora:
+ * são comprados prontos e quase sempre têm lactose; a loja confirma com "zero lactose" no nome ou no rótulo.
+ */
+const LATICINIO_BASICO = /^(leite|creme de leite|iogurte|cream cheese|requeijao|manteiga)\b/;
+
 /** Lactose por 100 g do item: número, ou null quando não dá para saber. O rótulo da loja vale mais que o nome. */
 function lactoseDoItem({ nome, nutricao }, { vendidoZero = false } = {}) {
   const digitada = nutricao?.por_100?.lactose_g;
   if (digitada !== null && digitada !== undefined) return Number(digitada);
   if (ehZeroLactose(nome)) return 0;
-  // Sabor vendido como zero lactose: a loja declara que usa o insumo zero; só o nome genérico não trava.
-  if (vendidoZero && buscarReferencia(nome)) return 0;
+  if (vendidoZero && LATICINIO_BASICO.test(buscarReferencia(nome)?.rotulo ?? '')) return 0;
   // Rótulo digitado sem a linha de lactose: o valor da referência pode não ser o desta marca.
   if (nutricao?.por_100) return null;
   const ref = buscarReferencia(nome);

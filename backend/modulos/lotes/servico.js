@@ -101,7 +101,8 @@ async function ingredientesDaReceita(db, organizationId, receitaId, vendidoZero 
   return rows.map((i) => {
     const lactose = lactoseDoItem(i, { vendidoZero });
     // Laticínio zero lactose continua com a proteína do leite: o alérgeno precisa estar marcado.
-    const laticinio = lactose > 0 || (ehZeroLactose(i.nome) && /leite|creme|iogurte|queijo|manteiga|requeij|chantil/i.test(i.nome)
+    // Conta pela lactose do item comum: no sabor zero, "Leite condensado" vale 0 de lactose mas segue laticínio.
+    const laticinio = lactoseDoItem(i) > 0 || (ehZeroLactose(i.nome) && /leite|creme|iogurte|queijo|manteiga|requeij|chantil/i.test(i.nome)
       && !/coco|soja|aveia|amendoa|amêndoa|arroz|veg/i.test(i.nome));
     return {
       id: Number(i.id),

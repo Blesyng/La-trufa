@@ -425,4 +425,25 @@ describe('/api/lotes', () => {
     const p = (await chamar(base, 'GET', `/api/lotes/publico/${lote.token}`)).json;
     assert.deepEqual([p.zero_lactose, p.contem_lactose, p.alergenos, p.nutricao.linhas.lactose_g.por_100g], [true, false, ['leite'], 0]);
   });
+
+  it('sabor zero lactose: chocolate comum trava e laticínio sem o alérgeno leite continua avisando', async () => {
+    const { pool } = banco;
+    const ing = (nome, alergenos) => umValor(
+      `INSERT INTO ingredients (organization_id, nome, tipo, unidade_base, tamanho_embalagem_base, preco_embalagem_centavos, alergenos)
+       VALUES ($1, $2, 'ingrediente', 'g', 1000, 500, $3) RETURNING id`, [ids.orgA, nome, alergenos]);
+    const rec = await umValor(
+      `INSERT INTO recipes (organization_id, nome, rendimento_unidades, categoria) VALUES ($1, 'Dindim choco zero', 10, 'Dindins — 0 Lactose') RETURNING id`, [ids.orgA]);
+    const prod = Number(await umValor(
+      `INSERT INTO products (organization_id, nome, preco_centavos, receita_id) VALUES ($1, 'Dindim choco', 500, $2) RETURNING id`, [ids.orgA, rec]));
+    for (const [nome, alergenos] of [['Chocolate ao leite', ['leite']], ['Leite em pó', []]]) {
+      await pool.query(`INSERT INTO recipe_items (organization_id, recipe_id, ingredient_id, quantidade, unidade) VALUES ($1, $2, $3, 100, 'g')`, [ids.orgA, rec, await ing(nome, alergenos)]);
+    }
+    const { lote } = (await produzir(ids.dona, { quantidade: 1, product_id: prod })).json;
+    const d = await lerLote(lote.id);
+    assert.equal(d.nutricao.contem_lactose, true, 'chocolate ao leite comum continua com lactose');
+    assert.deepEqual(d.composicao.map((i) => [i.nome, i.lactose, i.falta_leite]),
+      [['Chocolate ao leite', 'sim', false], ['Leite em pó', 'nao', true]]);
+    const p = (await chamar(base, 'GET', `/api/lotes/publico/${lote.token}`)).json;
+    assert.deepEqual([p.zero_lactose, p.contem_lactose], [false, true]);
+  });
 });

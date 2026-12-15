@@ -42,6 +42,12 @@ export function useGravadorVoz(aoTerminar: (audio: Blob, mimeType: string) => vo
     else liberar();
   }, [liberar]);
 
+  /** Para e joga fora a gravação (nada é enviado). */
+  const cancelar = useCallback(() => {
+    descartar.current = true;
+    parar();
+  }, [parar]);
+
   const iniciar = useCallback(async () => {
     try {
       const fluxo = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -94,5 +100,5 @@ export function useGravadorVoz(aoTerminar: (audio: Blob, mimeType: string) => vo
     [liberar],
   );
 
-  return { estado, segundos, iniciar, parar };
+  return { estado, segundos, iniciar, parar, cancelar };
 }

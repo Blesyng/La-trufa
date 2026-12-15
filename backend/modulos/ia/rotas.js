@@ -6,14 +6,15 @@
  * Todo acesso a dados passa por escopo(req).organizationId.
  *
  *  GET  /status     { provedor: 'gemini' | 'local', configurado: boolean, modelo: string }
- *  POST /preencher  { tipo: 'insumo' | 'receita' | 'sabor' | 'gasto', texto: string }
+ *  POST /preencher  { tipo: 'insumo' | 'receita' | 'sabor' | 'gasto' | 'encomenda', texto: string }
+ *  POST /preencher-audio?tipo=...  corpo = bytes do áudio (audio/webm, ogg, mp4, m4a, aac, mpeg, wav; até 1 MB)
  */
 const express = require('express');
 const rateLimit = require('express-rate-limit');
 const { ipKeyGenerator } = require('express-rate-limit');
 const { criarExigeLogin, exigePapel } = require('../../middlewares/auth');
 const { escopo } = require('../../middlewares/tenant');
-const { responderErro } = require('../../utils/http');
+const { responderErro, regraDeNegocio } = require('../../utils/http');
 const servico = require('./servico');
 
 const IA_MAX_PADRAO = 20;
@@ -61,6 +62,45 @@ function criarRotasIa({ pool, limites, fetchImpl } = {}) {
     } catch (erro) {
       return responderErro(res, erro);
     }
+  });
+
+  /** Valida tipo e Content-Type ANTES de ler o corpo; só então lê bytes brutos (limite 1 MB). */
+  const validarAudio = (req, _res, next) => {
+    try {
+      servico.validarTipoPreenchimento(req.query.tipo);
+      if (!servico.mimeAudioBase(req.headers['content-type'])) {
+        throw regraDeNegocio(servico.MSG_AUDIO_FORMATO);
+      }
+      return next();
+    } catch (erro) {
+      return next(erro);
+    }
+  };
+  const lerAudio = express.raw({ type: () => true, limit: servico.MAX_AUDIO_BYTES });
+
+  router.post('/preencher-audio', limitePreencher, validarAudio, lerAudio, async (req, res) => {
+    try {
+      const { organizationId } = escopo(req);
+      const opcoes = fetchImpl ? { fetchImpl } : undefined;
+      const resultado = await servico.preencherAudio(
+        pool,
+        organizationId,
+        { tipo: req.query.tipo, mime: req.headers['content-type'], audio: req.body },
+        opcoes
+      );
+      return res.status(200).json(resultado);
+    } catch (erro) {
+      return responderErro(res, erro);
+    }
+  });
+
+  // Erros do middleware de áudio (tipo/mime inválido, corpo grande demais) ficam no padrão { error }.
+  router.use((erro, _req, res, next) => {
+    if (erro && (erro.type === 'entity.too.large' || erro.status === 413)) {
+      return res.status(413).json({ error: servico.MSG_AUDIO_GRANDE });
+    }
+    if (erro && erro.isRegraDeNegocio) return responderErro(res, erro);
+    return next(erro);
   });
 
   return router;

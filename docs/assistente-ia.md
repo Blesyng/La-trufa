@@ -5,8 +5,14 @@ Rotas: `POST /api/ia/preencher` (texto), `POST /api/ia/preencher-audio?tipo=...`
 Acesso: apenas owner e manager; limite de 20 chamadas por minuto por usuário.
 
 ## Como ligar
-1. No `.env` do backend na box, defina `GEMINI_API_KEY` (e, se quiser trocar o modelo, `GEMINI_MODEL`).
-2. Reinicie o backend. `GET /api/ia/status` passa a mostrar `configurado: true` e `voz: true`.
+1. Crie a chave no Google AI Studio (aistudio.google.com, "Get API key").
+2. Na box, acrescente `GEMINI_API_KEY=<a chave>` ao `~/la-trufa/.env` (é desse arquivo que o
+   `docker-compose.yml` lê as variáveis; ele tem permissão 600 e nunca deve ser impresso).
+   `GEMINI_MODEL` é opcional: vazio usa o padrão do código.
+3. Recrie o backend para ele ler a variável nova (um `docker restart` NÃO lê):
+   `cd ~/la-trufa && docker compose -f docker-compose.yml -f docker-compose.tvbox.yml up -d backend`
+4. Confira: feche e abra o app (o status fica guardado durante a sessão); o assistente passa a mostrar
+   o botão "Falar". Logado, `GET /api/ia/status` mostra `configurado: true` e `voz: true`.
 
 Sem a chave: texto cai no parser local (encomenda volta vazia, com aviso) e a voz responde 503. O áudio não tem fallback local.
 

@@ -50,6 +50,8 @@ describe('FormEncomenda com o assistente de IA', () => {
     fireEvent.change(screen.getByLabelText('Descreva a encomenda'), { target: { value: 'Maria 10 ninho 5 morango' } });
     fireEvent.click(screen.getByRole('button', { name: 'Preencher campos' }));
     expect(await screen.findByText('Não achei o sabor Pistache')).toBeInTheDocument();
+    expect(screen.getByText('Cliente nova: vai ser cadastrada ao preencher.')).toBeInTheDocument();
+    expect(vendas.criarCliente).not.toHaveBeenCalled();
     expect(screen.getByLabelText('Data de entrega')).toHaveValue('');
 
     fireEvent.click(screen.getByRole('button', { name: 'Preencher o formulário' }));
@@ -72,7 +74,9 @@ describe('FormEncomenda com o assistente de IA', () => {
     fireEvent.click(screen.getByRole('button', { name: /Preencher a encomenda com IA/ }));
     fireEvent.change(screen.getByLabelText('Descreva a encomenda'), { target: { value: 'Ana, sem granulado' } });
     fireEvent.click(screen.getByRole('button', { name: 'Preencher campos' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Preencher o formulário' }));
+    const confirmar = await screen.findByRole('button', { name: 'Preencher o formulário' });
+    expect(screen.queryByText(/Cliente nova/)).not.toBeInTheDocument();
+    fireEvent.click(confirmar);
     await waitFor(() => expect(vendas.buscarCliente).toHaveBeenCalledWith(9));
     expect(vendas.criarCliente).not.toHaveBeenCalled();
     expect(await screen.findByText('Ana')).toBeInTheDocument();

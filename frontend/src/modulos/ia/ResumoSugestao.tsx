@@ -81,10 +81,13 @@ export function ResumoSugestao<T extends TipoPreenchimentoIA>({ tipo, sugestao }
   }
   const s = sugestao as MapaSugestoesIA['encomenda'];
   const cliente = [s.cliente_nome, s.cliente_telefone].filter(Boolean).join(' · ');
+  // Cliente sem cadastro é criado ao tocar "Preencher o formulário" (como no "Cadastrar novo cliente"): avisa antes.
+  const clienteNova = s.customer_id == null && Boolean(s.cliente_nome);
   const quando = [s.entrega_data ? dataBr(s.entrega_data) : null, s.entrega_hora].filter(Boolean).join(' às ');
   return (
     <div className="space-y-1">
       <Linha rotulo="Cliente" valor={cliente} />
+      {clienteNova && <p className="text-xs font-bold text-titulo">Cliente nova: vai ser cadastrada ao preencher.</p>}
       <ul className="space-y-1">
         {s.itens.map((i, idx) =>
           i.product_id != null ? (

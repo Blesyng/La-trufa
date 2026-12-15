@@ -13,6 +13,7 @@ const { regraDeNegocio } = require('../../utils/http');
 const { idDoParametro } = require('../../middlewares/tenant');
 const insumos = require('../insumos/servico');
 const receitas = require('../receitas/servico');
+const CATEGORIAS_RECEITA = receitas.CATEGORIAS;
 const produtos = require('../produtos/servico');
 const clientes = require('../clientes/servico');
 const pedidos = require('../pedidos/servico');
@@ -174,7 +175,7 @@ const alterarInsumo = {
 const PARAMS_RECEITA = {
   nome: S,
   rendimento_unidades: NUM,
-  categoria: S,
+  categoria: { type: 'string', enum: [...CATEGORIAS_RECEITA], description: 'Use exatamente um destes valores.' },
   tempo_minutos: N,
   valor_hora_centavos: N,
   embalagem_por_unidade_centavos: N,
@@ -246,7 +247,8 @@ async function nomesDeInsumos(pool, org, itens) {
   return mapa;
 }
 
-const textoItens = (itens, nomes) => itens.map((i) => `${i.quantidade} ${i.unidade} ${nomes.get(Number(i.ingrediente_id))?.nome ?? i.ingrediente_id}`).join('; ') || 'nenhum';
+const qtd = (q) => Number(q).toLocaleString('pt-BR', { maximumFractionDigits: 3 });
+const textoItens = (itens, nomes) => itens.map((i) => `${qtd(i.quantidade)} ${i.unidade} ${nomes.get(Number(i.ingrediente_id))?.nome ?? i.ingrediente_id}`).join('; ') || 'nenhum';
 
 const criarReceita = {
   modulos: ['receitas'],

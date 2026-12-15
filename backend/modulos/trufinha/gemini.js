@@ -11,7 +11,22 @@ const TIMEOUT_AUDIO_MS = 45_000;
 const MSG_SEM_CHAVE = 'A Trufinha ainda não foi ligada: falta a chave do Gemini.';
 const MSG_FALHA = 'A Trufinha não conseguiu responder agora. Tente de novo em instantes.';
 
-async function chamarGemini({ apiKey, modelo, fetchImpl, corpo, audio = false }) {
+const TRANSITORIO = new Set([429, 500, 502, 503, 504]);
+const ESPERA_RETENTATIVA_MS = 1500;
+
+/** Uma nova tentativa em falha passageira do Gemini (sobrecarga, 5xx, rede); erro de pedido não repete. */
+async function chamarGemini(opcoes) {
+  try {
+    return await chamarGeminiUmaVez(opcoes);
+  } catch (erro) {
+    const passageira = erro && (TRANSITORIO.has(erro.statusHttp) || erro.name === 'TypeError');
+    if (!passageira) throw erro;
+    await new Promise((r) => setTimeout(r, opcoes.esperaMs ?? ESPERA_RETENTATIVA_MS));
+    return chamarGeminiUmaVez(opcoes);
+  }
+}
+
+async function chamarGeminiUmaVez({ apiKey, modelo, fetchImpl, corpo, audio = false }) {
   if (typeof fetchImpl !== 'function') throw new Error('fetch indisponível no runtime.');
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`;
   const resposta = await fetchImpl(url, {

@@ -37,6 +37,16 @@ function declaracoes() {
   return lista;
 }
 
+/** O modelo às vezes manda markdown mesmo pedindo texto simples; o painel mostra texto puro. */
+function semMarkdown(texto) {
+  return String(texto || '')
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/__(.+?)__/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^\s*[*-]\s+/gm, '• ')
+    .replace(/(^|\s)\*(\S[^*]*?)\*(?=\s|[.,!?]|$)/g, '$1$2');
+}
+
 function instrucaoSistema(agora, tela) {
   const hoje = iaServico.dataHojeBrasil(agora);
   const dia = new Date(`${hoje}T12:00:00Z`).toLocaleDateString('pt-BR', { weekday: 'long', timeZone: 'UTC' });
@@ -47,8 +57,11 @@ function instrucaoSistema(agora, tela) {
     'Dinheiro: mostre sempre em R$ (ex.: R$ 12,50). As ferramentas usam centavos inteiros (R$ 12,50 = 1250).',
     'NUNCA invente dado da loja: preço, estoque, pedido, cliente, custo, id. Consulte as ferramentas de leitura antes de responder ou de propor.',
     'Toda alteração (criar ou alterar insumo, receita, sabor, cliente, encomenda, gasto) é só uma PROPOSTA: chame a ferramenta de escrita, diga o que vai mudar e peça para a usuária conferir e confirmar no cartão da proposta. Nunca diga que já fez.',
-    'Você NÃO pode: cancelar pedido, registrar pagamento ou reembolso, mexer em selos, códigos ou resgates da fidelidade, apagar algo de forma definitiva, nem mexer em usuários, plano ou segurança. Se pedirem, explique que não pode e diga em que tela da loja isso se faz (ex.: Pedidos, Fidelidade, Equipe, Plano).',
-    'Para desfazer algo que você fez, use listar_acoes_recentes e desfazer_acao. Se faltar informação para propor, pergunte em vez de chutar.',
+    'Você NÃO pode: cancelar pedido, registrar pagamento ou reembolso, mexer em selos, códigos ou resgates da fidelidade, apagar algo de forma definitiva, nem mexer em usuários, plano ou segurança. Se pedirem, explique que não pode e diga em que tela da loja isso se faz (ex.: Encomendas, Fidelidade, Equipe, Minha conta).',
+    'Para desfazer algo que você fez, use listar_acoes_recentes e desfazer_acao.',
+    'Se faltar preço, quantidade, embalagem, data ou qualquer valor para propor, PERGUNTE à usuária. Nunca use valor de exemplo, estimado ou "médio de mercado".',
+    'Escreva texto simples, sem markdown: nada de asteriscos, negrito, títulos ou listas com símbolos.',
+    'Nomes das telas do sistema: Início, Vender, Vendas, Encomendas, Financeiro, Insumos, Receitas, Fidelidade, Equipe, Loja, Minha conta. Cite só essas.',
     ...(telaOk ? [`A usuária está na tela: ${telaOk}.`] : []),
   ].join('\n');
 }
@@ -286,7 +299,7 @@ async function enviarMensagem(ctxBase, { conversaId, texto, tela, audio }) {
 
   const assistente = (await pool.query(
     "INSERT INTO trufinha_mensagens (conversa_id, organization_id, papel, texto, acao_ids) VALUES ($1, $2, 'assistente', $3, $4::int[]) RETURNING id, papel, texto, criada_em, acao_ids",
-    [ctx.conversaId, ctx.organizationId, resposta.slice(0, 8000), ctx.acaoIds]
+    [ctx.conversaId, ctx.organizationId, semMarkdown(resposta).slice(0, 8000), ctx.acaoIds]
   )).rows[0];
   await pool.query('UPDATE trufinha_conversas SET atualizada_em = now() WHERE id = $1', [ctx.conversaId]);
 
@@ -456,5 +469,5 @@ function obterStatus() {
 module.exports = {
   obterStatus, enviarMensagem, listarConversas, detalharConversa, apagarConversa, listarAcoes,
   confirmarAcao, recusarAcao, desfazerAcao, idValido, declaracoes,
-  MAX_CHAMADAS_FERRAMENTA, MSG_EXPIRADA,
+  MAX_CHAMADAS_FERRAMENTA, MSG_EXPIRADA, semMarkdown,
 };

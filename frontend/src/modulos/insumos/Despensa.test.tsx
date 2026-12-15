@@ -200,6 +200,7 @@ describe('Despensa (antiga tela de Insumos)', () => {
       target: { value: 'Espátula de silicone 1 un R$ 28,00 tenho 2' },
     });
     fireEvent.click(within(dialogo).getByRole('button', { name: 'Preencher campos' }));
+    fireEvent.click(await within(dialogo).findByRole('button', { name: 'Preencher o formulário' }));
     await waitFor(() => expect(within(dialogo).getByLabelText('Nome do item')).toHaveValue('Espátula de silicone'));
     expect(within(dialogo).getByRole('radio', { name: 'Utensílio' })).toBeChecked();
     expect(within(dialogo).getByLabelText('Quantidade')).toHaveValue('1');

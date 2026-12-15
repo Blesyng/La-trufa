@@ -1,8 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { CalendarDays, Lock } from 'lucide-react';
 import { BotaoPilula, CampoPilula, CartaoMarca, TituloMarca } from '../../componentes/marca';
+import { AssistenteIA } from '../ia/AssistenteIA';
+import type { SugestaoEncomendaIA } from '../ia/api';
 import {
   atualizarPedido,
+  buscarCliente,
+  criarCliente,
   criarPedido,
   erroDaApi,
   listarProdutosVenda,
@@ -92,6 +96,39 @@ const FormEncomenda: React.FC<FormEncomendaProps> = ({ pedido, podeDesconto, onS
   const descontoCentavos = textoParaCentavos(desconto) ?? 0;
   const total = Math.max(0, subtotal - descontoCentavos);
 
+  const aplicarSugestaoIA = async (sug: SugestaoEncomendaIA) => {
+    setErro('');
+    try {
+      if (sug.customer_id != null) {
+        setCliente(await buscarCliente(sug.customer_id));
+      } else if (sug.cliente_nome && sug.cliente_nome.trim().length >= 2) {
+        setCliente(
+          await criarCliente({
+            nome: sug.cliente_nome.trim(),
+            ...(sug.cliente_telefone?.trim() ? { telefone: sug.cliente_telefone.trim() } : {}),
+          }),
+        );
+      }
+    } catch (e) {
+      setErro(erroDaApi(e, 'Não consegui preencher o cliente. Escolha o cliente na mão.'));
+    }
+    const novas: Quantidades = {};
+    for (const item of sug.itens) {
+      if (item.product_id == null || !produtos.some((p) => p.id === item.product_id)) continue;
+      const qtd = Math.round(item.quantidade);
+      if (qtd > 0) novas[item.product_id] = (novas[item.product_id] ?? 0) + qtd;
+    }
+    setQuantidades(novas);
+    if (sug.entrega_data && /^\d{4}-\d{2}-\d{2}$/.test(sug.entrega_data)) setData(sug.entrega_data);
+    if (sug.tipo_entrega) setEntrega(sug.tipo_entrega);
+    const extras = [
+      sug.entrega_hora ? `Horário: ${sug.entrega_hora}` : '',
+      sug.tipo_entrega === 'entrega' && sug.endereco ? `Endereço: ${sug.endereco}` : '',
+      sug.observacoes ?? '',
+    ].filter(Boolean);
+    if (extras.length > 0) setObservacoes(extras.join('\n'));
+  };
+
   const salvar = async (evento: React.FormEvent) => {
     evento.preventDefault();
     setErro('');
@@ -176,6 +213,7 @@ const FormEncomenda: React.FC<FormEncomendaProps> = ({ pedido, podeDesconto, onS
         </CartaoMarca>
       ) : (
         <>
+          <AssistenteIA tipo="encomenda" rotuloBotao="Preencher a encomenda com IA" aoAplicar={(sug) => void aplicarSugestaoIA(sug)} />
           <section aria-labelledby="enc-t-cliente" className="space-y-2">
             <h2 id="enc-t-cliente" className="px-1 text-sm font-bold text-text-main">Cliente</h2>
             <ClientePicker selecionado={cliente} onChange={setCliente} />

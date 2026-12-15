@@ -173,6 +173,7 @@ describe('Receitas: editor', () => {
       target: { value: 'Dindin de Ninho com Nutella rende 15 un, 40 min' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Preencher campos' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Preencher o formulário' }));
 
     await waitFor(() => expect(screen.getByLabelText('Nome da receita')).toHaveValue('Dindin de Ninho com Nutella'));
     expect(screen.getByLabelText('Categoria')).toHaveValue('Dindins — Especiais');

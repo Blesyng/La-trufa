@@ -26,7 +26,7 @@ const dona = () => cookieDe(ids.donaA);
 const MARCO = '/api/relatorios/canais?de=2026-03-01&ate=2026-03-31';
 
 let numero = 0;
-async function pedido(org, { canal, status = 'entregue', quando, itens, pagamentos = [], produto = {} }) {
+async function pedido(org, { canal, status = 'entregue', quando, itens, pagamentos = [], produto = {}, entrega = canal === 'whatsapp' }) {
   const { pool } = banco;
   const total = itens.reduce((s, i) => s + i.qtd * i.preco, 0);
   const custo = itens.reduce((s, i) => s + i.custo * i.qtd, 0);
@@ -35,8 +35,8 @@ async function pedido(org, { canal, status = 'entregue', quando, itens, pagament
   const { rows } = await pool.query(
     `INSERT INTO orders (organization_id, numero, canal, status, tipo_entrega, subtotal_centavos, total_centavos,
                          pago_centavos, custo_total_centavos, created_at)
-     VALUES ($1, $2, $3, $4, 'retirada', $5, $5, $6, $7, $8) RETURNING id`,
-    [org, numero, canal, status, total, pago, custo, quando]
+     VALUES ($1, $2, $3, $4, $9, $5, $5, $6, $7, $8) RETURNING id`,
+    [org, numero, canal, status, total, pago, custo, quando, entrega ? 'entrega' : 'retirada']
   );
   const id = rows[0].id;
   for (const i of itens) {
@@ -256,6 +256,21 @@ describe('relatórios, financeiro (gastos) e backup', () => {
       assert.equal(w.entrega_propria_centavos, 500);
       assert.equal(w.lucro_liquido_centavos, -37);
       assert.equal(r.json.canais.outros, undefined);
+    });
+
+    it('WhatsApp retirado pelo cliente não paga entrega própria: só o pedido entregue desconta', async () => {
+      const itens = [{ nome: 'Ninho', qtd: 1, preco: 600, custo: 137 }];
+      const criados = [];
+      for (const entrega of [true, false, false]) {
+        criados.push(await pedido(ids.orgA, { canal: 'whatsapp', quando: '2027-01-10T12:00:00-03:00', itens, entrega }));
+      }
+      const r = await chamar(base, 'GET', '/api/relatorios/canais?de=2027-01-01&ate=2027-01-31', { cookies: dona() });
+      // Some da base para não mudar as contagens dos outros testes.
+      await banco.pool.query('DELETE FROM orders WHERE id = ANY($1::bigint[])', [criados]);
+      const w = r.json.canais.whatsapp;
+      assert.equal(w.pedidos, 3);
+      assert.equal(w.entrega_propria_centavos, 500);
+      assert.equal(w.lucro_liquido_centavos, 1800 - 411 - 500);
     });
 
     it('veredito compara a 99Food com WhatsApp + Balcão juntos', async () => {

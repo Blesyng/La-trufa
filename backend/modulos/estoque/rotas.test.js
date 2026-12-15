@@ -311,6 +311,9 @@ describe('estoque: /api/estoque', () => {
       const r = await configurar(cookieDe(ids.donaA), { permite_negativo: true });
       assert.equal(r.status, 200);
       assert.deepEqual(r.json, { permite_negativo: true });
+      const lida = await chamar(base, 'GET', '/api/estoque/configuracao', { cookies: cookieDe(ids.gerenteA) });
+      assert.deepEqual(lida.json, { permite_negativo: true });
+      assert.equal((await chamar(base, 'GET', '/api/estoque/configuracao', { cookies: cookieDe(ids.atendenteA) })).status, 403);
     });
 
     it('com saldo negativo ligado, a perda acima do saldo passa (201) e o saldo fica negativo', async () => {

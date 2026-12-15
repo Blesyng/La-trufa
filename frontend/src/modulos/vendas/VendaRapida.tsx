@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useMemo, useState } from 'react';
+import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Gift, Hash, MessageCircle, PenLine, Plus, Printer, RotateCcw, Tag } from 'lucide-react';
 import { BotaoPilula, BrilhoDourado, CaixasCodigo, CampoPilula, CartaoMarca, Coracao, TituloMarca } from '../../componentes/marca';
@@ -13,7 +13,9 @@ import {
   ErroComprador,
   erroDaApi,
   listarProdutosVenda,
+  novaChaveVenda,
   registrarVendaRapida,
+  statusHttp,
   type Cliente,
   type ResultadoVenda,
 } from './api';
@@ -52,6 +54,7 @@ const VendaRapida: React.FC = () => {
   const [canal, setCanal] = useState<Canal>('whatsapp');
   const [forma, setForma] = useState<FormaPagamento>('pix');
   const [pedido99, setPedido99] = useState('');
+  const [entregue, setEntregue] = useState(false);
   const [nomeComprador, setNomeComprador] = useState('');
   const [comprador, setComprador] = useState<Cliente | null>(null);
   const [porUnidade, setPorUnidade] = useState(false);
@@ -59,6 +62,8 @@ const VendaRapida: React.FC = () => {
   const [precoAberto, setPrecoAberto] = useState(false);
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState('');
+  const [faltouInsumo, setFaltouInsumo] = useState(false);
+  const tentativa = useRef({ conteudo: '', chave: '' });
   const [resultado, setResultado] = useState<ResultadoVenda | null>(null);
 
   useEffect(() => {
@@ -124,6 +129,7 @@ const VendaRapida: React.FC = () => {
 
   const registrar = async () => {
     setErro('');
+    setFaltouInsumo(false);
     for (const p of escolhidos) {
       const mensagem = erroDoPrecoDigitado(precos[p.id], p.nome);
       if (mensagem) {
@@ -158,17 +164,23 @@ const VendaRapida: React.FC = () => {
           ? item
           : { ...item, preco_praticado: centavosParaTexto(preco) };
       });
-      const feito = await registrarVendaRapida({
+      const venda = {
         canal,
         forma,
         itens,
-        totalCentavos: total,
+        entregue: canal === 'whatsapp' && entregue,
         codigoExterno: canal === '99food' ? pedido99 : undefined,
         comprador: quem,
         etiquetas: codigos,
-      });
+      };
+      // Tentar de novo a mesma venda (a internet caiu no meio) usa a mesma chave: não registra duas vezes.
+      const conteudo = JSON.stringify(venda);
+      if (tentativa.current.conteudo !== conteudo) tentativa.current = { conteudo, chave: novaChaveVenda() };
+      const feito = await registrarVendaRapida({ ...venda, chave: tentativa.current.chave });
+      tentativa.current = { conteudo: '', chave: '' };
       setResultado(feito);
     } catch (e) {
+      setFaltouInsumo(statusHttp(e) === 409);
       setErro(e instanceof ErroComprador ? e.message : erroDaApi(e, 'Não foi possível registrar a venda. Tente de novo.'));
     } finally {
       setSalvando(false);
@@ -180,6 +192,7 @@ const VendaRapida: React.FC = () => {
     setQuantidades({});
     setPrecos({});
     setPedido99('');
+    setEntregue(false);
     setNomeComprador('');
     setComprador(null);
     setEtiquetas('');
@@ -190,7 +203,7 @@ const VendaRapida: React.FC = () => {
   if (resultado) return <SucessoVenda resultado={resultado} onNova={novaVenda} />;
 
   return (
-    <div className="space-y-5 pb-24">
+    <div className="space-y-5 pb-44 lg:pb-24">
       <header className="space-y-1">
         <TituloMarca>Vender</TituloMarca>
         <p className="text-sm text-text-muted">Toque nos sabores, escolha o canal e registre.</p>
@@ -302,6 +315,15 @@ const VendaRapida: React.FC = () => {
         <Pilulas rotulo="Forma de pagamento" opcoes={OPCOES_FORMA} valor={forma} onChange={setForma} />
       </section>
 
+      {canal === 'whatsapp' && (
+        <label className="flex min-h-12 items-center gap-3 px-1 text-sm font-bold text-text-main">
+          <input type="checkbox" checked={entregue} onChange={(e) => setEntregue(e.target.checked)} className="h-5 w-5 accent-vinho" />
+          <span>
+            Levei até o cliente <span className="font-normal text-text-muted">(desconta o custo da entrega no lucro)</span>
+          </span>
+        </label>
+      )}
+
       {canal === '99food' && (
         <CampoPilula
           id="pedido-99"
@@ -325,7 +347,18 @@ const VendaRapida: React.FC = () => {
         )}
       </section>
 
-      {erro && <p role="alert" className="text-sm font-semibold text-danger">{erro}</p>}
+      {erro && (
+        <div role="alert" className="space-y-1 text-sm font-semibold text-danger">
+          <p>{erro}</p>
+          {faltouInsumo && (
+            <p className="text-text-main">
+              A venda não foi registrada. Se já está pronto, lance em{' '}
+              <Link to="/freezer" className="font-bold text-vinho underline underline-offset-4">Freezer</Link>, ou{' '}
+              <Link to="/despensa" className="font-bold text-vinho underline underline-offset-4">acerte a Despensa</Link>.
+            </p>
+          )}
+        </div>
+      )}
 
       {unidades > 0 && (
         <div

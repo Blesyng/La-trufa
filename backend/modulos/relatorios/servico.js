@@ -17,7 +17,7 @@ const FUSO = 'America/Sao_Paulo';
 const DIA_LOCAL = `(COALESCE(o.entrega_em, o.created_at) AT TIME ZONE '${FUSO}')::date`;
 
 const SQL_PEDIDOS = `
-  SELECT o.id, o.canal, o.total_centavos, o.custo_total_centavos, ${DIA_LOCAL}::text AS dia,
+  SELECT o.id, o.canal, o.tipo_entrega, o.total_centavos, o.custo_total_centavos, ${DIA_LOCAL}::text AS dia,
          COALESCE((SELECT SUM(CASE WHEN p.tipo = 'reembolso' THEN -p.valor_centavos ELSE p.valor_centavos END)
                      FROM payments p
                     WHERE p.organization_id = o.organization_id AND p.order_id = o.id AND p.forma = 'cartao'), 0) AS cartao_centavos
@@ -41,7 +41,7 @@ const SQL_ITENS = `
 async function carregarPedidos(q, organizationId, de, ate) {
   const { rows } = await q.query(SQL_PEDIDOS, [organizationId, de, ate]);
   const pedidos = rows.map((l) => ({
-    id: Number(l.id), canal: l.canal, dia: l.dia,
+    id: Number(l.id), canal: l.canal, tipo_entrega: l.tipo_entrega, dia: l.dia,
     total_centavos: Number(l.total_centavos), custo_total_centavos: Number(l.custo_total_centavos),
     cartao_centavos: Number(l.cartao_centavos), minutos_trabalho: 0, itens: [],
   }));

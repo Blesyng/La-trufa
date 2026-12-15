@@ -130,4 +130,111 @@ describe('pedidos: venda rápida (preço praticado, nº externo, sequência)', (
     assert.equal(final.json.saldo_centavos, 0);
     assert.equal(final.json.pagamentos[0].forma, 'pix');
   });
+
+  describe('preço da 99Food vem do cadastro', () => {
+    const PRECO_99 = { nome: 'Ninho 99', custo_manual: '2,00', preco: '6,00', preco_99food: '8,50' };
+    let produto99;
+    before(async () => {
+      const r = await chamar(base, 'POST', '/api/produtos', { cookies: cookies(), corpo: PRECO_99 });
+      assert.equal(r.status, 201, r.texto);
+      produto99 = r.json.id;
+    });
+
+    it('sem preço praticado: 99food cobra o preço da 99; WhatsApp, o da tabela; sabor sem preço da 99 fica na tabela', async () => {
+      for (const [canal, id, esperado] of [['99food', produto99, 850], ['whatsapp', produto99, 600], ['99food', ids.produto, 600]]) {
+        const r = await criar(venda([{ product_id: id, quantidade: 1 }], { canal }));
+        assert.equal(r.status, 201, r.texto);
+        assert.equal(r.json.total_centavos, esperado, `${canal} ${id}`);
+      }
+    });
+  });
+
+  describe('POST /api/pedidos/venda-rapida (tudo ou nada)', () => {
+    let n = 0;
+    const rapida = (itens, extra = {}, quem = cookies()) => {
+      n += 1;
+      return chamar(base, 'POST', '/api/pedidos/venda-rapida', {
+        cookies: quem, corpo: venda(itens, { forma: 'pix', chave_idempotencia: `teste-rapida-${n}`, ...extra }),
+      });
+    };
+    const contar = async () => {
+      const { rows } = await banco.pool.query(
+        `SELECT (SELECT count(*) FROM orders WHERE organization_id = $1)::int AS pedidos,
+                (SELECT count(*) FROM payments WHERE organization_id = $1)::int AS pagamentos,
+                (SELECT count(*) FROM stock_movements WHERE organization_id = $1)::int AS movimentos`, [ids.org]);
+      return rows[0];
+    };
+    let semEstoque;
+
+    before(async () => {
+      const post = async (caminho, corpo) => {
+        const r = await chamar(base, 'POST', caminho, { cookies: cookies(), corpo });
+        assert.equal(r.status, 201, r.texto);
+        return r.json.id;
+      };
+      const leite = await post('/api/insumos', { nome: 'Leite rápido', embalagem: { quantidade: '1', unidade: 'kg' }, preco: '10,00' });
+      const receita = await post('/api/receitas', {
+        nome: 'Dindin rápido', rendimento_unidades: '10', horas: 1, minutos: 0, markup_percentual: '0',
+        itens: [{ ingrediente_id: leite, quantidade: '100', unidade: 'g' }],
+      });
+      semEstoque = await post('/api/produtos', { nome: 'Sem estoque', receita_id: receita, preco: '6,00' });
+    });
+
+    it('registra pago e entregue de uma vez, com entrega sem endereço', async () => {
+      const r = await rapida([{ product_id: ids.produto, quantidade: 2 }], { tipo_entrega: 'entrega' });
+      assert.equal(r.status, 201, r.texto);
+      const { pedido } = r.json;
+      assert.equal(pedido.status, 'entregue');
+      assert.equal(pedido.tipo_entrega, 'entrega');
+      assert.equal(pedido.total_centavos, 1200);
+      assert.equal(pedido.saldo_centavos, 0);
+      assert.equal(pedido.pagamentos[0].forma, 'pix');
+    });
+
+    it('falta de insumo: 409 com o nome e nada gravado; com saldo negativo permitido, passa', async () => {
+      const antes = await contar();
+      const r = await rapida([{ product_id: semEstoque, quantidade: 1 }]);
+      assert.equal(r.status, 409, r.texto);
+      assert.match(r.json.error, /Leite rápido/);
+      assert.deepEqual(await contar(), antes);
+      const ligar = (permite_negativo) => chamar(base, 'PUT', '/api/estoque/configuracao', { cookies: cookies(), corpo: { permite_negativo } });
+      assert.equal((await ligar(true)).status, 200);
+      const ok = await rapida([{ product_id: semEstoque, quantidade: 1 }]);
+      assert.equal(ok.status, 201, ok.texto);
+      assert.equal(ok.json.pedido.status, 'entregue');
+      await ligar(false);
+    });
+
+    it('mesma chave, em seguida ou ao mesmo tempo, não cria outra venda', async () => {
+      const antes = await contar();
+      const chave = { chave_idempotencia: 'teste-rapida-mesma' };
+      const itens = [{ product_id: ids.produto, quantidade: 1 }];
+      const juntas = await Promise.all([rapida(itens, chave), rapida(itens, chave)]);
+      const depois = await rapida(itens, chave);
+      assert.deepEqual(juntas.map((r) => r.status).sort(), [200, 201]);
+      assert.equal(depois.status, 200);
+      assert.equal(depois.json.repetido, true);
+      assert.equal(new Set([...juntas, depois].map((r) => r.json.pedido.id)).size, 1);
+      assert.equal((await contar()).pedidos, antes.pedidos + 1);
+    });
+
+    it('forma ou chave inválida dá 400; staff vende e não vê o custo', async () => {
+      const itens = [{ product_id: ids.produto, quantidade: 1 }];
+      assert.equal((await rapida(itens, { forma: 'fiado' })).status, 400);
+      assert.equal((await rapida(itens, { chave_idempotencia: 'x' })).status, 400);
+      const r = await rapida(itens, {}, { ladoces_access: emitirAccess({ id: ids.staff }) });
+      assert.equal(r.status, 201, r.texto);
+      assert.equal('custo_total_centavos' in r.json.pedido, false);
+    });
+
+    it('o custo gravado usa a hora e os indiretos de Custos e taxas, igual à ficha do sabor', async () => {
+      const salvar = await chamar(base, 'PUT', '/api/custos/config', {
+        cookies: cookies(), corpo: { valor_hora_centavos: 2000, gas_luz_agua_bp: 1000 },
+      });
+      assert.equal(salvar.status, 200, salvar.texto);
+      const r = await criar(venda([{ product_id: semEstoque, quantidade: 10 }]));
+      // Lote de 10: insumo 100 g x R$ 10/kg = 100; 1 h x R$ 20 = 2000; gás/luz/água 10% de 2100 = 210. Total 2310.
+      assert.equal(r.json.custo_total_centavos, 2310);
+    });
+  });
 });

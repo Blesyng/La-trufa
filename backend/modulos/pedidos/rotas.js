@@ -53,6 +53,20 @@ function criarRotasPedidos({ pool } = {}) {
     }
   });
 
+  // Venda rápida: criar, pagar e entregar numa transação só (falhou, nada fica gravado).
+  router.post('/venda-rapida', TODOS_OS_PAPEIS, async (req, res) => {
+    try {
+      const { organizationId } = escopo(req);
+      const resultado = await servico.registrarVendaRapida(pool, organizationId, req.body, {
+        usuarioId: req.user.id,
+        papel: req.user.papel,
+      });
+      return res.status(resultado.repetido ? 200 : 201).json(resultado);
+    } catch (erro) {
+      return responder(res, erro);
+    }
+  });
+
   router.get('/:id', TODOS_OS_PAPEIS, async (req, res) => {
     const { organizationId } = escopo(req);
     const id = idDoParametro(req.params.id);

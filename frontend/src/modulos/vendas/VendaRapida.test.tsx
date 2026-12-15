@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import VendaRapida from './VendaRapida';
 import { api as clienteHttp } from '../../services/apiClient';
@@ -23,6 +23,9 @@ let rotasPost: Record<string, Rota>;
 
 const erroHttp = (status: number, error: string) => Promise.reject({ response: { status, data: { error } } });
 
+/** Resposta da venda rápida: o pedido já pago e entregue. */
+const venda = (total_centavos: number) => ({ data: { repetido: false, pedido: { id: 77, numero: 12, total_centavos } } });
+
 /** Chamadas POST feitas a uma URL, só os corpos. */
 const corpos = (url: string) => http.post.mock.calls.filter((c) => c[0] === url).map((c) => c[1]);
 
@@ -37,9 +40,7 @@ function definirBluetooth(valor: unknown) {
 beforeEach(() => {
   vi.clearAllMocks();
   rotasPost = {
-    '/pedidos': () => ({ data: { id: 77, numero: 12, total_centavos: 600 } }),
-    '/pedidos/77/pagamentos': () => ({ data: {} }),
-    '/pedidos/77/status': () => ({ data: {} }),
+    '/pedidos/venda-rapida': () => venda(600),
     '/fidelidade/codigos': () => ({ data: { codigos: [{ codigo: 'K7M2', expira_em: '2026-12-15T15:00:00.000Z' }] } }),
   };
   http.get.mockResolvedValue({ data: { items: PRODUTOS, total: 2, page: 1, limit: 100 } });
@@ -101,7 +102,7 @@ describe('venda rápida: grade, estoque e preço editável', () => {
   });
 
   it('permite editar o preço de um sabor, indica alteração, recalcula total, restaura e envia preco_praticado', async () => {
-    rotasPost['/pedidos'] = () => ({ data: { id: 77, numero: 12, total_centavos: 1600 } });
+    rotasPost['/pedidos/venda-rapida'] = () => venda(1600);
     await abrir();
     expect(screen.queryByText('Preço desta venda')).not.toBeInTheDocument();
 
@@ -132,10 +133,12 @@ describe('venda rápida: grade, estoque e preço editável', () => {
     registrarVenda();
     expect(await screen.findByText('Venda registrada!')).toBeInTheDocument();
 
-    expect(corpos('/pedidos')).toEqual([
+    expect(corpos('/pedidos/venda-rapida')).toEqual([
       {
         canal: 'whatsapp',
         tipo_entrega: 'retirada',
+        forma: 'pix',
+        chave_idempotencia: expect.any(String),
         itens: [
           { product_id: 1, quantidade: 2, preco_praticado: '5,00' },
           { product_id: 2, quantidade: 1 },
@@ -170,13 +173,13 @@ describe('venda rápida: grade, estoque e preço editável', () => {
     registrarVenda();
 
     expect(screen.getByText(/Preço inválido em Ninho/)).toBeInTheDocument();
-    expect(corpos('/pedidos')).toEqual([]);
+    expect(corpos('/pedidos/venda-rapida')).toEqual([]);
   });
 });
 
 describe('venda rápida: registrar', () => {
   it('na 99Food só manda preco_praticado quando o preço editado difere do preço do canal', async () => {
-    rotasPost['/pedidos'] = () => ({ data: { id: 78, numero: 13, total_centavos: 800 } });
+    rotasPost['/pedidos/venda-rapida'] = () => venda(800);
     await abrir();
     mais('Ninho');
     fireEvent.click(screen.getByRole('radio', { name: '99Food' }));
@@ -184,7 +187,7 @@ describe('venda rápida: registrar', () => {
     fireEvent.change(screen.getByLabelText(/Preço de Ninho/), { target: { value: '8,00' } });
     registrarVenda();
     expect(await screen.findByText('Venda registrada!')).toBeInTheDocument();
-    expect(corpos('/pedidos')[0]).toMatchObject({ itens: [{ product_id: 1, quantidade: 1, preco_praticado: '8,00' }] });
+    expect(corpos('/pedidos/venda-rapida')[0]).toMatchObject({ itens: [{ product_id: 1, quantidade: 1, preco_praticado: '8,00' }] });
   });
 
   it('recusa preço zero ou acima de R$ 10.000,00 com mensagem clara', async () => {
@@ -197,11 +200,11 @@ describe('venda rápida: registrar', () => {
     fireEvent.change(screen.getByLabelText(/Preço de Ninho/), { target: { value: '10000,01' } });
     registrarVenda();
     expect(screen.getByText(/passa do máximo de R\$ 10\.000,00/)).toBeInTheDocument();
-    expect(corpos('/pedidos')).toEqual([]);
+    expect(corpos('/pedidos/venda-rapida')).toEqual([]);
   });
 
   it('99Food: manda canal, preço praticado e nº do pedido; paga e entrega; mostra o código grande', async () => {
-    rotasPost['/pedidos'] = () => ({ data: { id: 77, numero: 12, total_centavos: 1350 } });
+    rotasPost['/pedidos/venda-rapida'] = () => venda(1350);
     await abrir();
     mais('Ninho');
     mais('Oreo');
@@ -211,10 +214,12 @@ describe('venda rápida: registrar', () => {
     registrarVenda();
 
     expect(await screen.findByText('Venda registrada!')).toBeInTheDocument();
-    expect(corpos('/pedidos')).toEqual([
+    expect(corpos('/pedidos/venda-rapida')).toEqual([
       {
         canal: '99food',
         tipo_entrega: 'retirada',
+        forma: 'dinheiro',
+        chave_idempotencia: expect.any(String),
         codigo_externo: '99-555',
         itens: [
           { product_id: 1, quantidade: 1 },
@@ -222,10 +227,6 @@ describe('venda rápida: registrar', () => {
         ],
       },
     ]);
-    expect(corpos('/pedidos/77/pagamentos')).toEqual([
-      expect.objectContaining({ tipo: 'saldo', forma: 'dinheiro', valor: '13,50' }),
-    ]);
-    expect(corpos('/pedidos/77/status')).toEqual([{ para: 'em_producao' }, { para: 'pronto' }, { para: 'entregue' }]);
     expect(corpos('/fidelidade/codigos')).toEqual([{ pedido_id: 77 }]);
     expect(screen.getByRole('img', { name: /K 7 M 2/ })).toBeInTheDocument();
     expect(screen.getByText('Escreva no dindin')).toBeInTheDocument();
@@ -241,8 +242,8 @@ describe('venda rápida: registrar', () => {
     mais('Ninho');
     registrarVenda();
     await screen.findByText('Venda registrada!');
-    expect(corpos('/pedidos')).toEqual([
-      { canal: 'whatsapp', tipo_entrega: 'retirada', itens: [{ product_id: 1, quantidade: 1 }] },
+    expect(corpos('/pedidos/venda-rapida')).toEqual([
+      { canal: 'whatsapp', tipo_entrega: 'retirada', forma: 'pix', chave_idempotencia: expect.any(String), itens: [{ product_id: 1, quantidade: 1 }] },
     ]);
   });
 
@@ -272,18 +273,39 @@ describe('venda rápida: registrar', () => {
     expect(screen.getByRole('button', { name: 'Nova venda' })).toBeInTheDocument();
   });
 
-  it('falha ao produzir/entregar depois de criar: venda registrada, aviso do servidor e o código ainda sai', async () => {
-    rotasPost['/pedidos/77/status'] = () => erroHttp(409, 'Estoque insuficiente para produzir: Leite.') as never;
+  it('falta de insumo (409): nada é registrado, a venda continua na tela e mostra o caminho; repetir usa a mesma chave', async () => {
+    rotasPost['/pedidos/venda-rapida'] = () => erroHttp(409, 'Estoque insuficiente para produzir: Leite.') as never;
     await abrir();
     mais('Oreo');
     registrarVenda();
+    const alerta = await screen.findByRole('alert');
+    expect(alerta).toHaveTextContent('Estoque insuficiente para produzir: Leite.');
+    expect(alerta).toHaveTextContent('A venda não foi registrada.');
+    expect(within(alerta).getByRole('link', { name: 'Freezer' })).toHaveAttribute('href', '/freezer');
+    expect(corpos('/fidelidade/codigos')).toEqual([]);
+
+    rotasPost['/pedidos/venda-rapida'] = () => venda(600);
+    registrarVenda();
     expect(await screen.findByText('Venda registrada!')).toBeInTheDocument();
-    expect(screen.getByRole('alert')).toHaveTextContent('Estoque insuficiente para produzir: Leite.');
-    expect(screen.getByRole('img', { name: /K 7 M 2/ })).toBeInTheDocument();
+    const chaves = corpos('/pedidos/venda-rapida').map((c) => (c as { chave_idempotencia: string }).chave_idempotencia);
+    expect(chaves).toHaveLength(2);
+    expect(chaves[0]).toBe(chaves[1]);
+  });
+
+  it('"Levei até o cliente" só aparece no WhatsApp e manda tipo_entrega entrega', async () => {
+    await abrir();
+    mais('Oreo');
+    fireEvent.click(screen.getByRole('checkbox', { name: /Levei até o cliente/ }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Balcão' }));
+    expect(screen.queryByRole('checkbox', { name: /Levei até o cliente/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('radio', { name: 'WhatsApp' }));
+    registrarVenda();
+    await screen.findByText('Venda registrada!');
+    expect(corpos('/pedidos/venda-rapida')[0]).toMatchObject({ canal: 'whatsapp', tipo_entrega: 'entrega' });
   });
 
   it('erro ao criar o pedido mostra a mensagem e continua na grade', async () => {
-    rotasPost['/pedidos'] = () => erroHttp(400, 'Produto inválido para o pedido.') as never;
+    rotasPost['/pedidos/venda-rapida'] = () => erroHttp(400, 'Produto inválido para o pedido.') as never;
     await abrir();
     mais('Oreo');
     registrarVenda();
@@ -403,8 +425,8 @@ describe('venda rápida: barra fixa, canal Balcão e atalhos', () => {
     expect(screen.queryByPlaceholderText(/Nº do pedido na 99/)).not.toBeInTheDocument();
     registrarVenda();
     await screen.findByText('Venda registrada!');
-    expect(corpos('/pedidos')).toEqual([
-      { canal: 'balcao', tipo_entrega: 'retirada', itens: [{ product_id: 1, quantidade: 1 }] },
+    expect(corpos('/pedidos/venda-rapida')).toEqual([
+      { canal: 'balcao', tipo_entrega: 'retirada', forma: 'pix', chave_idempotencia: expect.any(String), itens: [{ product_id: 1, quantidade: 1 }] },
     ]);
   });
 
@@ -432,7 +454,7 @@ describe('venda rápida: comprador e código por unidade', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Maria Silva/ }));
     registrarVenda();
     expect(await screen.findByText('Venda registrada!')).toBeInTheDocument();
-    expect(corpos('/pedidos')[0]).toMatchObject({ customer_id: 5 });
+    expect(corpos('/pedidos/venda-rapida')[0]).toMatchObject({ customer_id: 5 });
     expect(corpos('/clientes')).toHaveLength(0);
   });
 
@@ -443,7 +465,7 @@ describe('venda rápida: comprador e código por unidade', () => {
     registrarVenda();
     await screen.findByText('Venda registrada!');
     expect(corpos('/clientes')).toEqual([{ nome: 'João' }]);
-    expect(corpos('/pedidos')[0]).toMatchObject({ customer_id: 9 });
+    expect(corpos('/pedidos/venda-rapida')[0]).toMatchObject({ customer_id: 9 });
   });
 
   it('nome repetido pede para escolher e não registra', async () => {
@@ -451,7 +473,7 @@ describe('venda rápida: comprador e código por unidade', () => {
     digitar(COMPRADOR, 'Ana');
     registrarVenda();
     expect(await screen.findByText(/mais de um cliente chamado Ana/)).toBeInTheDocument();
-    expect(corpos('/pedidos')).toHaveLength(0);
+    expect(corpos('/pedidos/venda-rapida')).toHaveLength(0);
   });
 
   it('por unidade: liga as etiquetas digitadas, não pede código da venda e confere a quantidade', async () => {

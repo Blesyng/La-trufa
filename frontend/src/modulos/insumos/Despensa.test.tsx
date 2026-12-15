@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { USUARIO_ATENDENTE } from '../casca/auxiliaresTeste';
 import { chamadasDe, insumo, paginaDe, prepararTela, sessaoLogada, ultimaChamadaDe } from './auxiliaresTeste';
 import { rotas } from './rotas';
@@ -331,6 +331,27 @@ describe('Freezer (/freezer)', () => {
       validade_dias: 45,
       baixar_insumos: true,
     });
+  });
+
+  it('a dona liga "vender mesmo faltando insumo"; a atendente não vê a opção', async () => {
+    const roteiro = {
+      'GET /insumos': paginaDe([]),
+      'GET /estoque/produtos': { status: 200, corpo: { items: [DINDIN_NINHO], total: 1 } },
+      'GET /estoque/configuracao': { status: 200, corpo: { permite_negativo: false } },
+      'PUT /estoque/configuracao': { status: 200, corpo: { permite_negativo: true } },
+    };
+    const registro = prepararTela({ ...sessaoLogada(), ...roteiro }, false, '/freezer');
+    const opcao = await screen.findByRole('checkbox', { name: 'Vender mesmo faltando insumo na Despensa' });
+    expect(opcao).not.toBeChecked();
+    fireEvent.click(opcao);
+    await waitFor(() => expect(opcao).toBeChecked());
+    expect(ultimaChamadaDe(registro, 'PUT', '/estoque/configuracao')?.corpo).toEqual({ permite_negativo: true });
+    cleanup();
+
+    const daAtendente = prepararTela({ ...sessaoLogada(USUARIO_ATENDENTE), ...roteiro }, false, '/freezer');
+    await screen.findByRole('article', { name: 'Dindin Ninho com Nutella' });
+    expect(screen.queryByRole('checkbox', { name: /faltando insumo/ })).not.toBeInTheDocument();
+    expect(ultimaChamadaDe(daAtendente, 'GET', '/estoque/configuracao')).toBeUndefined();
   });
 
   it('registra perda e exige motivo para ajuste no freezer', async () => {

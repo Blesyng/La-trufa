@@ -7,7 +7,7 @@
  *  - POST /movimentos: owner e manager, e só os tipos manuais (entrada, perda, ajuste).
  *  - POST /produtos/movimentos: qualquer papel lança PRODUÇÃO (entrada); perda e ajuste só owner e manager.
  *  - PATCH /produtos/:id/minimo: owner e manager.
- *  - PUT /configuracao: só owner.
+ *  - GET /configuracao: owner e manager. PUT /configuracao: só owner.
  *
  * Nenhuma rota aceita delta, origem, estorno ou criado_por do cliente: esses campos são
  * recusados. Insumo de outra loja responde 404, igual a inexistente.
@@ -161,6 +161,11 @@ function criarRotasEstoque({ pool } = {}) {
     } catch (erro) {
       return responder(res, erro);
     }
+  });
+
+  router.get('/configuracao', somenteGestao, async (req, res) => {
+    const { organizationId } = escopo(req);
+    return res.status(200).json({ permite_negativo: await servico.permiteNegativo(pool, organizationId) });
   });
 
   router.put('/configuracao', somenteOwner, async (req, res) => {

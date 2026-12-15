@@ -112,6 +112,7 @@ const ORIGEM_PEDIDO = 'pedido';
 const CAMPOS_CUSTO_PEDIDO = Object.freeze(['custo_total_centavos', 'lucro_centavos', 'custo_conhecido']);
 const CAMPOS_CUSTO_ITEM = Object.freeze(['custo_unitario_centavos', 'custo_total_centavos', 'custo_conhecido']);
 const CAMPOS_CUSTO_OPCAO = Object.freeze(['custo_adicional_centavos']);
+const MSG_VENDA_SEM_VALOR = 'O total da venda precisa ser maior que zero.';
 // Transições permitidas. Cancelar não está aqui: tem rota própria. Final = sem saída.
 const TRANSICOES = Object.freeze({
   recebido: Object.freeze(['sinal_pago', 'em_producao']),
@@ -379,8 +380,8 @@ async function registrarAtividade(cliente, { organizationId, usuarioId, acao, de
 // ---------------------------------------------------------------------------
 
 /** Cliente e endereço: mesma loja, cliente não anonimizado, endereço do próprio cliente. */
-async function validarCliente(q, organizationId, { clienteId, enderecoId, tipoEntrega }) {
-  if (tipoEntrega === 'entrega' && (clienteId === null || enderecoId === null)) {
+async function validarCliente(q, organizationId, { clienteId, enderecoId, tipoEntrega }, { exigeEndereco = true } = {}) {
+  if (exigeEndereco && tipoEntrega === 'entrega' && (clienteId === null || enderecoId === null)) {
     throw regraDeNegocio(MSG_ENTREGA_SEM_CLIENTE);
   }
   if (tipoEntrega === 'retirada' && enderecoId !== null) throw regraDeNegocio(MSG_ENDERECO_NA_RETIRADA);
@@ -406,7 +407,7 @@ async function validarCliente(q, organizationId, { clienteId, enderecoId, tipoEn
 /** Produtos pedidos: precisam existir, ser desta loja e estar ativos. Mesma mensagem para todos os casos. */
 async function carregarProdutos(q, organizationId, ids) {
   const { rows } = await q.query(
-    `SELECT id, nome, preco_centavos, receita_id, custo_manual_centavos, tipo_venda, antecedencia_horas, ativo
+    `SELECT id, nome, preco_centavos, preco_99food_centavos, receita_id, custo_manual_centavos, tipo_venda, antecedencia_horas, ativo
        FROM products
       WHERE organization_id = $1 AND id = ANY($2::bigint[])`,
     [organizationId, [...new Set(ids)]]
@@ -417,6 +418,12 @@ async function carregarProdutos(q, organizationId, ids) {
     if (!produto || !produto.ativo) throw regraDeNegocio(MSG_PRODUTO);
   }
   return mapa;
+}
+
+/** Preço de cadastro do produto no canal: a 99Food usa o preço próprio quando existe; o resto, o preço da tabela. */
+function precoDoCanal(produto, canal) {
+  const preco99 = Number(produto.preco_99food_centavos ?? 0);
+  return canal === '99food' && preco99 > 0 ? preco99 : Number(produto.preco_centavos);
 }
 
 /** Opções pedidas: precisam ser desta loja e pertencer à receita do produto do item. */
@@ -470,6 +477,7 @@ async function custoDosProdutos(q, organizationId, produtos) {
       } else {
         const calculo = custo.calcularCustoReceita(receita, ctx.itens.get(Number(produto.receita_id)) ?? [], {
           mensagemErro: MSG_CALCULO,
+          config: ctx.config,
         });
         cus.set(id, calculo.cuExato);
       }
@@ -480,6 +488,11 @@ async function custoDosProdutos(q, organizationId, produtos) {
     }
   }
   return cus;
+}
+
+/** Centavos inteiros como texto em reais ('1350' vira '13.50'), o formato que o pagamento aceita. */
+function formatarCentavos(centavos) {
+  return `${Math.trunc(centavos / 100)}.${String(centavos % 100).padStart(2, '0')}`;
 }
 
 /** Próximo número da loja. O UPSERT trava a linha do contador até o fim da transação. */
@@ -616,11 +629,11 @@ async function montarPedido(q, organizationId, id) {
 // ---------------------------------------------------------------------------
 
 /**
- * Cria o pedido numa ÚNICA transação: valida, calcula tudo no servidor, reserva o número da loja,
- * grava pedido, itens, opções e a primeira linha do histórico. Qualquer falha desfaz tudo.
+ * Cria o pedido dentro da transação de quem chama (criarPedido ou registrarVendaRapida): valida,
+ * calcula tudo no servidor, reserva o número da loja, grava pedido, itens, opções e a primeira linha do histórico. Qualquer falha desfaz tudo.
  * `agora` existe para os testes de prazo; em produção é o relógio do servidor.
  */
-async function criarPedido(pool, organizationId, corpo, { usuarioId = null, papel, agora = new Date() } = {}) {
+async function criarPedidoNaTransacao(cliente, organizationId, corpo, { usuarioId = null, papel, agora = new Date(), exigeEndereco = true } = {}) {
   const obj = objetoSimples(corpo);
   if (!obj) throw regraDeNegocio(MSG_DADOS);
   recusarCamposDesconhecidos(obj, CAMPOS_PEDIDO);
@@ -644,100 +657,103 @@ async function criarPedido(pool, organizationId, corpo, { usuarioId = null, pape
     throw regraDeNegocio(MSG_PRECO_PRATICADO);
   }
 
-  return emTransacao(pool, async (cliente) => {
-    await validarCliente(cliente, organizationId, entrada);
+  await validarCliente(cliente, organizationId, entrada, { exigeEndereco });
 
-    const produtos = await carregarProdutos(cliente, organizationId, entrada.itens.map((i) => i.productId));
-    const mapaOpcoes = await carregarOpcoes(cliente, organizationId, entrada.itens);
-    const cus = await custoDosProdutos(cliente, organizationId, produtos);
+  const produtos = await carregarProdutos(cliente, organizationId, entrada.itens.map((i) => i.productId));
+  const mapaOpcoes = await carregarOpcoes(cliente, organizationId, entrada.itens);
+  const cus = await custoDosProdutos(cliente, organizationId, produtos);
 
-    const linhas = entrada.itens.map((item) => {
-      const produto = produtos.get(item.productId);
-      const opcoes = opcoesDoItem(item, produto, mapaOpcoes);
-      const valores = calcularLinha({
-        precoProduto: item.precoPraticado ?? Number(produto.preco_centavos),
-        opcoes,
-        quantidade: item.quantidade,
-        cu: cus.get(item.productId),
-      });
-      return { item, produto, opcoes, ...valores };
+  const linhas = entrada.itens.map((item) => {
+    const produto = produtos.get(item.productId);
+    const opcoes = opcoesDoItem(item, produto, mapaOpcoes);
+    const valores = calcularLinha({
+      precoProduto: item.precoPraticado ?? precoDoCanal(produto, entrada.canal),
+      opcoes,
+      quantidade: item.quantidade,
+      cu: cus.get(item.productId),
     });
+    return { item, produto, opcoes, ...valores };
+  });
 
-    const subtotal = linhas.reduce((s, l) => s + l.total, 0);
-    const custoTotal = linhas.reduce((s, l) => s + l.custoTotal, 0);
-    exigirDescontoAteSubtotal(entrada.desconto, subtotal);
-    const total = subtotal - entrada.desconto;
-    const exigido = sinalExigido(total, entrada.sinal);
-    exigirPrazo(linhas.map((l) => ({
-      tipo_venda: l.produto.tipo_venda,
-      antecedencia_horas: l.produto.antecedencia_horas,
-    })), entrada.entregaEm, agora);
+  const subtotal = linhas.reduce((s, l) => s + l.total, 0);
+  const custoTotal = linhas.reduce((s, l) => s + l.custoTotal, 0);
+  exigirDescontoAteSubtotal(entrada.desconto, subtotal);
+  const total = subtotal - entrada.desconto;
+  const exigido = sinalExigido(total, entrada.sinal);
+  exigirPrazo(linhas.map((l) => ({
+    tipo_venda: l.produto.tipo_venda,
+    antecedencia_horas: l.produto.antecedencia_horas,
+  })), entrada.entregaEm, agora);
 
-    const numero = await proximoNumero(cliente, organizationId);
-    const { rows } = await cliente.query(
-      `INSERT INTO orders
-         (organization_id, numero, customer_id, customer_address_id, canal, status, tipo_entrega,
-          entrega_em, observacoes, subtotal_centavos, desconto_centavos, total_centavos,
-          sinal_percentual, sinal_exigido_centavos, pago_centavos, custo_total_centavos, criado_por,
-          codigo_externo)
-       VALUES ($1, $2, $3, $4, $5, 'recebido', $6, $7, $8, $9, $10, $11, $12, $13, 0, $14, $15, $16)
+  const numero = await proximoNumero(cliente, organizationId);
+  const { rows } = await cliente.query(
+    `INSERT INTO orders
+       (organization_id, numero, customer_id, customer_address_id, canal, status, tipo_entrega,
+        entrega_em, observacoes, subtotal_centavos, desconto_centavos, total_centavos,
+        sinal_percentual, sinal_exigido_centavos, pago_centavos, custo_total_centavos, criado_por,
+        codigo_externo)
+     VALUES ($1, $2, $3, $4, $5, 'recebido', $6, $7, $8, $9, $10, $11, $12, $13, 0, $14, $15, $16)
+     RETURNING id`,
+    [
+      organizationId, numero, entrada.clienteId, entrada.enderecoId, entrada.canal, entrada.tipoEntrega,
+      entrada.entregaEm, entrada.observacoes, subtotal, entrada.desconto, total, entrada.sinal,
+      exigido, custoTotal, usuarioId, entrada.codigoExterno,
+    ]
+  );
+  const pedidoId = Number(rows[0].id);
+
+  for (const l of linhas) {
+    const { rows: itemRows } = await cliente.query(
+      `INSERT INTO order_items
+         (organization_id, order_id, product_id, nome_produto, quantidade, preco_unitario_centavos,
+          custo_unitario_centavos, custo_total_centavos, total_centavos, custo_conhecido,
+          tipo_venda, antecedencia_horas)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
        RETURNING id`,
       [
-        organizationId, numero, entrada.clienteId, entrada.enderecoId, entrada.canal, entrada.tipoEntrega,
-        entrada.entregaEm, entrada.observacoes, subtotal, entrada.desconto, total, entrada.sinal,
-        exigido, custoTotal, usuarioId, entrada.codigoExterno,
+        organizationId, pedidoId, l.item.productId, l.produto.nome, l.item.quantidade, l.precoUnitario,
+        l.custoUnitario, l.custoTotal, l.total, l.custoConhecido,
+        l.produto.tipo_venda, Number(l.produto.antecedencia_horas),
       ]
     );
-    const pedidoId = Number(rows[0].id);
-
-    for (const l of linhas) {
-      const { rows: itemRows } = await cliente.query(
-        `INSERT INTO order_items
-           (organization_id, order_id, product_id, nome_produto, quantidade, preco_unitario_centavos,
-            custo_unitario_centavos, custo_total_centavos, total_centavos, custo_conhecido,
-            tipo_venda, antecedencia_horas)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-         RETURNING id`,
-        [
-          organizationId, pedidoId, l.item.productId, l.produto.nome, l.item.quantidade, l.precoUnitario,
-          l.custoUnitario, l.custoTotal, l.total, l.custoConhecido,
-          l.produto.tipo_venda, Number(l.produto.antecedencia_horas),
-        ]
+    const itemId = Number(itemRows[0].id);
+    for (const o of l.opcoes) {
+      await cliente.query(
+        `INSERT INTO order_item_options
+           (organization_id, order_item_id, grupo, nome, preco_adicional_centavos, custo_adicional_centavos)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [organizationId, itemId, o.grupo, o.nome, o.preco_adicional_centavos, o.custo_adicional_centavos]
       );
-      const itemId = Number(itemRows[0].id);
-      for (const o of l.opcoes) {
-        await cliente.query(
-          `INSERT INTO order_item_options
-             (organization_id, order_item_id, grupo, nome, preco_adicional_centavos, custo_adicional_centavos)
-           VALUES ($1, $2, $3, $4, $5, $6)`,
-          [organizationId, itemId, o.grupo, o.nome, o.preco_adicional_centavos, o.custo_adicional_centavos]
-        );
-      }
     }
+  }
 
-    await cliente.query(
-      `INSERT INTO order_status_history (organization_id, order_id, de, para, por, motivo)
-       VALUES ($1, $2, NULL, 'recebido', $3, NULL)`,
-      [organizationId, pedidoId, usuarioId]
-    );
-    await registrarAtividade(cliente, {
-      organizationId,
-      usuarioId,
-      acao: 'pedido_criado',
-      detalhes: {
-        pedido_id: pedidoId, numero, total_centavos: total,
-        ...(linhas.some((l) => l.item.precoPraticado !== null) ? {
-          precos_praticados: linhas.filter((l) => l.item.precoPraticado !== null).map((l) => ({
-            product_id: l.item.productId,
-            preco_cadastro_centavos: Number(l.produto.preco_centavos),
-            preco_praticado_centavos: l.item.precoPraticado,
-            diferenca_centavos: l.item.precoPraticado - Number(l.produto.preco_centavos),
-          })),
-        } : {}),
-      },
-    });
-    return montarVisivel(cliente, organizationId, pedidoId, papel);
+  await cliente.query(
+    `INSERT INTO order_status_history (organization_id, order_id, de, para, por, motivo)
+     VALUES ($1, $2, NULL, 'recebido', $3, NULL)`,
+    [organizationId, pedidoId, usuarioId]
+  );
+  await registrarAtividade(cliente, {
+    organizationId,
+    usuarioId,
+    acao: 'pedido_criado',
+    detalhes: {
+      pedido_id: pedidoId, numero, total_centavos: total,
+      ...(linhas.some((l) => l.item.precoPraticado !== null) ? {
+        precos_praticados: linhas.filter((l) => l.item.precoPraticado !== null).map((l) => ({
+          product_id: l.item.productId,
+          preco_cadastro_centavos: precoDoCanal(l.produto, entrada.canal),
+          preco_praticado_centavos: l.item.precoPraticado,
+          diferenca_centavos: l.item.precoPraticado - precoDoCanal(l.produto, entrada.canal),
+        })),
+      } : {}),
+    },
   });
+  return montarVisivel(cliente, organizationId, pedidoId, papel);
+}
+
+/** Cria o pedido na própria transação (rota POST /api/pedidos). */
+async function criarPedido(pool, organizationId, corpo, opcoes = {}) {
+  return emTransacao(pool, (cliente) => criarPedidoNaTransacao(cliente, organizationId, corpo, opcoes));
 }
 
 /** Lista paginada de pedidos da loja, com cliente lido na hora. */
@@ -1069,78 +1085,81 @@ function formatarPagamento(linha) {
  * Idempotência: a mesma chave com os mesmos dados devolve { repetido: true } sem gravar; com dados
  * diferentes, 409. Ao atingir o sinal exigido, um pedido 'recebido' passa sozinho para 'sinal_pago'.
  */
-async function registrarPagamento(pool, organizationId, pedidoId, corpo, { usuarioId = null, papel } = {}) {
+async function registrarPagamentoNaTransacao(cliente, organizationId, pedidoId, corpo, { usuarioId = null, papel } = {}) {
   const entrada = parsePagamento(corpo);
   if (entrada.tipo === 'reembolso' && !ehGestao(papel)) throw regraDeNegocio(MSG_PERMISSAO, 403);
 
-  return emTransacao(pool, async (cliente) => {
-    const pedido = await travarPedido(cliente, organizationId, pedidoId);
+  const pedido = await travarPedido(cliente, organizationId, pedidoId);
 
-    const { rows: mesmaChave } = await cliente.query(
-      `SELECT id, order_id, tipo, forma, valor_centavos, created_at
-         FROM payments WHERE organization_id = $1 AND chave_idempotencia = $2`,
-      [organizationId, entrada.chave]
+  const { rows: mesmaChave } = await cliente.query(
+    `SELECT id, order_id, tipo, forma, valor_centavos, created_at
+       FROM payments WHERE organization_id = $1 AND chave_idempotencia = $2`,
+    [organizationId, entrada.chave]
+  );
+  if (mesmaChave[0]) {
+    const existente = mesmaChave[0];
+    const mesmosDados = Number(existente.order_id) === pedidoId
+      && existente.tipo === entrada.tipo
+      && existente.forma === entrada.forma
+      && Number(existente.valor_centavos) === entrada.valor;
+    if (!mesmosDados) throw regraDeNegocio(MSG_CHAVE_CONFLITO, 409);
+    return { repetido: true, pagamento: formatarPagamento(existente) };
+  }
+
+  if (pedido.status === 'cancelado' && entrada.tipo !== 'reembolso') {
+    throw regraDeNegocio(MSG_PAGAMENTO_CANCELADO, 409);
+  }
+  const pagoAntes = await somaPagamentos(cliente, organizationId, pedidoId);
+  const ehReembolso = entrada.tipo === 'reembolso';
+  if (ehReembolso && entrada.valor > pagoAntes) throw regraDeNegocio(MSG_EXCESSO_PAGO, 409);
+  if (!ehReembolso && pagoAntes + entrada.valor > pedido.total) throw regraDeNegocio(MSG_EXCESSO_SALDO, 409);
+
+  let linha;
+  try {
+    const { rows } = await cliente.query(
+      `INSERT INTO payments
+         (organization_id, order_id, tipo, forma, valor_centavos, chave_idempotencia, registrado_por)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       RETURNING id, tipo, forma, valor_centavos, created_at`,
+      [organizationId, pedidoId, entrada.tipo, entrada.forma, entrada.valor, entrada.chave, usuarioId]
     );
-    if (mesmaChave[0]) {
-      const existente = mesmaChave[0];
-      const mesmosDados = Number(existente.order_id) === pedidoId
-        && existente.tipo === entrada.tipo
-        && existente.forma === entrada.forma
-        && Number(existente.valor_centavos) === entrada.valor;
-      if (!mesmosDados) throw regraDeNegocio(MSG_CHAVE_CONFLITO, 409);
-      return { repetido: true, pagamento: formatarPagamento(existente) };
-    }
+    linha = rows[0];
+  } catch (erro) {
+    // Dois pedidos diferentes com a mesma chave na mesma loja: a trava única decide.
+    if (erro.code === '23505') throw regraDeNegocio(MSG_CHAVE_CONFLITO, 409);
+    throw erro;
+  }
 
-    if (pedido.status === 'cancelado' && entrada.tipo !== 'reembolso') {
-      throw regraDeNegocio(MSG_PAGAMENTO_CANCELADO, 409);
-    }
-    const pagoAntes = await somaPagamentos(cliente, organizationId, pedidoId);
-    const ehReembolso = entrada.tipo === 'reembolso';
-    if (ehReembolso && entrada.valor > pagoAntes) throw regraDeNegocio(MSG_EXCESSO_PAGO, 409);
-    if (!ehReembolso && pagoAntes + entrada.valor > pedido.total) throw regraDeNegocio(MSG_EXCESSO_SALDO, 409);
-
-    let linha;
-    try {
-      const { rows } = await cliente.query(
-        `INSERT INTO payments
-           (organization_id, order_id, tipo, forma, valor_centavos, chave_idempotencia, registrado_por)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
-         RETURNING id, tipo, forma, valor_centavos, created_at`,
-        [organizationId, pedidoId, entrada.tipo, entrada.forma, entrada.valor, entrada.chave, usuarioId]
-      );
-      linha = rows[0];
-    } catch (erro) {
-      // Dois pedidos diferentes com a mesma chave na mesma loja: a trava única decide.
-      if (erro.code === '23505') throw regraDeNegocio(MSG_CHAVE_CONFLITO, 409);
-      throw erro;
-    }
-
-    const pagoDepois = pagoAntes + (ehReembolso ? -entrada.valor : entrada.valor);
-    await gravarPago(cliente, organizationId, pedidoId, pagoDepois);
-    await registrarAtividade(cliente, {
-      organizationId,
-      usuarioId,
-      acao: 'pagamento_registrado',
-      detalhes: { pedido_id: pedidoId, tipo: entrada.tipo, forma: entrada.forma, valor_centavos: entrada.valor },
-    });
-
-    if (pedido.status === 'recebido' && pedido.sinal_exigido > 0 && pagoDepois >= pedido.sinal_exigido) {
-      await registrarTransicao(cliente, {
-        organizationId,
-        pedidoId,
-        de: 'recebido',
-        para: 'sinal_pago',
-        usuarioId,
-        motivo: 'Sinal atingido pelo pagamento',
-      });
-    }
-
-    return {
-      repetido: false,
-      pagamento: formatarPagamento(linha),
-      pedido: await montarVisivel(cliente, organizationId, pedidoId, papel),
-    };
+  const pagoDepois = pagoAntes + (ehReembolso ? -entrada.valor : entrada.valor);
+  await gravarPago(cliente, organizationId, pedidoId, pagoDepois);
+  await registrarAtividade(cliente, {
+    organizationId,
+    usuarioId,
+    acao: 'pagamento_registrado',
+    detalhes: { pedido_id: pedidoId, tipo: entrada.tipo, forma: entrada.forma, valor_centavos: entrada.valor },
   });
+
+  if (pedido.status === 'recebido' && pedido.sinal_exigido > 0 && pagoDepois >= pedido.sinal_exigido) {
+    await registrarTransicao(cliente, {
+      organizationId,
+      pedidoId,
+      de: 'recebido',
+      para: 'sinal_pago',
+      usuarioId,
+      motivo: 'Sinal atingido pelo pagamento',
+    });
+  }
+
+  return {
+    repetido: false,
+    pagamento: formatarPagamento(linha),
+    pedido: await montarVisivel(cliente, organizationId, pedidoId, papel),
+  };
+}
+
+/** Registra o pagamento na própria transação (rota POST /:id/pagamentos). */
+async function registrarPagamento(pool, organizationId, pedidoId, corpo, opcoes = {}) {
+  return emTransacao(pool, (cliente) => registrarPagamentoNaTransacao(cliente, organizationId, pedidoId, corpo, opcoes));
 }
 
 // ---------------------------------------------------------------------------
@@ -1295,7 +1314,7 @@ async function darBaixaDeEstoque(cliente, organizationId, pedidoId, usuarioId) {
  * rota = 409; estado final = 409; transição fora da tabela = 409; regras de pagamento = 409.
  * Entrar em 'em_producao' baixa o estoque na mesma transação.
  */
-async function mudarStatusPedido(pool, organizationId, pedidoId, corpo, { usuarioId = null, papel } = {}) {
+async function mudarStatusNaTransacao(cliente, organizationId, pedidoId, corpo, { usuarioId = null, papel } = {}) {
   const obj = objetoSimples(corpo);
   if (!obj) throw regraDeNegocio(MSG_DADOS);
   recusarCamposNaoListados(obj, CAMPOS_STATUS);
@@ -1303,29 +1322,75 @@ async function mudarStatusPedido(pool, organizationId, pedidoId, corpo, { usuari
   if (typeof para !== 'string' || !STATUS.includes(para)) throw regraDeNegocio(MSG_STATUS);
   const motivo = parseTextoOpcional(obj.motivo);
 
+  const pedido = await travarPedido(cliente, organizationId, pedidoId);
+  const de = pedido.status;
+
+  if (de === para) return { repetido: true, pedido: await montarVisivel(cliente, organizationId, pedidoId, papel) };
+  if (para === 'cancelado') throw regraDeNegocio(MSG_USE_CANCELAMENTO, 409);
+  if (ESTADOS_FINAIS.includes(de)) throw regraDeNegocio(MSG_PEDIDO_FINAL, 409);
+  if (!TRANSICOES[de].includes(para)) throw regraDeNegocio(MSG_TRANSICAO(de, para), 409);
+
+  const pago = await somaPagamentos(cliente, organizationId, pedidoId);
+  if (para === 'sinal_pago' || para === 'em_producao') {
+    if (pago < pedido.sinal_exigido) throw regraDeNegocio(MSG_SINAL_PENDENTE, 409);
+  }
+  if (para === 'entregue' && pago < pedido.total) throw regraDeNegocio(MSG_PAGAMENTO_PENDENTE, 409);
+  if (para === 'em_producao') {
+    await darBaixaDeEstoque(cliente, organizationId, pedidoId, usuarioId);
+  } else if (para === 'entregue' && !(await jaEntrouEmProducao(cliente, organizationId, pedidoId))) {
+    await baixarProdutosProntosDoPedido(cliente, organizationId, pedidoId, usuarioId);
+  }
+
+  await gravarPago(cliente, organizationId, pedidoId, pago);
+  await registrarTransicao(cliente, { organizationId, pedidoId, de, para, usuarioId, motivo });
+  return { repetido: false, pedido: await montarVisivel(cliente, organizationId, pedidoId, papel) };
+}
+
+/** Muda o status na própria transação (rota POST /:id/status). */
+async function mudarStatusPedido(pool, organizationId, pedidoId, corpo, opcoes = {}) {
+  return emTransacao(pool, (cliente) => mudarStatusNaTransacao(cliente, organizationId, pedidoId, corpo, opcoes));
+}
+
+// ---------------------------------------------------------------------------
+// Venda rápida: criar, pagar e entregar de uma vez
+// ---------------------------------------------------------------------------
+
+/**
+ * Venda rápida numa ÚNICA transação: cria o pedido, registra o pagamento do total e leva até 'entregue'
+ * (a baixa de estoque acontece em 'em_producao'). Se qualquer passo falhar (ex.: falta insumo), NADA fica
+ * gravado: não sobra pedido pago sem baixa.
+ * Corpo: os campos do pedido + forma (pagamento) + chave_idempotencia. Repetir a mesma chave devolve a
+ * venda já registrada, sem criar outra. Entrega não exige endereço: a venda já aconteceu.
+ */
+async function registrarVendaRapida(pool, organizationId, corpo, { usuarioId = null, papel } = {}) {
+  const obj = objetoSimples(corpo);
+  if (!obj) throw regraDeNegocio(MSG_DADOS);
+  const { forma, chave_idempotencia: chave, ...dadosPedido } = obj;
+  if (!FORMAS_PAGAMENTO.includes(forma)) throw regraDeNegocio(MSG_FORMA_PAGAMENTO);
+  if (typeof chave !== 'string' || chave.length < CHAVE_MIN || chave.length > CHAVE_MAX) throw regraDeNegocio(MSG_CHAVE);
+
   return emTransacao(pool, async (cliente) => {
-    const pedido = await travarPedido(cliente, organizationId, pedidoId);
-    const de = pedido.status;
-
-    if (de === para) return { repetido: true, pedido: await montarVisivel(cliente, organizationId, pedidoId, papel) };
-    if (para === 'cancelado') throw regraDeNegocio(MSG_USE_CANCELAMENTO, 409);
-    if (ESTADOS_FINAIS.includes(de)) throw regraDeNegocio(MSG_PEDIDO_FINAL, 409);
-    if (!TRANSICOES[de].includes(para)) throw regraDeNegocio(MSG_TRANSICAO(de, para), 409);
-
-    const pago = await somaPagamentos(cliente, organizationId, pedidoId);
-    if (para === 'sinal_pago' || para === 'em_producao') {
-      if (pago < pedido.sinal_exigido) throw regraDeNegocio(MSG_SINAL_PENDENTE, 409);
-    }
-    if (para === 'entregue' && pago < pedido.total) throw regraDeNegocio(MSG_PAGAMENTO_PENDENTE, 409);
-    if (para === 'em_producao') {
-      await darBaixaDeEstoque(cliente, organizationId, pedidoId, usuarioId);
-    } else if (para === 'entregue' && !(await jaEntrouEmProducao(cliente, organizationId, pedidoId))) {
-      await baixarProdutosProntosDoPedido(cliente, organizationId, pedidoId, usuarioId);
+    // Duas chamadas com a mesma chave ao mesmo tempo: a segunda espera a primeira terminar e cai no "repetido".
+    await cliente.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`venda-rapida:${organizationId}:${chave}`]);
+    const { rows } = await cliente.query(
+      'SELECT order_id FROM payments WHERE organization_id = $1 AND chave_idempotencia = $2',
+      [organizationId, chave]
+    );
+    if (rows[0]) {
+      return { repetido: true, pedido: await montarVisivel(cliente, organizationId, Number(rows[0].order_id), papel) };
     }
 
-    await gravarPago(cliente, organizationId, pedidoId, pago);
-    await registrarTransicao(cliente, { organizationId, pedidoId, de, para, usuarioId, motivo });
-    return { repetido: false, pedido: await montarVisivel(cliente, organizationId, pedidoId, papel) };
+    const opcoes = { usuarioId, papel };
+    const criado = await criarPedidoNaTransacao(cliente, organizationId, dadosPedido, { ...opcoes, exigeEndereco: false });
+    if (criado.total_centavos <= 0) throw regraDeNegocio(MSG_VENDA_SEM_VALOR);
+    await registrarPagamentoNaTransacao(cliente, organizationId, criado.id, {
+      tipo: 'saldo', forma, valor: formatarCentavos(criado.total_centavos), chave_idempotencia: chave,
+    }, opcoes);
+    let resultado;
+    for (const para of ['em_producao', 'pronto', 'entregue']) {
+      resultado = await mudarStatusNaTransacao(cliente, organizationId, criado.id, { para }, opcoes);
+    }
+    return { repetido: false, pedido: resultado.pedido };
   });
 }
 
@@ -1393,6 +1458,7 @@ module.exports = {
   MSG_DADOS,
   MSG_NAO_ENCONTRADO,
   registrarPagamento,
+  registrarVendaRapida,
   mudarStatusPedido,
   cancelarPedido,
   // Puras (testadas direto)

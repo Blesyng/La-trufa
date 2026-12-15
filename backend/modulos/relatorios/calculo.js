@@ -10,7 +10,7 @@
  *  - 99Food: desconto da 99 = total x (comissão + pagamento online + cupom) + taxa fixa por pedido.
  *  - WhatsApp, Balcão (balcao e loja) e demais canais: taxa de pagamento SÓ sobre pagamentos em cartão
  *    (líquidos de reembolso em cartão); Pix/dinheiro/transferência não pagam taxa. Entrega própria: um
- *    valor fixo por pedido, SÓ no WhatsApp (balcão não entrega e não paga taxa da 99).
+ *    valor fixo por pedido do WhatsApp com tipo_entrega = 'entrega' (retirada e balcão não pagam).
  *  - "A 99 compensa?": 99Food x vendas diretas (WhatsApp + Balcão).
  *  - Mensalidade da 99: entra no canal 99 uma vez por mês coberto pelo período, proporcional aos
  *    dias do mês cobertos (período de 15 dias de um mês de 30 = metade da mensalidade).
@@ -84,7 +84,7 @@ function taxasDoPedido(pedido, grupo, cfg, receita) {
     t.fixa = cfg.fixa99Centavos;
   } else {
     t.cartao = porBp(Math.max(0, pedido.cartao_centavos || 0), cfg.taxaPagamentoBp);
-    if (grupo === 'whatsapp') t.entrega = cfg.entregaPropriaCentavos;
+    if (grupo === 'whatsapp' && pedido.tipo_entrega === 'entrega') t.entrega = cfg.entregaPropriaCentavos;
   }
   t.total = t.comissao + t.pagamento_online + t.cupom + t.fixa + t.cartao + t.entrega;
   return t;
@@ -100,7 +100,7 @@ function novoAgregado() {
 }
 
 /**
- * Calcula os agregados por grupo de canal. `pedidos`: [{ canal, total_centavos, custo_total_centavos,
+ * Calcula os agregados por grupo de canal. `pedidos`: [{ canal, tipo_entrega, total_centavos, custo_total_centavos,
  * cartao_centavos, minutos_trabalho, itens: [{ nome, quantidade, total_centavos, custo_total_centavos }] }].
  * `preco99Centavos` (simulador): reprecifica cada unidade vendida na 99 (ignora desconto do pedido).
  */

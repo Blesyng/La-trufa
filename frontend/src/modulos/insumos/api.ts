@@ -286,3 +286,15 @@ export async function atualizarMinimoProduto(
   });
   return data;
 }
+
+/** GET /api/estoque/configuracao: a loja aceita vender ou produzir com saldo insuficiente? */
+export async function lerPermiteNegativo(): Promise<boolean> {
+  const { data } = await api.get<{ permite_negativo?: boolean }>('/estoque/configuracao');
+  return data?.permite_negativo === true;
+}
+
+/** PUT /api/estoque/configuracao (só owner). */
+export async function salvarPermiteNegativo(permite: boolean): Promise<boolean> {
+  const { data } = await api.put<{ permite_negativo?: boolean }>('/estoque/configuracao', { permite_negativo: permite });
+  return data?.permite_negativo === true;
+}

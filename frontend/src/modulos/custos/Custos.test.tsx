@@ -183,6 +183,21 @@ describe('Ficha do produto', () => {
     expect(screen.getByLabelText('Seu preço no WhatsApp')).toHaveValue('2,03');
   });
 
+  it('"Usar o sugerido" da 99 desmarca "mesmo preço", mostra o campo e salva o preço próprio', async () => {
+    const registro = abrir('/sabores/7', { ...roteiro, 'PATCH /produtos/7': { status: 200, corpo: PRODUTO } });
+    await screen.findByLabelText('Seu preço no WhatsApp');
+    const igual = screen.getByLabelText('Cobrar o mesmo preço do WhatsApp na 99');
+    fireEvent.click(igual);
+    expect(igual).toBeChecked();
+    const botoes = screen.getAllByRole('button', { name: 'Usar o sugerido' });
+    fireEvent.click(botoes[botoes.length - 1]);
+    expect(igual).not.toBeChecked();
+    const valor = (screen.getByLabelText('Seu preço na 99') as HTMLInputElement).value;
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar sabor' }));
+    await waitFor(() => expect(ultimaChamadaDe(registro, 'PATCH', '/produtos/7')).toBeDefined());
+    expect(ultimaChamadaDe(registro, 'PATCH', '/produtos/7')?.corpo).toMatchObject({ preco_99food: valor });
+  });
+
   it('salvar envia preço do WhatsApp e da 99; marcar "mesmo preço" envia preco_99food null', async () => {
     const registro = abrir('/sabores/7', { ...roteiro, 'PATCH /produtos/7': { status: 200, corpo: PRODUTO } });
     await screen.findByLabelText('Seu preço no WhatsApp');

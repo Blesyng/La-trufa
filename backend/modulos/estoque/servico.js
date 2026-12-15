@@ -1092,6 +1092,7 @@ module.exports = {
   registrarManual,
   registrarMovimentoProduto,
   atualizarMinimoProduto,
+  permiteNegativo,
   definirPermiteNegativo,
   // Consultas
   saldos,

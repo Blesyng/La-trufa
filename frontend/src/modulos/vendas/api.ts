@@ -155,6 +155,11 @@ export async function atualizarPedido(id: number, corpo: EdicaoPedido): Promise<
   return data;
 }
 
+/** Chave de uma tentativa de venda rápida. */
+export function novaChaveVenda(): string {
+  return chaveUnica(0, 'venda');
+}
+
 function chaveUnica(pedidoId: number, tipo: string): string {
   const sorteio = Math.random().toString(36).slice(2, 10);
   return `app-${pedidoId}-${tipo}-${Date.now().toString(36)}-${sorteio}`;
@@ -209,7 +214,10 @@ export interface VendaRapida {
   canal: Canal;
   forma: FormaPagamento;
   itens: ItemParaPedido[];
-  totalCentavos: number;
+  /** A loja levou até o cliente: o relatório desconta o custo da entrega própria. */
+  entregue: boolean;
+  /** A mesma chave ao tentar de novo garante que a venda não entra duas vezes. */
+  chave: string;
   codigoExterno?: string;
   comprador?: { id: number; nome: string } | null;
   /** Códigos das etiquetas entregues (só no modo código por unidade). */
@@ -227,23 +235,24 @@ export interface ResultadoVenda {
 }
 
 /**
- * Registra a venda como paga e entregue: cria o pedido (retirada, com o comprador se informado), lança o pagamento
- * do total e leva o status até "entregue" (a baixa de estoque acontece em "em produção", no servidor).
- * Se um passo depois da criação falhar, a venda fica registrada e o aviso explica o que faltou.
+ * Registra a venda como paga e entregue numa chamada só: o servidor cria, recebe e baixa o estoque, ou não
+ * grava nada (aí o erro sobe para a tela). O código de fidelidade vem depois: se ele falhar, a venda continua
+ * registrada e o aviso explica.
  */
 export async function registrarVendaRapida(venda: VendaRapida): Promise<ResultadoVenda> {
-  const corpo: NovoPedido = { canal: venda.canal, tipo_entrega: 'retirada', itens: venda.itens };
+  const corpo: NovoPedido & { forma: FormaPagamento; chave_idempotencia: string } = {
+    canal: venda.canal,
+    tipo_entrega: venda.entregue ? 'entrega' : 'retirada',
+    itens: venda.itens,
+    forma: venda.forma,
+    chave_idempotencia: venda.chave,
+  };
   if (venda.codigoExterno?.trim()) corpo.codigo_externo = venda.codigoExterno.trim();
   if (venda.comprador) corpo.customer_id = venda.comprador.id;
-  const pedido = await criarPedido(corpo);
+  const { data } = await api.post<{ repetido: boolean; pedido: PedidoDetalhe }>('/pedidos/venda-rapida', corpo);
+  const { pedido } = data;
 
   const avisos: string[] = [];
-  try {
-    await registrarPagamento(pedido.id, 'saldo', venda.forma, pedido.total_centavos);
-    for (const para of ['em_producao', 'pronto', 'entregue'] as const) await mudarStatus(pedido.id, para);
-  } catch (erro) {
-    avisos.push(erroDaApi(erro, 'A venda foi criada, mas não deu para concluir o pagamento e a entrega. Confira em Encomendas.'));
-  }
   let codigo: CodigoFidelidade | 'na_etiqueta' | null;
   if (venda.etiquetas?.length) {
     codigo = 'na_etiqueta';

@@ -44,8 +44,8 @@ describe('calculo dos relatórios (puro)', () => {
     const cfg = c.configDe({ taxa_pagamento_bp: 300, entrega_propria_centavos: 500, comissao_99_bp: 2000 });
     const itens = [{ nome: 'A', quantidade: 1, total_centavos: 1000, custo_total_centavos: 100 }];
     const g = c.calcularCanais([
-      { canal: 'whatsapp', total_centavos: 1000, custo_total_centavos: 100, cartao_centavos: 0, itens },
-      { canal: 'whatsapp', total_centavos: 1000, custo_total_centavos: 100, cartao_centavos: 1000, itens },
+      { canal: 'whatsapp', tipo_entrega: 'entrega', total_centavos: 1000, custo_total_centavos: 100, cartao_centavos: 0, itens },
+      { canal: 'whatsapp', tipo_entrega: 'entrega', total_centavos: 1000, custo_total_centavos: 100, cartao_centavos: 1000, itens },
       { canal: '99food', total_centavos: 1000, custo_total_centavos: 100, cartao_centavos: 1000, itens },
     ], cfg, { mensalidade99Centavos: 0 });
     assert.equal(g.whatsapp.taxa_cartao_centavos, 30);
@@ -58,7 +58,7 @@ describe('calculo dos relatórios (puro)', () => {
 describe('balcão e lucro do mês (puro)', () => {
   const cfg = c.configDe({ taxa_pagamento_bp: 300, entrega_propria_centavos: 500, comissao_99_bp: 2000 });
   const itens = [{ nome: 'A', quantidade: 1, total_centavos: 1000, custo_total_centavos: 100 }];
-  const ped = (canal, cartao) => ({ canal, total_centavos: 1000, custo_total_centavos: 100, cartao_centavos: cartao, itens });
+  const ped = (canal, cartao) => ({ canal, tipo_entrega: 'entrega', total_centavos: 1000, custo_total_centavos: 100, cartao_centavos: cartao, itens });
 
   it('balcão e loja formam o canal Balcão: sem entrega própria nem taxa da 99; cartão 3% como as vendas diretas', () => {
     const g = c.calcularCanais([ped('balcao', 1000), ped('loja', 0), ped('whatsapp', 0), ped('ifood', 0)], cfg, { mensalidade99Centavos: 0 });

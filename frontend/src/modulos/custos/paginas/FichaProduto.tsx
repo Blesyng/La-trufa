@@ -420,7 +420,11 @@ const Ficha: React.FC<PropsFicha> = ({ produto, receita: receitaInicial, receita
           setPrecoWhatsapp(c);
           setErroPreco(undefined);
         }}
-        onPreco99={setPreco99}
+        onPreco99={(c) => {
+          // Escolher um preço para a 99 (digitado ou o sugerido) desfaz o "mesmo preço do WhatsApp".
+          setIgual99(false);
+          setPreco99(c);
+        }}
         onIgual99={setIgual99}
       />
       {erroPreco && <p role="alert" className="px-4 text-sm font-bold text-danger">{erroPreco}</p>}

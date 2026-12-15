@@ -2,7 +2,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { buscarReferencia, ehZeroLactose, COLUNAS } = require('./catalogo');
-const { NUTRIENTES, arredondar, calcularNutricao } = require('./calculo');
+const { NUTRIENTES, VERSAO_TABELA, arredondar, calcularNutricao } = require('./calculo');
 
 const item = (nome, quantidade, unidade = 'g', nutricao = null) => ({ nome, quantidade, unidade, nutricao });
 
@@ -49,6 +49,27 @@ describe('cálculo', () => {
     assert.equal(lactose(...zero, item('Creme de leite', 200)), true);
     assert.equal(lactose(...zero, item('Pó mágico', 10)), null);
     assert.equal(lactose(), null);
+  });
+
+  it('sabor vendido como zero: nome genérico vale como insumo zero; lactose digitada continua valendo', () => {
+    const itens = [item('Leite condensado', 395), item('Creme de leite', 200)];
+    const comum = calcularNutricao({ itens, rendimento: 10 });
+    assert.equal(comum.contem_lactose, true, 'sabor comum não muda');
+    const zero = calcularNutricao({ itens, rendimento: 10, vendidoZero: true });
+    assert.equal(zero.contem_lactose, false);
+    assert.equal(zero.linhas.lactose_g.por_porcao, 0);
+    assert.equal(zero.versao, VERSAO_TABELA);
+    const por100 = Object.fromEntries(NUTRIENTES.map((n) => [n, 0]));
+    const digitado = item('Leite condensado', 395, 'g', { por_100: { ...por100, lactose_g: 11 } });
+    assert.equal(calcularNutricao({ itens: [digitado], rendimento: 10, vendidoZero: true }).contem_lactose, true);
+    assert.equal(calcularNutricao({ itens: [item('Pó mágico', 10)], rendimento: 10, vendidoZero: true }).contem_lactose, null);
+  });
+
+  it('sabor vendido como zero: só laticínio básico vale como zero; chocolate, doce de leite e Nutella pedem confirmação', () => {
+    const zero = (nome) => calcularNutricao({ itens: [item(nome, 100)], rendimento: 10, vendidoZero: true }).contem_lactose;
+    for (const nome of ['Leite em pó', 'Leite integral', 'Iogurte natural', 'Requeijão', 'Cream cheese']) assert.equal(zero(nome), false, nome);
+    for (const nome of ['Chocolate ao leite', 'Chocolate branco', 'Doce de leite', 'Nutella']) assert.equal(zero(nome), true, nome);
+    assert.equal(zero('Chocolate ao leite zero lactose'), false);
   });
 
   it('conta feita à mão: leite condensado e creme de leite', () => {

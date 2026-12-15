@@ -27,11 +27,19 @@ function arredondar(nutriente, valor) {
   return Math.round(v * 10) / 10;
 }
 
+/**
+ * Laticínios básicos (pelo nome da referência). Num sabor vendido como zero lactose, a loja usa a versão zero
+ * deles, então o nome genérico ("Leite condensado") não trava. Chocolate, doce de leite e Nutella ficam de fora:
+ * são comprados prontos e quase sempre têm lactose; a loja confirma com "zero lactose" no nome ou no rótulo.
+ */
+const LATICINIO_BASICO = /^(leite|creme de leite|iogurte|cream cheese|requeijao|manteiga)\b/;
+
 /** Lactose por 100 g do item: número, ou null quando não dá para saber. O rótulo da loja vale mais que o nome. */
-function lactoseDoItem({ nome, nutricao }) {
+function lactoseDoItem({ nome, nutricao }, { vendidoZero = false } = {}) {
   const digitada = nutricao?.por_100?.lactose_g;
   if (digitada !== null && digitada !== undefined) return Number(digitada);
   if (ehZeroLactose(nome)) return 0;
+  if (vendidoZero && LATICINIO_BASICO.test(buscarReferencia(nome)?.rotulo ?? '')) return 0;
   // Rótulo digitado sem a linha de lactose: o valor da referência pode não ser o desta marca.
   if (nutricao?.por_100) return null;
   const ref = buscarReferencia(nome);
@@ -40,7 +48,7 @@ function lactoseDoItem({ nome, nutricao }) {
 }
 
 /** Muda quando a conta muda: tabela congelada com versão antiga é refeita pela receita. */
-const VERSAO_TABELA = 2;
+const VERSAO_TABELA = 3;
 
 /**
  * itens: [{ nome, quantidade, unidade (g|kg|ml|L|un), nutricao }] já só com ingredientes.
@@ -49,7 +57,7 @@ const VERSAO_TABELA = 2;
  * porcaoMl: porção padronizada em volume (dindim). A conta passa a ser por 100 ml e por essa porção, sem usar
  * o rendimento; volume_por_unidade_ml mostra quanto a receita daria de fato.
  */
-function calcularNutricao({ itens, rendimento, pesoUnidadeG = null, porcaoMl = null }) {
+function calcularNutricao({ itens, rendimento, pesoUnidadeG = null, porcaoMl = null, vendidoZero = false }) {
   const faltando = [];
   const soma = Object.fromEntries(NUTRIENTES.map((n) => [n, 0]));
   let massa = 0;
@@ -59,7 +67,7 @@ function calcularNutricao({ itens, rendimento, pesoUnidadeG = null, porcaoMl = n
   const despreziveis = [];
 
   for (const item of itens) {
-    const lactose = lactoseDoItem(item);
+    const lactose = lactoseDoItem(item, { vendidoZero });
     if (lactose === null) lactoseIncerta = true;
     const proprio = item.nutricao?.por_100 ?? null;
     const ref = buscarReferencia(item.nome);

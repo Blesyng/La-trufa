@@ -157,4 +157,4 @@ function saida(l) {
   };
 }
 
-module.exports = { criarRotasFinanceiro };
+module.exports = { criarRotasFinanceiro, validarGasto: validar };

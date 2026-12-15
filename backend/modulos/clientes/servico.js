@@ -783,6 +783,7 @@ async function exportarClientes(pool, organizationId, usuarioId) {
 }
 
 module.exports = {
+  listarEnderecos,
   // Normalização pura (testada direto)
   normalizarTelefone,
   normalizarEmail,

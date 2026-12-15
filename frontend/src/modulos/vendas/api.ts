@@ -271,6 +271,54 @@ export async function listarClientes(q: string, limit = 50): Promise<Pagina<Clie
   return data;
 }
 
+export interface Promocao {
+  selos_necessarios: number;
+  descricao_premio: string;
+}
+
+/** Linha da tela Clientes: cadastro com o resumo de compras e o cartão fidelidade. */
+export interface PerfilCliente extends Cliente {
+  created_at: string;
+  compras: number;
+  total_gasto_centavos: number;
+  ultima_compra: string | null;
+  sabor_favorito: string | null;
+  cartao: { id: number; selos_atuais: number; total_selos: number; total_resgates: number; desde: string } | null;
+}
+
+export interface FichaCliente extends PerfilCliente {
+  ticket_medio_centavos: number | null;
+  preferencias: {
+    sabores: { sabor: string; quantidade: number; ultima: string }[];
+    canal: string | null;
+    dia_semana: string | null;
+    periodo: string | null;
+    intervalo_dias: number | null;
+  };
+  compras_recentes: {
+    id: number;
+    numero: number;
+    created_at: string;
+    canal: string;
+    status: StatusPedido;
+    total_centavos: number;
+    pago_centavos: number;
+    observacoes: string | null;
+    itens: { nome: string; quantidade: number }[];
+    lotes: string[];
+  }[];
+}
+
+export type FiltroClientes = 'todos' | 'cartao' | 'premio' | 'sumidos' | 'aniversario';
+export type OrdemClientes = 'nome' | 'recentes' | 'gasto' | 'selos';
+
+export async function listarPerfis(params: { q?: string; filtro: FiltroClientes; ordem: OrdemClientes; page: number }) {
+  const { data } = await api.get<Pagina<PerfilCliente> & { fidelidade: Promocao }>('/clientes/perfis', { params: { ...params, limit: 50 } });
+  return data;
+}
+
+export const lerFicha = async (id: number): Promise<FichaCliente> => (await api.get<FichaCliente>(`/clientes/${id}/perfil`)).data;
+
 export async function buscarCliente(id: number): Promise<Cliente> {
   const { data } = await api.get<Cliente>(`/clientes/${id}`);
   return data;

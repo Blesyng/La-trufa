@@ -11,6 +11,8 @@ interface Modelo {
 }
 
 interface Props {
+  /** Mensagens prontas montadas com os dados do cliente. */
+  sugestoes?: { titulo: string; texto: string }[];
   nome: string;
   telefone: string;
   onFechar: () => void;
@@ -25,7 +27,7 @@ const link = (telefone: string, texto?: string) =>
   `https://wa.me/${telefone.replace(/\D/g, '')}${texto ? `?text=${encodeURIComponent(texto)}` : ''}`;
 
 /** Caixa de modelos: escolher pelo título, ajustar o texto, salvar e enviar. */
-export default function ModelosWhatsApp({ nome, telefone, onFechar }: Props) {
+export default function ModelosWhatsApp({ nome, telefone, onFechar, sugestoes = [] }: Props) {
   const [modelos, setModelos] = useState<Modelo[] | null>(null);
   // null = lista de títulos; id 0 = modelo novo.
   const [edicao, setEdicao] = useState<Modelo | null>(null);
@@ -136,6 +138,19 @@ export default function ModelosWhatsApp({ nome, telefone, onFechar }: Props) {
           </div>
         ) : (
           <div className="space-y-2">
+            {sugestoes.length > 0 && <p className="text-sm font-bold text-text-main">Sugestões para {nome.trim().split(/\s+/)[0]}</p>}
+            {sugestoes.map((m) => (
+              <button
+                key={m.titulo}
+                type="button"
+                onClick={() => abrir({ id: 0, ...m })}
+                className="flex min-h-12 w-full items-center justify-between gap-2 rounded-pilula bg-coral-claro px-5 text-left font-bold text-vinho-escuro"
+              >
+                {m.titulo}
+                <ChevronRight aria-hidden="true" size={20} />
+              </button>
+            ))}
+            {sugestoes.length > 0 && <p className="pt-2 text-sm font-bold text-text-main">Seus modelos</p>}
             {modelos === null && !erro && <p role="status" className="text-sm text-text-muted">Carregando…</p>}
             {modelos?.map((m) => (
               <button

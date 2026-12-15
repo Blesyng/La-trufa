@@ -1,3 +1,5 @@
+import { mensagemWhatsappCliente } from '../fidelidade/formatacao';
+import type { PerfilCliente, Promocao } from './api';
 import { formatarData, formatarDiaMes, formatarReais } from './dominio';
 
 // Textos de WhatsApp. Resumo e recibo são os do sistema antigo (legado v1.1), palavra por palavra;
@@ -67,4 +69,34 @@ export function linkConversa(telefone: string): string {
 
 export function linkDoCartao(): string {
   return `${window.location.origin}/fidelidade`;
+}
+
+const DIAS_SUMIDO = 30;
+
+/** Mensagens prontas para chamar o cliente, conforme selos, tempo sem comprar, aniversário e sabor favorito. */
+export function sugestoesParaCliente(c: PerfilCliente, promocao: Promocao, hoje = new Date()): { titulo: string; texto: string }[] {
+  const nome = c.nome.trim().split(/\s+/)[0];
+  const saida: { titulo: string; texto: string }[] = [];
+  if (c.cartao) {
+    saida.push({
+      titulo: c.cartao.selos_atuais >= promocao.selos_necessarios ? 'Prêmio pronto' : 'Selos do cartão',
+      texto: mensagemWhatsappCliente({
+        nome: c.nome,
+        selosAtuais: c.cartao.selos_atuais,
+        selosNecessarios: promocao.selos_necessarios,
+        saborFavorito: c.sabor_favorito,
+        descricaoPremio: promocao.descricao_premio,
+      }),
+    });
+  }
+  if (c.data_nascimento && Number(c.data_nascimento.slice(5, 7)) === hoje.getMonth() + 1) {
+    saida.push({ titulo: 'Aniversário', texto: `Oi, ${nome}! 🎂 Este mês é o seu aniversário e a La Truffa Doces deseja tudo de mais doce para você! 🍫` });
+  }
+  if (c.ultima_compra && hoje.getTime() - new Date(c.ultima_compra).getTime() > DIAS_SUMIDO * 86_400_000) {
+    saida.push({ titulo: 'Saudade', texto: `Oi, ${nome}! Saudade de você por aqui 🍫 Quer ver os sabores de hoje?` });
+  }
+  if (c.sabor_favorito) {
+    saida.push({ titulo: 'Tem o favorito', texto: `Oi, ${nome}! Hoje tem ${c.sabor_favorito} fresquinho na La Truffa Doces 😋 Quer que eu separe para você?` });
+  }
+  return saida;
 }

@@ -338,7 +338,8 @@ async function validarCodigo(pool, token, codigoBruto, ip) {
     );
     if (rows.length === 0) {
       await client.query('ROLLBACK');
-      const { rows: motivo } = await pool.query(
+      // Na mesma conexão: pedir outra ao pool segurando esta trava o servidor quando várias recusas coincidem.
+      const { rows: motivo } = await client.query(
         `SELECT usado_em, cancelado_em, lote_id, expira_em <= now() AS expirado
            FROM fidelidade_codigos WHERE organization_id = $1 AND codigo = $2`,
         [cliente.organization_id, codigo]
@@ -407,6 +408,7 @@ async function validarCodigo(pool, token, codigoBruto, ip) {
 async function resgatar(pool, token, ip) {
   const cliente = await clientePorToken(pool, token, ip);
   const client = await pool.connect();
+  let resgatado;
   try {
     await client.query('BEGIN');
     const config = await obterOuCriarConfig(client, cliente.organization_id);
@@ -440,14 +442,14 @@ async function resgatar(pool, token, ip) {
       [cliente.organization_id, cliente.id, -config.selos_necessarios]
     );
     await client.query('COMMIT');
-    const atual = await cartao(pool, token, ip);
-    return { ...atual, resgate };
+    resgatado = resgate;
   } catch (erro) {
     await client.query('ROLLBACK').catch(() => {});
     throw erro;
   } finally {
     client.release();
   }
+  return { ...(await cartao(pool, token, ip)), resgate: resgatado };
 }
 
 module.exports = {

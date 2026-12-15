@@ -6,7 +6,9 @@
  */
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const { Pool } = require('pg');
 const { criarApp } = require('../../index');
+const publico = require('./publico');
 const { emitirAccess } = require('../../utils/tokens');
 const {
   LIMITE_ALTO, criarBanco, subir, chamar, criarOrganizacao, criarUsuario,
@@ -250,6 +252,22 @@ describe('fidelidade: /api/fidelidade', () => {
       assert.equal(rows[0].s, 1);
     });
 
+    it('recusa e resgate não pedem uma segunda conexão segurando a primeira (travava o servidor)', async () => {
+      const { token } = await cadastrar('loja-a');
+      const [c] = await gerar(A.cookies);
+      await banco.pool.query('UPDATE fidelidade_codigos SET cancelado_em = now() WHERE id = $1', [c.id]);
+      await banco.pool.query('UPDATE fidelidade_clientes SET selos_atuais = 50 WHERE token_hash = $1',
+        [require('node:crypto').createHash('sha256').update(token).digest('hex')]);
+      // Uma conexão só: se o código pedir outra enquanto segura esta, estoura o tempo em vez de passar.
+      const unica = new Pool({ connectionString: banco.url, max: 1, connectionTimeoutMillis: 2000 });
+      try {
+        await assert.rejects(publico.validarCodigo(unica, token, c.codigo, ipNovo()), /cancelado pela loja/);
+        assert.ok((await publico.resgatar(unica, token, ipNovo())).resgate.codigo);
+      } finally {
+        await unica.end();
+      }
+    });
+
     it('expirado, já usado e cancelado têm mensagens claras', async () => {
       const { token } = await cadastrar('loja-a');
       const [exp, usado, canc] = await gerar(A.cookies, { quantidade: 3 });
@@ -269,7 +287,8 @@ describe('fidelidade: /api/fidelidade', () => {
     });
 
     it('lista de códigos filtra por status e por dia', async () => {
-      const dia = new Date().toISOString().slice(0, 10);
+      // O filtro é pelo dia de Brasília; em UTC o teste falhava das 21h à meia-noite.
+      const dia = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
       const todos = await chamar(base, 'GET', `/api/fidelidade/codigos?dia=${dia}`, { cookies: A.cookies });
       assert.equal(todos.status, 200);
       const statusVistos = new Set(todos.json.codigos.map((c) => c.status));

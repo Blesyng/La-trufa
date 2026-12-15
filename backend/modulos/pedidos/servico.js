@@ -1430,6 +1430,18 @@ async function cancelarPedido(pool, organizationId, pedidoId, corpo, { usuarioId
     }
 
     await gravarPago(cliente, organizationId, pedidoId, pago);
+    // Selo de venda cancelada não vale: código de venda ainda não usado é cancelado; etiqueta de lote volta
+    // com o produto e pode ser vendida de novo, então só desvincula. Código já usado fica (decisão pendente).
+    await cliente.query(
+      `UPDATE fidelidade_codigos SET cancelado_em = now()
+        WHERE organization_id = $1 AND pedido_id = $2 AND lote_id IS NULL AND usado_em IS NULL AND cancelado_em IS NULL`,
+      [organizationId, pedidoId]
+    );
+    await cliente.query(
+      `UPDATE fidelidade_codigos SET pedido_id = NULL
+        WHERE organization_id = $1 AND pedido_id = $2 AND lote_id IS NOT NULL AND usado_em IS NULL`,
+      [organizationId, pedidoId]
+    );
     await cliente.query(
       'UPDATE orders SET cancelado_motivo = $3 WHERE id = $1 AND organization_id = $2',
       [pedidoId, organizationId, motivo]

@@ -503,6 +503,7 @@ function descreverErroCodigoBruto(err: unknown, padrao: string): { titulo: strin
   if (status === 429) return { titulo: 'Muitas tentativas', mensagem };
   if (/já foi usado/.test(mensagem)) return { titulo: 'Código já usado', mensagem };
   if (/expirou/.test(mensagem)) return { titulo: 'Código expirado', mensagem };
+  if (/compra foi cancelada/.test(mensagem)) return { titulo: 'Compra cancelada', mensagem };
   if (/cancelado/.test(mensagem)) return { titulo: 'Código cancelado', mensagem };
   if (/não encontrado/.test(mensagem)) return { titulo: 'Código não encontrado', mensagem };
   if (/4 letras|4 caracteres/.test(mensagem)) return { titulo: 'Código incompleto', mensagem };
@@ -745,7 +746,7 @@ function ConteudoPremio({
       if (status === 401) return aoExpirarSessao();
       const mensagem = mensagemDeErro(err, 'Não foi possível resgatar agora. Tente de novo.');
       setErro({
-        titulo: status === 429 ? 'Muitas tentativas' : status === 409 ? 'Selos insuficientes' : !status ? 'Sem conexão' : 'Não foi possível resgatar',
+        titulo: status === 429 ? 'Muitas tentativas' : status === 409 ? (/prêmio para retirar/.test(mensagem) ? 'Prêmio já resgatado' : 'Selos insuficientes') : !status ? 'Sem conexão' : 'Não foi possível resgatar',
         mensagem: status ? mensagem : 'Não conseguimos falar com a loja agora. Confira sua internet e tente de novo.',
       });
     } finally {
@@ -781,7 +782,7 @@ function ConteudoPremio({
           </AvisoResultado>
           <p className="text-sm font-semibold">Mostre este código no balcão:</p>
           <CodigoGrande codigo={resgate.codigo} rotulo="Código de resgate" />
-          <p className="text-xs text-text-muted">Uso único. Depois que a loja der baixa, seu cartão volta a acumular selos.</p>
+          <p className="text-xs text-text-muted">Uso único. Seus selos continuam acumulando; quando a loja der baixa neste código, você pode resgatar o próximo prêmio.</p>
           {/* O convite para avaliar vem depois do código: o código é o que a cliente precisa mostrar no balcão. */}
           {convite}
           {cartao.cliente.premio_disponivel ? null : (

@@ -391,7 +391,8 @@ async function validarResgate(pool, organizationId, codigoBruto) {
   const { rows } = await pool.query(
     `UPDATE fidelidade_resgates r SET usado_em = now()
        FROM fidelidade_clientes cl
-      WHERE r.organization_id = $1 AND r.codigo = $2 AND r.usado_em IS NULL AND cl.id = r.cliente_id
+      WHERE r.organization_id = $1 AND r.codigo = $2 AND r.usado_em IS NULL
+        AND cl.id = r.cliente_id AND cl.organization_id = r.organization_id
       RETURNING r.id, r.codigo, r.descricao_premio, r.usado_em, cl.nome, cl.whatsapp`,
     [organizationId, codigo]
   );

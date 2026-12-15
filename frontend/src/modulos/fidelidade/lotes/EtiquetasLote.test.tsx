@@ -119,12 +119,12 @@ describe('EtiquetasLote', () => {
     vi.mocked(api.lerLote).mockResolvedValue({ ...lote, zero_lactose: true, nutricao, composicao: [item] });
     vi.mocked(api.atualizarComposicao).mockResolvedValue({ ...lote, zero_lactose: true, nutricao: { ...nutricao, contem_lactose: false }, composicao: [{ ...item, lactose: 'nao' }] });
     abrir();
-    expect(await screen.findByText(/a receita tem lactose/)).toBeInTheDocument();
+    expect(await screen.findByText(/você digitou lactose no rótulo/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Imprimir 3 etiquetas' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Editar Creme de leite' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Salvar Creme zero' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Imprimir 3 etiquetas' })).toBeEnabled());
-    expect(screen.queryByText(/a receita tem lactose/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/você digitou lactose no rótulo/)).not.toBeInTheDocument();
   });
 
   it('avisa quando o rendimento não bate com os 120 ml', async () => {

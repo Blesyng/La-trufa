@@ -50,7 +50,7 @@ function ehDindim({ nome, categoria }) {
 }
 
 /** Tabela nutricional de uma unidade, pela receita atual. */
-async function nutricaoDaReceita(db, organizationId, receitaId) {
+async function nutricaoDaReceita(db, organizationId, receitaId, outrosTextos = []) {
   if (receitaId === null || receitaId === undefined) return SEM_NUTRICAO;
   const { rows: receita } = await db.query(
     'SELECT nome, categoria, rendimento_unidades, peso_por_unidade_g FROM recipes WHERE organization_id = $1 AND id = $2',
@@ -68,6 +68,7 @@ async function nutricaoDaReceita(db, organizationId, receitaId) {
   return calcularNutricao({
     itens, rendimento: Number(receita[0].rendimento_unidades), pesoUnidadeG: Number(receita[0].peso_por_unidade_g) || null,
     porcaoMl: ehDindim(receita[0]) ? PORCAO_DINDIM_ML : null,
+    vendidoZero: [receita[0].nome, receita[0].categoria, ...outrosTextos].some((t) => t && ehZeroLactose(t)),
   });
 }
 
@@ -77,19 +78,19 @@ async function nutricaoDaReceita(db, organizationId, receitaId) {
  */
 async function comNutricao(db, organizationId, linha) {
   if (linha.nutricao?.completo && linha.nutricao.versao === VERSAO_TABELA) return linha;
-  return { ...linha, nutricao: await nutricaoDaReceita(db, organizationId, linha.receita_id) };
+  return { ...linha, nutricao: await nutricaoDaReceita(db, organizationId, linha.receita_id, textosDoSabor(linha)) };
 }
 
 const JUNTA_PRODUTO = `JOIN products p ON p.id = l.product_id AND p.organization_id = l.organization_id
   LEFT JOIN recipes r ON r.id = p.receita_id AND r.organization_id = p.organization_id`;
 const COLUNAS_SABOR = 'p.receita_id, p.nome AS produto_nome, p.categoria AS produto_categoria, r.nome AS receita_nome, r.categoria AS receita_categoria';
 
+const textosDoSabor = (l) => [l.sabor_nome, l.produto_nome, l.produto_categoria, l.receita_nome, l.receita_categoria];
 /** O sabor é vendido como zero lactose: pelo nome ou pela categoria "0 Lactose". */
-const vendidoComoZero = (l) =>
-  [l.sabor_nome, l.produto_nome, l.produto_categoria, l.receita_nome, l.receita_categoria].some((t) => t && ehZeroLactose(t));
+const vendidoComoZero = (l) => textosDoSabor(l).some((t) => t && ehZeroLactose(t));
 
 /** Ingredientes atuais da receita, com o que cada um traz para o aviso. É por aqui que a loja corrige. */
-async function ingredientesDaReceita(db, organizationId, receitaId) {
+async function ingredientesDaReceita(db, organizationId, receitaId, vendidoZero = false) {
   if (receitaId === null || receitaId === undefined) return [];
   const { rows } = await db.query(
     `SELECT DISTINCT i.id, i.nome, i.alergenos, i.nutricao
@@ -98,7 +99,7 @@ async function ingredientesDaReceita(db, organizationId, receitaId) {
     [organizationId, receitaId]
   );
   return rows.map((i) => {
-    const lactose = lactoseDoItem(i);
+    const lactose = lactoseDoItem(i, { vendidoZero });
     // Laticínio zero lactose continua com a proteína do leite: o alérgeno precisa estar marcado.
     const laticinio = lactose > 0 || (ehZeroLactose(i.nome) && /leite|creme|iogurte|queijo|manteiga|requeij|chantil/i.test(i.nome)
       && !/coco|soja|aveia|amendoa|amêndoa|arroz|veg/i.test(i.nome));
@@ -114,11 +115,11 @@ async function ingredientesDaReceita(db, organizationId, receitaId) {
 }
 
 /** A receita (ou um ingrediente) foi alterada depois que o lote foi feito. */
-async function receitaMudou(db, organizationId, lote, receitaId) {
+async function receitaMudou(db, organizationId, lote, receitaId, textos = []) {
   if (receitaId === null || receitaId === undefined) return false;
   const atual = await composicaoDaReceita(db, organizationId, receitaId);
   if (!isDeepStrictEqual(atual.ingredientes, lote.ingredientes) || !isDeepStrictEqual(atual.alergenos, [...lote.alergenos].sort())) return true;
-  return !isDeepStrictEqual(JSON.parse(JSON.stringify(await nutricaoDaReceita(db, organizationId, receitaId))), lote.nutricao);
+  return !isDeepStrictEqual(JSON.parse(JSON.stringify(await nutricaoDaReceita(db, organizationId, receitaId, textos))), lote.nutricao);
 }
 
 /**
@@ -161,7 +162,7 @@ async function criarLote(cliente, organizationId, { movimentoId, produto, quanti
     throw regraDeNegocio(`Cada lote com etiquetas tem no máximo ${MAX_ETIQUETAS} unidades. Divida a produção em mais lotes.`);
   }
   const { ingredientes, alergenos } = await composicaoDaReceita(cliente, organizationId, produto.receita_id);
-  const nutricao = await nutricaoDaReceita(cliente, organizationId, produto.receita_id);
+  const nutricao = await nutricaoDaReceita(cliente, organizationId, produto.receita_id, [produto.nome, produto.categoria]);
   const codigoLote = await proximoCodigoLote(cliente, organizationId, fabricadoEm);
   const { rows } = await cliente.query(
     `INSERT INTO lotes_producao AS l
@@ -214,8 +215,8 @@ async function obterLote(pool, organizationId, id) {
     codigos,
     receita_id: receitaId === null ? null : Number(receitaId),
     zero_lactose: vendidoComoZero(rows[0]),
-    composicao: await ingredientesDaReceita(pool, organizationId, receitaId),
-    receita_mudou: await receitaMudou(pool, organizationId, lote, receitaId),
+    composicao: await ingredientesDaReceita(pool, organizationId, receitaId, vendidoComoZero(rows[0])),
+    receita_mudou: await receitaMudou(pool, organizationId, lote, receitaId, textosDoSabor(rows[0])),
   };
 }
 
@@ -240,14 +241,14 @@ async function criarCodigos(pool, organizationId, id) {
 /** Copia de novo ingredientes, alérgenos e tabela nutricional da receita (quando o cadastro foi corrigido antes de imprimir). */
 async function atualizarComposicao(pool, organizationId, id) {
   const { rows } = await pool.query(
-    `SELECT p.receita_id FROM lotes_producao l
+    `SELECT p.receita_id, p.nome AS produto_nome, p.categoria AS produto_categoria, l.sabor_nome FROM lotes_producao l
        JOIN products p ON p.id = l.product_id AND p.organization_id = l.organization_id
       WHERE l.organization_id = $1 AND l.id = $2`,
     [organizationId, id]
   );
   if (rows.length === 0) throw regraDeNegocio(MSG_NAO_ENCONTRADO, 404);
   const { ingredientes, alergenos } = await composicaoDaReceita(pool, organizationId, rows[0].receita_id);
-  const nutricao = await nutricaoDaReceita(pool, organizationId, rows[0].receita_id);
+  const nutricao = await nutricaoDaReceita(pool, organizationId, rows[0].receita_id, textosDoSabor(rows[0]));
   await pool.query(
     'UPDATE lotes_producao SET ingredientes = $3::jsonb, alergenos = $4, nutricao = $5::jsonb WHERE organization_id = $1 AND id = $2',
     [organizationId, id, JSON.stringify(ingredientes), alergenos, JSON.stringify(nutricao)]
@@ -318,7 +319,7 @@ async function criarDeProducao(pool, organizationId, corpo, usuarioId) {
     // Serializa a loja antes de conferir: dois toques no botão não criam dois lotes.
     await cliente.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))', [`lotes:${organizationId}`]);
     const { rows } = await cliente.query(
-      `SELECT p.id, p.nome, p.receita_id FROM stock_movements sm
+      `SELECT p.id, p.nome, p.categoria, p.receita_id FROM stock_movements sm
          JOIN products p ON p.id = sm.item_id AND p.organization_id = sm.organization_id
         WHERE ${FILTRO_SEM_LOTE} AND sm.id = $2`,
       [organizationId, movimentoId]

@@ -28,10 +28,12 @@ function arredondar(nutriente, valor) {
 }
 
 /** Lactose por 100 g do item: número, ou null quando não dá para saber. O rótulo da loja vale mais que o nome. */
-function lactoseDoItem({ nome, nutricao }) {
+function lactoseDoItem({ nome, nutricao }, { vendidoZero = false } = {}) {
   const digitada = nutricao?.por_100?.lactose_g;
   if (digitada !== null && digitada !== undefined) return Number(digitada);
   if (ehZeroLactose(nome)) return 0;
+  // Sabor vendido como zero lactose: a loja declara que usa o insumo zero; só o nome genérico não trava.
+  if (vendidoZero && buscarReferencia(nome)) return 0;
   // Rótulo digitado sem a linha de lactose: o valor da referência pode não ser o desta marca.
   if (nutricao?.por_100) return null;
   const ref = buscarReferencia(nome);
@@ -40,7 +42,7 @@ function lactoseDoItem({ nome, nutricao }) {
 }
 
 /** Muda quando a conta muda: tabela congelada com versão antiga é refeita pela receita. */
-const VERSAO_TABELA = 2;
+const VERSAO_TABELA = 3;
 
 /**
  * itens: [{ nome, quantidade, unidade (g|kg|ml|L|un), nutricao }] já só com ingredientes.
@@ -49,7 +51,7 @@ const VERSAO_TABELA = 2;
  * porcaoMl: porção padronizada em volume (dindim). A conta passa a ser por 100 ml e por essa porção, sem usar
  * o rendimento; volume_por_unidade_ml mostra quanto a receita daria de fato.
  */
-function calcularNutricao({ itens, rendimento, pesoUnidadeG = null, porcaoMl = null }) {
+function calcularNutricao({ itens, rendimento, pesoUnidadeG = null, porcaoMl = null, vendidoZero = false }) {
   const faltando = [];
   const soma = Object.fromEntries(NUTRIENTES.map((n) => [n, 0]));
   let massa = 0;
@@ -59,7 +61,7 @@ function calcularNutricao({ itens, rendimento, pesoUnidadeG = null, porcaoMl = n
   const despreziveis = [];
 
   for (const item of itens) {
-    const lactose = lactoseDoItem(item);
+    const lactose = lactoseDoItem(item, { vendidoZero });
     if (lactose === null) lactoseIncerta = true;
     const proprio = item.nutricao?.por_100 ?? null;
     const ref = buscarReferencia(item.nome);

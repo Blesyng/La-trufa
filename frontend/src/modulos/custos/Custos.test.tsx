@@ -316,6 +316,7 @@ describe('Ficha do produto', () => {
       target: { value: 'Dindin de Ninho Gourmet R$ 8,00 no WhatsApp e R$ 11,00 na 99' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Preencher campos' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Preencher o formulário' }));
 
     await waitFor(() => expect(screen.getByLabelText('Nome do sabor')).toHaveValue('Dindin de Ninho Gourmet'));
     expect(screen.getByLabelText('Receita')).toHaveValue('1');

@@ -177,6 +177,7 @@ describe('Financeiro', () => {
       target: { value: 'Comprei forma de silicone R$ 45,90' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Preencher campos' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Preencher o formulário' }));
     await waitFor(() => expect(screen.getByLabelText('O que foi')).toHaveValue('Forma de silicone'));
     expect(screen.getByLabelText('Valor')).toHaveValue('45,90');
     expect(screen.getByLabelText('Data')).toHaveValue('2026-11-10');

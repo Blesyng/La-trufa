@@ -261,3 +261,13 @@ button:active, a:active {
 .etiqueta-codigo-termica image {
   filter: brightness(0);
 }
+
+/* Botão da Trufinha sobe quando a tela tem uma barra fixa de ação (ex.: resumo da venda). */
+body:has([data-barra-fixa]) .trufinha-botao {
+  bottom: calc(9.5rem + env(safe-area-inset-bottom));
+}
+@media (min-width: 1024px) {
+  body:has([data-barra-fixa]) .trufinha-botao {
+    bottom: 5rem;
+  }
+}

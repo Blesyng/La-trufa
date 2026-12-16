@@ -39,6 +39,7 @@ export const ProvedorTrufinha: React.FC<{ children: React.ReactNode }> = ({ chil
   const [erro, setErro] = useState<string | null>(null);
   const [errosAcao, setErrosAcao] = useState<Record<number, string>>({});
   const [ocupadas, setOcupadas] = useState<Record<number, boolean>>({});
+  const [forcaveis, setForcaveis] = useState<Record<number, boolean>>({});
   const carregou = useRef(false);
   const conversaRef = useRef(conversaId);
   const telaRef = useRef(pathname);
@@ -109,7 +110,7 @@ export const ProvedorTrufinha: React.FC<{ children: React.ReactNode }> = ({ chil
   const enviarTexto = useCallback(
     async (texto: string) => {
       const limpo = texto.trim();
-      if (!limpo) return;
+      if (!limpo) return true;
       setErro(null);
       setPensando(true);
       const provisoria: api.Mensagem = { id: -Date.now(), papel: 'usuario', texto: limpo, criada_em: new Date().toISOString(), acao_ids: [] };
@@ -118,9 +119,11 @@ export const ProvedorTrufinha: React.FC<{ children: React.ReactNode }> = ({ chil
         const r = await api.enviarMensagem({ ...(conversaRef.current ? { conversa_id: conversaRef.current } : {}), texto: limpo, tela: telaRef.current });
         setMensagens((m) => m.filter((x) => x.id !== provisoria.id));
         receber(r);
+        return true;
       } catch (e) {
         setMensagens((m) => m.filter((x) => x.id !== provisoria.id));
         tratarFalha(e, 'Não consegui responder agora. Tente de novo.');
+        return false;
       } finally {
         setPensando(false);
       }
@@ -135,8 +138,11 @@ export const ProvedorTrufinha: React.FC<{ children: React.ReactNode }> = ({ chil
       try {
         const r = await api.enviarMensagemAudio(audio, mimeType, conversaRef.current ?? undefined, telaRef.current);
         receber(r);
+        return null;
       } catch (e) {
         tratarFalha(e, 'Não consegui entender o áudio. Tente de novo ou escreva.');
+        const t = (e as { response?: { data?: { transcricao?: unknown } } } | null)?.response?.data?.transcricao;
+        return typeof t === 'string' ? t : null;
       } finally {
         setPensando(false);
       }
@@ -171,7 +177,7 @@ export const ProvedorTrufinha: React.FC<{ children: React.ReactNode }> = ({ chil
     window.dispatchEvent(new CustomEvent(EVENTO_DADOS_ALTERADOS, { detail: { modulos } }));
 
   const rodarAcao = useCallback(
-    async (id: number, chamar: () => Promise<{ acao: api.Acao; mensagem?: api.Mensagem | null }>, muda: boolean) => {
+    async (id: number, chamar: () => Promise<{ acao: api.Acao; mensagem?: api.Mensagem | null; pode_forcar?: boolean }>, muda: boolean) => {
       setOcupadas((o) => ({ ...o, [id]: true }));
       setErrosAcao((e) => {
         const n = { ...e };
@@ -181,12 +187,15 @@ export const ProvedorTrufinha: React.FC<{ children: React.ReactNode }> = ({ chil
       try {
         const r = await chamar();
         mesclarAcoes([r.acao]);
+        setForcaveis((f) => ({ ...f, [id]: r.pode_forcar === true }));
         const msg = r.mensagem;
         if (msg) setMensagens((atual) => (atual.some((m) => m.id === msg.id) ? atual : [...atual, msg]));
         if (muda) avisarAlteracao(r.acao.modulos_afetados ?? []);
       } catch (e) {
         const texto = mensagemDeErro(e, 'Não consegui concluir. Tente de novo.');
         setErrosAcao((x) => ({ ...x, [id]: texto }));
+        const codigo = (e as { response?: { data?: { codigo?: unknown } } } | null)?.response?.data?.codigo;
+        if (codigo === 'mudou_depois') setForcaveis((f) => ({ ...f, [id]: true }));
       } finally {
         setOcupadas((o) => ({ ...o, [id]: false }));
       }
@@ -195,7 +204,7 @@ export const ProvedorTrufinha: React.FC<{ children: React.ReactNode }> = ({ chil
   );
 
   const confirmar = useCallback((id: number) => rodarAcao(id, () => api.confirmarAcao(id), true), [rodarAcao]);
-  const desfazer = useCallback((id: number) => rodarAcao(id, () => api.desfazerAcao(id), true), [rodarAcao]);
+  const desfazer = useCallback((id: number, opcoes?: api.OpcoesDesfazer) => rodarAcao(id, () => api.desfazerAcao(id, opcoes), true), [rodarAcao]);
   const recusar = useCallback((id: number) => rodarAcao(id, () => api.recusarAcao(id), false), [rodarAcao]);
 
   const bloqueio = bloqueioServidor ?? (status && !status.configurado ? TEXTO_NAO_LIGADA : null);
@@ -204,9 +213,9 @@ export const ProvedorTrufinha: React.FC<{ children: React.ReactNode }> = ({ chil
     () => ({
       aberto, abrir, fechar, status, bloqueio, conversaId, mensagens, acoes, pensando, erro,
       enviarTexto, enviarAudio, novaConversa, abrirConversa, confirmar, recusar, desfazer,
-      registrarAcao: (a) => mesclarAcoes([a]), errosAcao, ocupadas,
+      registrarAcao: (a) => mesclarAcoes([a]), errosAcao, ocupadas, forcaveis,
     }),
-    [aberto, abrir, fechar, status, bloqueio, conversaId, mensagens, acoes, pensando, erro, enviarTexto, enviarAudio, novaConversa, abrirConversa, confirmar, recusar, desfazer, mesclarAcoes, errosAcao, ocupadas],
+    [aberto, abrir, fechar, status, bloqueio, conversaId, mensagens, acoes, pensando, erro, enviarTexto, enviarAudio, novaConversa, abrirConversa, confirmar, recusar, desfazer, mesclarAcoes, errosAcao, ocupadas, forcaveis],
   );
 
   return <TrufinhaContext.Provider value={valor}>{children}</TrufinhaContext.Provider>;

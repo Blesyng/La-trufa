@@ -1,7 +1,7 @@
 'use strict';
 const { regraDeNegocio } = require('../../utils/http');
 
-const MAX_LINHAS = 50;
+const MAX_LINHAS = 100;
 const MAX_TEXTO_CAMPO = 500;
 // Nunca vai para o modelo: segredos, tokens, hashes e dados do sistema (foto pesada incluída).
 const CHAVE_PROIBIDA = /(hash|token|senha|password|secret|segredo|refresh|api_?key|^foto$|ip_?address|user_?agent)/i;
@@ -37,12 +37,10 @@ function dinheiro(centavos) {
   return `R$ ${Math.floor(n / 100).toLocaleString('pt-BR')},${String(n % 100).padStart(2, '0')}`;
 }
 
-/** Foto da linha inteira (sem id/loja/carimbos) para o antes/desfazer. */
-const COLUNAS_FORA = ['id', 'organization_id', 'created_at', 'updated_at'];
-
+/** Retrato da linha para o antes/desfazer. A imagem do produto fica de fora: a Trufinha não mexe nela e ela é pesada. */
 async function fotoDaLinha(q, tabela, organizationId, id, { travar = false } = {}) {
   const { rows } = await q.query(
-    `SELECT to_jsonb(t) AS foto FROM ${tabela} t WHERE t.id = $1 AND t.organization_id = $2${travar ? ' FOR UPDATE' : ''}`,
+    `SELECT to_jsonb(t) - 'foto' AS foto FROM ${tabela} t WHERE t.id = $1 AND t.organization_id = $2${travar ? ' FOR UPDATE' : ''}`,
     [id, organizationId]
   );
   return rows[0] ? rows[0].foto : null;
@@ -78,7 +76,24 @@ async function apagarCriado(q, sql, params) {
   }
 }
 
+/** Erro de alteração posterior: a tela pode oferecer "restaurar mesmo assim" (forcar). */
+function erroMudouDepois() {
+  const erro = regraDeNegocio(MSG_MUDOU_DEPOIS, 409);
+  erro.codigo = 'mudou_depois';
+  return erro;
+}
+
+/** Erro que a usuária pode entender: regra de negócio, nome repetido ou cadastro em uso. Outros: null (defeito). */
+function comoRegra(erro) {
+  if (erro && erro.isRegraDeNegocio) return erro;
+  if (erro && erro.code === '23505') return regraDeNegocio('Já existe outro cadastro com esse nome ou dado.', 409);
+  if (erro && erro.code === '23503') return regraDeNegocio(MSG_USADO_DEPOIS, 409);
+  return null;
+}
+
 module.exports = {
+  erroMudouDepois,
+  comoRegra,
   MAX_LINHAS,
   paraOModelo,
   centavosParaReais,

@@ -8,6 +8,13 @@ export interface DetalheAcao {
 
 export type StatusAcao = 'proposta' | 'executada' | 'recusada' | 'desfeita' | 'falhou';
 
+/** Um cadastro dentro de uma alteração em lote (índice usado para restaurar só ele). */
+export interface ItemLote {
+  indice: number;
+  nome: string;
+  desfeita: boolean;
+}
+
 export interface Acao {
   id: number;
   conversa_id: number;
@@ -21,7 +28,18 @@ export interface Acao {
   criada_em: string;
   executada_em: string | null;
   desfeita_em: string | null;
+  itens?: ItemLote[];
+  /** Quem pediu a alteração. */
+  usuario?: string | null;
 }
+
+export interface OpcoesDesfazer {
+  itens?: number[];
+  forcar?: boolean;
+}
+
+/** O servidor corta em 75 s; pedidos grandes fazem várias consultas. */
+const ESPERA_MS = 95_000;
 
 export interface Mensagem {
   id: number;
@@ -65,7 +83,7 @@ export async function buscarStatus(): Promise<StatusTrufinha> {
 }
 
 export async function enviarMensagem(corpo: { conversa_id?: number; texto: string; tela?: string }): Promise<RespostaMensagem> {
-  const { data } = await api.post<RespostaMensagem>(`${BASE}/mensagem`, corpo, { timeout: 60_000 });
+  const { data } = await api.post<RespostaMensagem>(`${BASE}/mensagem`, corpo, { timeout: ESPERA_MS });
   return data;
 }
 
@@ -73,7 +91,7 @@ export async function enviarMensagemAudio(audio: Blob, mimeType: string, convers
   const { data } = await api.post<RespostaMensagem>(`${BASE}/mensagem-audio`, audio, {
     params: { ...(conversaId ? { conversa_id: conversaId } : {}), ...(tela ? { tela } : {}) },
     headers: { 'Content-Type': mimeType },
-    timeout: 60_000,
+    timeout: ESPERA_MS,
   });
   return data;
 }
@@ -93,7 +111,7 @@ export async function apagarConversa(id: number): Promise<void> {
 }
 
 export async function confirmarAcao(id: number): Promise<{ acao: Acao; mensagem?: Mensagem | null }> {
-  const { data } = await api.post(`${BASE}/acoes/${id}/confirmar`, {}, { timeout: 60_000 });
+  const { data } = await api.post(`${BASE}/acoes/${id}/confirmar`, {}, { timeout: ESPERA_MS });
   return data;
 }
 
@@ -102,12 +120,15 @@ export async function recusarAcao(id: number): Promise<{ acao: Acao }> {
   return data;
 }
 
-export async function desfazerAcao(id: number): Promise<{ acao: Acao; mensagem?: Mensagem | null }> {
-  const { data } = await api.post(`${BASE}/acoes/${id}/desfazer`, {}, { timeout: 60_000 });
+export async function desfazerAcao(id: number, opcoes: OpcoesDesfazer = {}): Promise<{ acao: Acao; mensagem?: Mensagem | null; pode_forcar?: boolean }> {
+  const { data } = await api.post(`${BASE}/acoes/${id}/desfazer`, opcoes, { timeout: ESPERA_MS });
   return data;
 }
 
-export async function listarAcoesExecutadas(): Promise<Acao[]> {
-  const { data } = await api.get<Acao[]>(`${BASE}/acoes`, { params: { status: 'executada' } });
+export const ACOES_POR_PAGINA = 50;
+
+/** Registro do que foi alterado, do mais novo para o mais antigo. */
+export async function listarAlteracoes(antesDe?: number): Promise<Acao[]> {
+  const { data } = await api.get<Acao[]>(`${BASE}/acoes`, { params: { status: 'executada,desfeita', ...(antesDe ? { antes_de: antesDe } : {}) } });
   return data;
 }

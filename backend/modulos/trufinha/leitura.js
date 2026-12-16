@@ -1,7 +1,7 @@
 'use strict';
 /**
  * Ferramentas de LEITURA da Trufinha. Executam direto, sempre com o organization_id da sessão,
- * chamando os serviços dos módulos quando existem. Saída limitada (50 linhas) e filtrada por
+ * chamando os serviços dos módulos quando existem. Saída limitada (100 linhas por página) e filtrada por
  * paraOModelo (sem hash, token, segredo). Nunca expõe usuários do sistema nem logs de acesso.
  */
 const { regraDeNegocio } = require('../../utils/http');
@@ -12,12 +12,14 @@ const produtos = require('../produtos/servico');
 const clientes = require('../clientes/servico');
 const pedidos = require('../pedidos/servico');
 const lotes = require('../lotes/servico');
+const estoque = require('../estoque/servico');
 const relatorios = require('../relatorios/servico');
 const calc = require('../relatorios/calculo');
 const { MAX_LINHAS } = require('./util');
 
 const str = (v) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 100) : undefined);
 const LIMITE = String(MAX_LINHAS);
+const pagina = (a) => String(Number.isSafeInteger(a.pagina) && a.pagina > 0 ? a.pagina : 1);
 
 function idObrigatorio(v, nome = 'id') {
   const id = idDoParametro(v);
@@ -32,18 +34,18 @@ const obj = (properties = {}, required = []) => ({ type: 'object', properties, .
 const LEITURAS = {
   listar_insumos: {
     descricao: 'Lista insumos da despensa (ingredientes, embalagens, utensílios) com preço da embalagem em centavos, custo por unidade e saldo de estoque. Use busca por nome.',
-    parametros: obj({ busca: S }),
+    parametros: obj({ busca: S, pagina: N }),
     async executar({ pool, organizationId }, a) {
-      const c = insumos.validarConsulta({ q: str(a.busca), limit: LIMITE });
+      const c = insumos.validarConsulta({ q: str(a.busca), limit: LIMITE, page: pagina(a) });
       const r = await insumos.listarInsumos(pool, organizationId, c);
       return { total: r.total, itens: r.items };
     },
   },
   listar_receitas: {
     descricao: 'Lista receitas (nome, categoria, rendimento, custo unitário em centavos). Para ingredientes de uma receita use buscar_receita.',
-    parametros: obj({ busca: S }),
+    parametros: obj({ busca: S, pagina: N }),
     async executar({ pool, organizationId }, a) {
-      const c = receitas.validarConsulta({ q: str(a.busca), limit: LIMITE });
+      const c = receitas.validarConsulta({ q: str(a.busca), limit: LIMITE, page: pagina(a) });
       const r = await receitas.listarReceitas(pool, organizationId, c);
       return { total: r.total, itens: r.items };
     },
@@ -59,9 +61,9 @@ const LEITURAS = {
   },
   listar_produtos: {
     descricao: 'Lista sabores/produtos vendáveis com preço em centavos, categoria, custo e se estão ativos. Use busca por nome.',
-    parametros: obj({ busca: S, incluir_inativos: { type: 'boolean' } }),
+    parametros: obj({ busca: S, pagina: N, incluir_inativos: { type: 'boolean' } }),
     async executar({ pool, organizationId }, a) {
-      const c = produtos.validarConsulta({ q: str(a.busca), limit: LIMITE, ativo: a.incluir_inativos ? 'todos' : 'true' });
+      const c = produtos.validarConsulta({ q: str(a.busca), limit: LIMITE, page: pagina(a), ativo: a.incluir_inativos ? 'todos' : 'true' });
       const r = await produtos.listarProdutos(pool, organizationId, c);
       return { total: r.total, itens: r.items };
     },
@@ -77,9 +79,9 @@ const LEITURAS = {
   },
   listar_pedidos: {
     descricao: 'Lista pedidos e encomendas. Filtros: entrega_de/entrega_ate (ISO com fuso, ex. 2026-12-20T00:00:00-03:00), status (recebido, sinal_pago, em_producao, pronto, entregue, cancelado; pode separar por vírgula), cliente_id, numero.',
-    parametros: obj({ entrega_de: S, entrega_ate: S, status: S, cliente_id: N, numero: N }),
+    parametros: obj({ entrega_de: S, entrega_ate: S, status: S, cliente_id: N, numero: N, pagina: N }),
     async executar({ pool, organizationId }, a) {
-      const q = { limit: LIMITE, ordem: 'entrega', direcao: 'asc' };
+      const q = { limit: LIMITE, page: pagina(a), ordem: 'entrega', direcao: 'asc' };
       if (str(a.entrega_de)) q.entrega_de = a.entrega_de;
       if (str(a.entrega_ate)) q.entrega_ate = a.entrega_ate;
       if (str(a.status)) q.status = a.status.replace(/\s/g, '');
@@ -101,9 +103,9 @@ const LEITURAS = {
   },
   listar_clientes: {
     descricao: 'Busca clientes por nome, telefone ou e-mail.',
-    parametros: obj({ busca: S }),
+    parametros: obj({ busca: S, pagina: N }),
     async executar({ pool, organizationId }, a) {
-      const c = clientes.validarConsulta({ q: str(a.busca), limit: LIMITE });
+      const c = clientes.validarConsulta({ q: str(a.busca), limit: LIMITE, page: pagina(a) });
       const r = await clientes.listarClientes(pool, organizationId, c);
       return { total: r.total, itens: r.items };
     },
@@ -189,16 +191,33 @@ const LEITURAS = {
       return relatorios.inicio(pool, organizationId, papel, str(a.dia));
     },
   },
+  consultar_estoque: {
+    descricao: 'Saldos de estoque: item=insumo (na unidade base, com mínimo) ou item=sabor (unidades prontas no freezer). so_baixos=true traz só os que estão no mínimo ou abaixo.',
+    parametros: obj({ item: { type: 'string', enum: ['insumo', 'sabor'] }, busca: S, so_baixos: { type: 'boolean' }, pagina: N }, ['item']),
+    async executar({ pool, organizationId }, a) {
+      if (a.item !== 'sabor') {
+        const r = await estoque.saldos(pool, organizationId, {
+          q: str(a.busca) ?? null, abaixoDoMinimo: a.so_baixos ? true : null, page: Number(pagina(a)), limit: MAX_LINHAS,
+        });
+        return { total: r.total, itens: r.items };
+      }
+      const termo = (str(a.busca) ?? '').toLowerCase();
+      const { items } = await estoque.listarProdutosProntos(pool, organizationId);
+      const lista = items.filter((i) => i.nome.toLowerCase().includes(termo) && (!a.so_baixos || i.estoque_baixo));
+      const inicio = (Number(pagina(a)) - 1) * MAX_LINHAS;
+      return { total: lista.length, itens: lista.slice(inicio, inicio + MAX_LINHAS) };
+    },
+  },
   listar_acoes_recentes: {
     descricao: 'Últimas ações da Trufinha já executadas (para escolher qual desfazer com desfazer_acao).',
     parametros: obj({}),
-    async executar({ pool, organizationId, userId }) {
+    async executar({ pool, organizationId, userId, papel }) {
       const { rows } = await pool.query(
         `SELECT id, ferramenta, resumo, executada_em FROM trufinha_acoes
-          WHERE organization_id = $1 AND user_id = $2 AND status = 'executada' AND ferramenta <> 'desfazer_acao'
+          WHERE organization_id = $1 AND (user_id = $2 OR $3) AND status = 'executada' AND ferramenta <> 'desfazer_acao'
             AND criada_em > now() - interval '30 days'
           ORDER BY id DESC LIMIT 20`,
-        [organizationId, userId]
+        [organizationId, userId, papel === 'owner']
       );
       return { itens: rows };
     },

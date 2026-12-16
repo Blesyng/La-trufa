@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react';
-import type { Acao, Mensagem, StatusTrufinha } from './api';
+import type { Acao, Mensagem, OpcoesDesfazer, StatusTrufinha } from './api';
 
 export interface ValorTrufinha {
   aberto: boolean;
@@ -13,13 +13,17 @@ export interface ValorTrufinha {
   acoes: Record<number, Acao>;
   pensando: boolean;
   erro: string | null;
-  enviarTexto: (texto: string) => Promise<void>;
-  enviarAudio: (audio: Blob, mimeType: string) => Promise<void>;
+  /** false = não foi respondida (a tela devolve o texto para reenviar). */
+  enviarTexto: (texto: string) => Promise<boolean>;
+  /** Se o áudio foi entendido mas a resposta falhou, devolve a transcrição. */
+  enviarAudio: (audio: Blob, mimeType: string) => Promise<string | null>;
   novaConversa: () => void;
   abrirConversa: (id: number) => Promise<void>;
   confirmar: (id: number) => Promise<void>;
   recusar: (id: number) => Promise<void>;
-  desfazer: (id: number) => Promise<void>;
+  desfazer: (id: number, opcoes?: OpcoesDesfazer) => Promise<void>;
+  /** Ações em que algo foi editado depois: dá para restaurar mesmo assim. */
+  forcaveis: Record<number, boolean>;
   /** Registra uma ação vinda de fora (histórico) depois de mudar de estado. */
   registrarAcao: (acao: Acao) => void;
   /** Erros por ação (409 expirada etc.). */

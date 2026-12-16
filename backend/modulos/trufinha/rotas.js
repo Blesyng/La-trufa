@@ -1,13 +1,14 @@
 'use strict';
 /**
- * Rotas da Trufinha (/api/trufinha). Só owner e manager (staff 403). Limite ~20/min nas rotas de mensagem.
+ * Rotas da Trufinha (/api/trufinha). Só owner e manager (staff 403). Limite ~40/min nas rotas de mensagem.
  *
  *  GET    /status                       { configurado, modelo, voz }
  *  POST   /mensagem                     { conversa_id?, texto, tela? }
  *  POST   /mensagem-audio?conversa_id=&tela=   corpo bruto de áudio (até 1 MB)
  *  GET    /conversas | GET /conversas/:id | DELETE /conversas/:id
  *  POST   /acoes/:id/confirmar | /recusar | /desfazer
- *  GET    /acoes?status=executada
+ *                                       desfazer aceita { itens?: [índices do lote], forcar? }
+ *  GET    /acoes?status=executada,desfeita&antes_de=ID   (a dona vê as de todos da loja)
  */
 const express = require('express');
 const rateLimit = require('express-rate-limit');
@@ -25,7 +26,7 @@ function criarLimite(limites) {
   if (typeof limites?.escrita === 'function') return limites.escrita;
   return rateLimit({
     windowMs: limites?.iaJanelaMs ?? 60 * 1000,
-    limit: limites?.iaMax ?? 20,
+    limit: limites?.iaMax ?? 40,
     standardHeaders: true,
     legacyHeaders: false,
     keyGenerator: (req) => (req.user ? `usuario:${req.user.id}` : `ip:${ipKeyGenerator(req.ip)}`),
@@ -54,6 +55,9 @@ function criarRotasTrufinha({ pool, limites, fetchImpl = globalThis.fetch } = {}
       const r = await fn(req, ctxDe(req));
       return status === 204 ? res.status(204).end() : res.status(status).json(r);
     } catch (erro) {
+      if (erro && erro.isRegraDeNegocio && (erro.codigo || erro.extra)) {
+        return res.status(erro.status).json({ error: erro.message, codigo: erro.codigo, ...erro.extra });
+      }
       return responderErro(res, erro);
     }
   };
@@ -85,10 +89,10 @@ function criarRotasTrufinha({ pool, limites, fetchImpl = globalThis.fetch } = {}
   router.get('/conversas/:id', rota((req, ctx) => servico.detalharConversa(pool, ctx, idDe(req))));
   router.delete('/conversas/:id', rota((req, ctx) => servico.apagarConversa(pool, ctx, idDe(req)), 204));
 
-  router.get('/acoes', rota((req, ctx) => servico.listarAcoes(pool, ctx, typeof req.query.status === 'string' ? req.query.status : undefined)));
+  router.get('/acoes', rota((req, ctx) => servico.listarAcoes(pool, ctx, typeof req.query.status === 'string' ? req.query.status : undefined, req.query.antes_de)));
   router.post('/acoes/:id/confirmar', rota((req, ctx) => servico.confirmarAcao(ctx, idDe(req))));
   router.post('/acoes/:id/recusar', rota((req, ctx) => servico.recusarAcao(ctx, idDe(req))));
-  router.post('/acoes/:id/desfazer', rota((req, ctx) => servico.desfazerAcao(ctx, idDe(req))));
+  router.post('/acoes/:id/desfazer', rota((req, ctx) => servico.desfazerAcao(ctx, idDe(req), { itens: req.body?.itens, forcar: req.body?.forcar })));
 
   router.use((erro, _req, res, next) => {
     if (erro && (erro.type === 'entity.too.large' || erro.status === 413)) return res.status(413).json({ error: iaServico.MSG_AUDIO_GRANDE });

@@ -50,4 +50,29 @@ async function emTransacao(pool, trabalho) {
   }
 }
 
-module.exports = { poolDaTransacao, emTransacao };
+/** Um passo isolado dentro da transação: se falhar, só ele volta atrás. */
+async function emPasso(tx, trabalho) {
+  await tx.query('BEGIN');
+  try {
+    const r = await trabalho();
+    await tx.query('COMMIT');
+    return r;
+  } catch (erro) {
+    await tx.query('ROLLBACK');
+    throw erro;
+  }
+}
+
+/** Ensaio: roda de verdade e SEMPRE volta atrás. Serve para achar a recusa antes de propor. */
+async function ensaiar(pool, trabalho) {
+  const cliente = await pool.connect();
+  try {
+    await cliente.query('BEGIN');
+    return await trabalho(poolDaTransacao(cliente));
+  } finally {
+    await cliente.query('ROLLBACK').catch(() => {});
+    cliente.release();
+  }
+}
+
+module.exports = { poolDaTransacao, emTransacao, emPasso, ensaiar };

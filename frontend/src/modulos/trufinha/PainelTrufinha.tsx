@@ -17,7 +17,7 @@ export const PainelTrufinha: React.FC = () => {
   const { enviarAudio } = t;
 
   const gravador = useGravadorVoz(
-    (audio, mime) => void enviarAudio(audio, mime),
+    (audio, mime) => void enviarAudio(audio, mime).then((falado) => falado && setTexto(falado)),
     (m) => setErroVoz(m),
   );
   const gravando = gravador.estado === 'gravando';
@@ -44,7 +44,8 @@ export const PainelTrufinha: React.FC = () => {
     if (bloqueado || t.pensando || !texto.trim()) return;
     const v = texto;
     setTexto('');
-    void t.enviarTexto(v);
+    // Se não houve resposta, o texto volta para o campo (a menos que já se tenha começado outro).
+    void t.enviarTexto(v).then((ok) => !ok && setTexto((atual) => atual || v));
   };
 
   const botaoCab = 'flex min-h-12 min-w-12 items-center justify-center rounded-pilula text-creme hover:bg-vinho-escuro';
@@ -101,7 +102,7 @@ export const PainelTrufinha: React.FC = () => {
               )}
               {t.mensagens.length === 0 && !bloqueado && (
                 <p className="rounded-card bg-surface px-3 py-3 text-sm text-text-muted">
-                  Oi! Eu sou a Trufinha. Peça o que precisar, por exemplo: &quot;qual o preço do dindin de Ninho?&quot;. Antes de mudar qualquer coisa, eu pergunto se você confirma.
+                  Oi! Eu sou a Trufinha. Peça o que precisar, por exemplo: &quot;sobe 10% todos os dindins&quot; ou &quot;cadastra esta lista de insumos&quot;. Antes de mudar qualquer coisa, eu mostro a lista e pergunto se você confirma. Dá para desfazer depois.
                 </p>
               )}
               {t.mensagens.map((m) => (
@@ -146,7 +147,7 @@ export const PainelTrufinha: React.FC = () => {
                   <textarea
                     id="trufinha-texto"
                     rows={1}
-                    maxLength={1000}
+                    maxLength={8000}
                     value={texto}
                     disabled={bloqueado}
                     onChange={(e) => setTexto(e.target.value)}

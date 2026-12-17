@@ -11,6 +11,7 @@ import { reais } from '../custos/moeda';
 import AssistenteIA from '../ia/AssistenteIA';
 import { centavosDaSugestao, dentroDaLista, soSeVazio } from '../ia/preenchimento';
 import { buscarFinanceiro, type RelatorioFinanceiro } from '../relatorios/api';
+import ContaDoLucro from '../relatorios/ContaDoLucro';
 import { dataParaExibir, dataTexto, mesParaExibir, mesTexto } from '../relatorios/periodo';
 import {
   criarGasto,
@@ -146,8 +147,8 @@ const Financeiro: React.FC = () => {
             <div className="space-y-2 rounded-card bg-vinho p-5 text-white shadow-marca">
               <p className="text-xs font-extrabold uppercase tracking-wider text-coral-claro">Lucro do mês</p>
               <p className="font-marca text-4xl text-dourado" data-testid="lucro">{reais(resumo.lucro_centavos)}</p>
-              <p className="text-xs text-creme" data-testid="detalhamento-custos">
-                {`Custos: produção ${reais(resumo.custo_producao_centavos)} + taxas e entrega ${reais(resumo.taxas_centavos)} + utensílios e contas da casa ${reais(resumo.gastos_extras_centavos)}.`}
+              <p className="text-sm text-creme" data-testid="ganho-dona">
+                Com a sua mão de obra ({reais(resumo.mao_obra_centavos)}), você ganhou <strong>{reais(resumo.ganho_dona_centavos)}</strong>.
               </p>
               {comprasInsumosResumo > 0 && (
                 <p className="rounded-button bg-vinho-escuro px-3 py-2 text-xs text-creme" data-testid="aviso-producao-compras">
@@ -156,6 +157,12 @@ const Financeiro: React.FC = () => {
               )}
             </div>
           </section>
+
+          <CartaoMarca aria-labelledby="titulo-dinheiro" className="space-y-2">
+            <TituloMarca como="h2" tamanho="md" id="titulo-dinheiro">Para onde foi o dinheiro</TituloMarca>
+            <ContaDoLucro conta={resumo} />
+            <BotaoPilula variante="secundaria" onClick={() => navegar('/relatorios')}>Descontos, horas e 99 por período</BotaoPilula>
+          </CartaoMarca>
 
           <CartaoMarca aria-labelledby="titulo-grafico" className="space-y-3">
             <TituloMarca como="h2" tamanho="md" id="titulo-grafico">Últimos meses</TituloMarca>

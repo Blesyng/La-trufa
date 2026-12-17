@@ -116,8 +116,9 @@ describe('venda rápida: grade, estoque e preço editável', () => {
     const campoNinho = screen.getByLabelText(/Preço de Ninho/);
     expect(campoNinho).toHaveValue('6,00');
 
-    // Altera o preço do Ninho para R$ 5,00 (2 × 5,00 + 1 × 6,00 = R$ 16,00)
+    // R$ 5,00 nas duas unidades do Ninho (2 × 5,00 + 1 × 6,00 = R$ 16,00)
     fireEvent.change(campoNinho, { target: { value: '5,00' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Todas' }));
     expect(screen.getByText('Preço alterado')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Fechar preço' })).not.toBeInTheDocument();
     expect(screen.getByTestId('total-venda')).toHaveTextContent('R$ 16,00');
@@ -145,6 +146,36 @@ describe('venda rápida: grade, estoque e preço editável', () => {
         ],
       },
     ]);
+  });
+
+  it('desconto em 1 de 4: só uma unidade sai pelo preço novo', async () => {
+    await abrir();
+    for (let i = 0; i < 4; i += 1) mais('Ninho');
+    mudarPreco();
+    fireEvent.change(screen.getByLabelText(/Preço de Ninho/), { target: { value: '4,00' } });
+    expect(screen.getByRole('group', { name: 'Unidades de Ninho com o preço novo' })).toHaveTextContent(/1 de 4 com este preço.*3 × R\$ 6,00 \+ 1 × R\$ 4,00/);
+    expect(screen.getByTestId('total-venda')).toHaveTextContent('R$ 22,00');
+    expect(screen.getByTestId('desconto-venda')).toHaveTextContent('desconto de R$ 2,00');
+    registrarVenda();
+    await screen.findByText('Venda registrada!');
+    expect(corpos('/pedidos/venda-rapida')[0]).toMatchObject({
+      itens: [{ product_id: 1, quantidade: 3 }, { product_id: 1, quantidade: 1, preco_praticado: '4,00' }],
+    });
+  });
+
+  it('99Food: envia o cupom e recusa cupom maior que a venda', async () => {
+    await abrir();
+    mais('Ninho');
+    fireEvent.click(screen.getByRole('radio', { name: '99Food' }));
+    const cupom = screen.getByLabelText('Cupom que você bancou (R$)');
+    fireEvent.change(cupom, { target: { value: '8,00' } });
+    registrarVenda();
+    expect(await screen.findByText(/Cupom da 99 inválido/)).toBeInTheDocument();
+    expect(corpos('/pedidos/venda-rapida')).toHaveLength(0);
+    fireEvent.change(cupom, { target: { value: '2,00' } });
+    registrarVenda();
+    await screen.findByText('Venda registrada!');
+    expect(corpos('/pedidos/venda-rapida')[0]).toMatchObject({ cupom_99: '2,00' });
   });
 
   it('trocar de canal sincroniza itens não editados e mantém preço editado manualmente', async () => {
@@ -221,6 +252,7 @@ describe('venda rápida: registrar', () => {
         forma: 'dinheiro',
         chave_idempotencia: expect.any(String),
         codigo_externo: '99-555',
+        cupom_99: '0,00',
         itens: [
           { product_id: 1, quantidade: 1 },
           { product_id: 2, quantidade: 1 },

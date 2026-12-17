@@ -73,13 +73,39 @@ export function precoDaVenda(produto: ProdutoVenda, canal: Canal, textoEditado?:
 
 export type Quantidades = Record<number, number>;
 
+export interface LinhaVenda {
+  quantidade: number;
+  preco_centavos: number;
+  alterado: boolean;
+}
+
+/**
+ * Linhas de um sabor na venda. Com preço digitado, só `unidadesAlteradas` (padrão 1) saem por ele; as outras
+ * ficam no preço do canal. Ex.: 4 un. a 5,00 com uma por 3,00 = [3 x 5,00, 1 x 3,00].
+ */
+export function linhasDoSabor(p: ProdutoVenda, canal: Canal, quantidade: number, texto?: string, unidadesAlteradas = 1): LinhaVenda[] {
+  const padrao = precoNoCanal(p, canal);
+  const preco = precoDaVenda(p, canal, texto);
+  if (preco === padrao) return [{ quantidade, preco_centavos: padrao, alterado: false }];
+  const alteradas = Math.min(quantidade, Math.max(1, unidadesAlteradas));
+  return [
+    ...(quantidade > alteradas ? [{ quantidade: quantidade - alteradas, preco_centavos: padrao, alterado: false }] : []),
+    { quantidade: alteradas, preco_centavos: preco, alterado: true },
+  ];
+}
+
 export function somarTotal(
   produtos: ProdutoVenda[],
   quantidades: Quantidades,
   canal: Canal,
-  precos?: Record<number, string>
+  precos?: Record<number, string>,
+  alteradas?: Record<number, number>
 ): number {
-  return produtos.reduce((soma, p) => soma + precoDaVenda(p, canal, precos?.[p.id]) * (quantidades[p.id] ?? 0), 0);
+  return produtos.reduce((soma, p) => {
+    const qtd = quantidades[p.id] ?? 0;
+    if (qtd === 0) return soma;
+    return soma + linhasDoSabor(p, canal, qtd, precos?.[p.id], alteradas?.[p.id]).reduce((s, l) => s + l.quantidade * l.preco_centavos, 0);
+  }, 0);
 }
 
 export function contarUnidades(quantidades: Quantidades): number {

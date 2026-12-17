@@ -184,6 +184,13 @@ const LEITURAS = {
       return relatorios.financeiro(pool, organizationId, str(a.mes), String(qtd));
     },
   },
+  resumo_do_periodo: {
+    descricao: 'Para onde foi o dinheiro entre duas datas (AAAA-MM-DD): faturamento, ingredientes, embalagem, mão de obra, horas de produção, descontos dados, cupom, taxas e repasse da 99, perdas, prêmios, lucro, e ingredientes em reais: comprado, usado e o que ainda há em estoque.',
+    parametros: obj({ de: S, ate: S }, ['de', 'ate']),
+    async executar({ pool, organizationId }, a) {
+      return relatorios.resumoDoPeriodo(pool, organizationId, str(a.de), str(a.ate));
+    },
+  },
   resumo_do_dia: {
     descricao: 'Painel de um dia (AAAA-MM-DD; sem data = hoje): vendas do dia e do mês, sabor campeão, encomendas próximas, alertas de estoque.',
     parametros: obj({ dia: S }),

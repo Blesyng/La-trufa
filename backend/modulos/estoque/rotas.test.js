@@ -31,7 +31,7 @@ const CAMPOS_MOVIMENTO = [
 
 const CAMPOS_SALDO = ['abaixo_do_minimo', 'estoque_minimo_base', 'id', 'nome', 'saldo_base', 'unidade_base'].sort();
 const CAMPOS_PRODUTO_PRONTO = [
-  'categoria', 'estoque_baixo', 'estoque_minimo', 'foto', 'id', 'nome',
+  'categoria', 'estoque_baixo', 'estoque_minimo', 'foto', 'id', 'minutos_unidade', 'nome',
   'preco_99food_centavos', 'preco_centavos', 'recipe_id', 'saldo_unidades', 'validade_dias', 'lotes',
 ].sort();
 

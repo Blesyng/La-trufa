@@ -14,9 +14,10 @@
  *   lucro(P)     = P x (1 - pag) - entrega / n - CU
  *   sugerido     = teto( (CU + entrega / n) / (1 - pag - margem) )     margem sobre o PREÇO
  *
- * 99Food (comissão c, pagamento online t e cupom bancado k, todos sobre o preço de tabela)
- *   lucro(P)     = P x (1 - c - t - k) - fixa / n - CU
- *   sugerido     = teto( (L_whats + CU + fixa / n) / (1 - c - t - k) )
+ * 99Food (cupom bancado k sobre o preço; comissão c e pagamento online t sobre o que sobra do cupom)
+ *   retido       = (1 - k) x (1 - c - t)
+ *   lucro(P)     = P x retido - fixa / n - CU
+ *   sugerido     = teto( (L_whats + CU + fixa / n) / retido )
  *   onde L_whats é o lucro por unidade do WhatsApp NO PREÇO PRATICADO (sem preço praticado, no sugerido): a 99 só
  *   "empata" com o WhatsApp se devolver ao bolso o mesmo valor em reais por unidade.
  *
@@ -76,12 +77,19 @@ function lucroWhatsappExato(precoCentavos, cu, config) {
   return racional.subtrai(racional.subtrai(receita, c.entrega), exigeRacional(cu, 'Custo unitário'));
 }
 
+/** Fração do preço que fica com a loja na 99: (1 - cupom) x (1 - comissão - pagamento online). */
+function retido99(c) {
+  return racional.multiplica(
+    racional.subtrai(um(), c.cupom99),
+    racional.subtrai(racional.subtrai(um(), c.comissao99), c.pagamento99)
+  );
+}
+
 /** Lucro por unidade na 99 ao preço P (centavos inteiros). Devolve racional exato. */
 function lucro99Exato(precoCentavos, cu, config) {
   const c = normalizarConfig(config);
   const p = centavos(precoCentavos, 'Preço');
-  const taxas = racional.soma(racional.soma(c.comissao99, c.pagamento99), c.cupom99);
-  const receita = racional.multiplica(p, racional.subtrai(um(), taxas));
+  const receita = racional.multiplica(p, retido99(c));
   return racional.subtrai(racional.subtrai(receita, c.fixa99), exigeRacional(cu, 'Custo unitário'));
 }
 
@@ -103,9 +111,9 @@ function precoSugeridoWhatsapp(cu, config) {
 function precoSugerido99(cu, config, precoWhatsapp = null) {
   const c = normalizarConfig(config);
   const custo = exigeRacional(cu, 'Custo unitário');
-  const taxas = racional.soma(racional.soma(c.comissao99, c.pagamento99), c.cupom99);
-  const denominador = racional.subtrai(um(), taxas);
-  if (denominador.n <= 0n) {
+  const denominador = retido99(c);
+  const soma = racional.soma(racional.soma(c.comissao99, c.pagamento99), c.cupom99);
+  if (denominador.n <= 0n || racional.compara(soma, um()) >= 0) {
     throw new RangeError('Comissão, pagamento online e cupom da 99 somam 100% ou mais: não existe preço que feche a conta.');
   }
   const base = precoWhatsapp === null ? precoSugeridoWhatsapp(custo, config) : precoWhatsapp;

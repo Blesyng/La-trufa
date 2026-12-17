@@ -8,7 +8,7 @@ describe('Custos e taxas', () => {
     abrir('/custos', { 'GET /custos/config': { status: 200, corpo: CONFIG } });
     expect(await screen.findByLabelText('Valor da sua hora de trabalho')).toHaveValue('20,00');
     expect(screen.getByLabelText('Gás, luz e água (%)')).toHaveValue('10');
-    expect(screen.getByLabelText('Taxa de pagamento (%)')).toHaveValue('2');
+    expect(screen.getByLabelText('Taxa do cartão (%)')).toHaveValue('2');
     expect(screen.getByLabelText('Custo da entrega própria, por pedido')).toHaveValue('5,00');
     expect(screen.getByLabelText('Margem desejada (%)')).toHaveValue('30');
     expect(screen.getByLabelText('Comissão da 99 (%)')).toHaveValue('23');

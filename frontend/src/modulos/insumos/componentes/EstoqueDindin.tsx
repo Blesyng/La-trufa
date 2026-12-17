@@ -454,6 +454,8 @@ const FormularioProducao: React.FC<{
   const [quantidade, setQuantidade] = useState('10');
   const [fabricadoEm, setFabricadoEm] = useState(hojeIso);
   const [validade, setValidade] = useState(String(produto.validade_dias));
+  const [horasGastas, setHorasGastas] = useState('');
+  const [minutosGastos, setMinutosGastos] = useState('');
   const [baixarInsumos, setBaixarInsumos] = useState(temReceita);
   const [gerarEtiquetas, setGerarEtiquetas] = useState(true);
   const [motivo, setMotivo] = useState('');
@@ -461,6 +463,7 @@ const FormularioProducao: React.FC<{
   const [enviando, setEnviando] = useState(false);
   const enviandoRef = useRef(false);
   const diasValidade = lerInteiro(validade);
+  const previsto = Math.round((produto.minutos_unidade ?? 0) * (lerInteiro(quantidade) ?? 0));
   const venceEm = fabricadoEm && diasValidade !== null && diasValidade >= 1 && diasValidade <= 3650 ? somarDias(fabricadoEm, diasValidade) : null;
 
   const enviar = async (evento: React.FormEvent<HTMLFormElement>) => {
@@ -483,6 +486,11 @@ const FormularioProducao: React.FC<{
       setErro('Informe quantos dias dura (de 1 a 3650).');
       return;
     }
+    const tempo = Number(horasGastas || 0) * 60 + Number(minutosGastos || 0);
+    if (tempo > 6000) {
+      setErro('Confira o tempo: o máximo é 100 horas.');
+      return;
+    }
     enviandoRef.current = true;
     setEnviando(true);
     setErro(null);
@@ -494,6 +502,7 @@ const FormularioProducao: React.FC<{
         fabricado_em: fabricadoEm,
         validade_dias: diasValidade,
         baixar_insumos: temReceita ? baixarInsumos : false,
+        ...(tempo > 0 ? { minutos_producao: tempo } : {}),
         ...(gerarEtiquetas ? { gerar_etiquetas: true } : {}),
         ...(motivo.trim() ? { motivo: motivo.trim() } : {}),
       });
@@ -594,6 +603,33 @@ const FormularioProducao: React.FC<{
           </p>
         )}
       </div>
+
+      <fieldset className="space-y-1">
+        <legend className={CLASSE_ROTULO}>Quanto tempo levou? (opcional)</legend>
+        <div className="grid grid-cols-2 gap-3">
+          {([['horas', 'Horas', horasGastas, setHorasGastas], ['minutos', 'Minutos', minutosGastos, setMinutosGastos]] as const).map(([id, rotulo, texto, mudar]) => (
+            <label key={id} htmlFor={`producao-${id}`} className="flex items-center gap-2 text-sm text-text-main">
+              <input
+                id={`producao-${id}`}
+                type="text"
+                inputMode="numeric"
+                autoComplete="off"
+                placeholder="0"
+                value={texto}
+                onChange={(e) => {
+                  mudar(e.target.value.replace(/\D/g, '').slice(0, 3));
+                  setErro(null);
+                }}
+                className={CLASSE_CAMPO}
+              />
+              {rotulo}
+            </label>
+          ))}
+        </div>
+        <p className={CLASSE_AJUDA}>
+          {previsto > 0 ? `Em branco, vale o tempo da receita: ${previsto} min.` : 'Serve para você saber quantas horas passou na produção.'}
+        </p>
+      </fieldset>
 
       <div className="space-y-2 rounded-card border-2 border-coral-claro bg-background p-4">
         <label className="flex min-h-12 cursor-pointer items-center gap-3 text-sm font-extrabold text-text-main">

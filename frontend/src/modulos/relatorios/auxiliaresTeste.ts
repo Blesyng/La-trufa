@@ -4,7 +4,7 @@ import { rotas as rotasCasca } from '../casca/rotas';
 import { rotas as rotasFerramentas } from '../ferramentas/rotas';
 import { rotas as rotasFinanceiro } from '../financeiro/rotas';
 import { rotas as rotasRelatorios } from './rotas';
-import type { CanalRelatorio, InicioDados, RelatorioCanais, RelatorioFinanceiro, Veredito } from './api';
+import type { CanalRelatorio, ContaLucro, InicioDados, RelatorioCanais, RelatorioFinanceiro, ResumoPeriodo, Veredito } from './api';
 
 // Auxiliares dos testes de relatórios, início, financeiro e ferramentas. Não é arquivo de teste.
 
@@ -80,8 +80,33 @@ export const INICIO: InicioDados = {
   lucro_por_hora_centavos: 1504,
 };
 
+const CONTA_ZERADA: ContaLucro = {
+  pedidos: 0, faturamento_centavos: 0, ingredientes_centavos: 0, embalagem_centavos: 0, mao_obra_centavos: 0, taxas_99_centavos: 0,
+  mensalidade_99_centavos: 0, taxa_cartao_centavos: 0, entrega_propria_centavos: 0, utensilios_centavos: 0, contas_centavos: 0,
+  perdas_centavos: 0, premios_centavos: 0, custos_centavos: 0, lucro_centavos: 0, ganho_dona_centavos: 0,
+  avisos: { vendas_estimadas: 0, sabores_sem_custo: [], gas_luz_estimado_centavos: 0 },
+};
+
+/** Período com 1 desconto (1 de 4 dindins) e 1 pedido da 99 com cupom e depósito. */
+export const RESUMO: ResumoPeriodo = {
+  de: '2026-11-24', ate: '2026-11-30',
+  resumo: { ...CONTA_ZERADA, pedidos: 2, faturamento_centavos: 3800, ingredientes_centavos: 800, mao_obra_centavos: 600, taxas_99_centavos: 672,
+    custos_centavos: 2072, lucro_centavos: 1728, ganho_dona_centavos: 2328,
+    avisos: { vendas_estimadas: 1, sabores_sem_custo: [{ nome: 'Oreo', unidades: 3 }], gas_luz_estimado_centavos: 90 } },
+  horas: { minutos: 150, minutos_previstos: 120, unidades: 40, producoes: 2, producoes_com_tempo: 1, valor_centavos: 3000, minutos_das_vendas: 30 },
+  descontos: { total_centavos: 200, vendas: 1, unidades: 1, itens: [{ pedido_id: 9, numero: 41, dia: '2026-11-29', canal: 'balcao', valor_centavos: 200,
+    detalhes: [{ nome: 'Ninho', quantidade: 1, de_centavos: 500, por_centavos: 300 }] }] },
+  materiais: { comprado_centavos: 8000, usado_centavos: 3000, perdido_centavos: 0, estoque_centavos: 5000, freezer_unidades: 12, freezer_centavos: 1200,
+    itens_negativos: 1, itens: [{ id: 1, nome: 'Leite Ninho', unidade_base: 'g', comprado_centavos: 8000, usado_centavos: 3000, usado_base: 600,
+      perdido_centavos: 0, estoque_centavos: 5000, saldo_base: 1000, sem_preco: false }] },
+  food99: { pedidos: 1, vendas_centavos: 2000, cupom_centavos: 200, comissao_centavos: 414, pagamento_online_centavos: 58, taxa_fixa_centavos: 0,
+    mensalidade_centavos: 0, taxas_centavos: 472, repasse_calculado_centavos: 1328, depositado_centavos: 1300, diferenca_centavos: -28,
+    depositos: [{ id: 3, data: '2026-11-30', valor_centavos: 1300 }] },
+};
+
 export const FINANCEIRO: RelatorioFinanceiro = (() => {
   const mes = (m: string, fat: number, custos: number, extras: number) => ({
+    ...CONTA_ZERADA, ganho_dona_centavos: fat - custos,
     mes: m, pedidos: 10, faturamento_centavos: fat, custo_producao_centavos: custos - extras, taxas_centavos: 0,
     gastos_extras_centavos: extras, utensilios_centavos: 0, contas_centavos: extras, custos_centavos: custos, lucro_centavos: fat - custos,
   });

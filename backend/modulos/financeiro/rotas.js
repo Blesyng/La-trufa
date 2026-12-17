@@ -7,6 +7,8 @@
  *  POST   /gastos               { data, descricao, categoria?, valor_centavos }
  *  PATCH  /gastos/:id           corpo parcial (PUT também aceito)
  *  DELETE /gastos/:id
+ *  POST   /repasses-99          { data, valor_centavos }: depósito da 99 (a lista sai em /api/relatorios/resumo)
+ *  DELETE /repasses-99/:id
  */
 const express = require('express');
 const { criarExigeLogin, exigePapel } = require('../../middlewares/auth');
@@ -138,6 +140,32 @@ function criarRotasFinanceiro({ pool } = {}) {
       if (atual.rows[0].origem_tipo !== null && atual.rows[0].origem_tipo !== undefined) return res.status(409).json({ error: MSG_DESPENSA });
       const r = await pool.query('DELETE FROM gastos_extras WHERE organization_id = $1 AND id = $2 AND origem_tipo IS NULL', [organizationId, id]);
       if (r.rowCount === 0) return res.status(404).json({ error: 'Gasto não encontrado.' });
+      return res.status(204).end();
+    } catch (erro) {
+      return responderErro(res, erro);
+    }
+  });
+
+  router.post('/repasses-99', async (req, res) => {
+    try {
+      const { organizationId } = escopo(req);
+      const d = validar({ data: req.body?.data, valor_centavos: req.body?.valor_centavos, descricao: 'Repasse da 99' }, false);
+      const { rows } = await pool.query(
+        `INSERT INTO repasses_99 (organization_id, data, valor_centavos, criado_por) VALUES ($1, $2, $3, $4)
+         RETURNING id, data::text AS data, valor_centavos`,
+        [organizationId, d.data, d.valor_centavos, req.user.id]
+      );
+      return res.status(201).json({ id: Number(rows[0].id), data: rows[0].data, valor_centavos: Number(rows[0].valor_centavos) });
+    } catch (erro) {
+      return responderErro(res, erro);
+    }
+  });
+
+  router.delete('/repasses-99/:id', async (req, res) => {
+    try {
+      const { organizationId } = escopo(req);
+      const r = await pool.query('DELETE FROM repasses_99 WHERE organization_id = $1 AND id = $2', [organizationId, idDoParametro(req.params.id)]);
+      if (r.rowCount === 0) return res.status(404).json({ error: 'Depósito não encontrado.' });
       return res.status(204).end();
     } catch (erro) {
       return responderErro(res, erro);

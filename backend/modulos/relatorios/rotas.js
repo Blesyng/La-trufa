@@ -4,6 +4,7 @@
  *
  *  GET  /inicio?dia=            qualquer papel; staff recebe só vendas (sem custo, lucro e horas)
  *  GET  /canais?de=&ate=        owner/manager: WhatsApp x 99Food, por sabor e veredito
+ *  GET  /resumo?de=&ate=       owner/manager: para onde foi o dinheiro, horas, descontos e repasse da 99
  *  POST /simular                owner/manager: lucro do período com taxas/preço hipotéticos da 99
  *  GET  /financeiro?mes=&meses= owner/manager: resumo do mês e série de 1 a 12 meses
  */
@@ -35,6 +36,15 @@ function criarRotasRelatorios({ pool } = {}) {
     try {
       const { organizationId } = escopo(req);
       return res.status(200).json(await servico.relatorioCanais(pool, organizationId, req.query.de, req.query.ate));
+    } catch (erro) {
+      return responderErro(res, erro);
+    }
+  });
+
+  router.get('/resumo', somenteGestao, async (req, res) => {
+    try {
+      const { organizationId } = escopo(req);
+      return res.status(200).json(await servico.resumoDoPeriodo(pool, organizationId, req.query.de, req.query.ate));
     } catch (erro) {
       return responderErro(res, erro);
     }

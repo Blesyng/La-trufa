@@ -126,6 +126,8 @@ export interface NovoPedido {
   sinal_percentual?: string;
   desconto?: string;
   codigo_externo?: string;
+  /** Cupom bancado pela loja neste pedido da 99, em reais. */
+  cupom_99?: string;
 }
 
 export async function criarPedido(corpo: NovoPedido): Promise<PedidoDetalhe> {
@@ -219,6 +221,8 @@ export interface VendaRapida {
   /** A mesma chave ao tentar de novo garante que a venda não entra duas vezes. */
   chave: string;
   codigoExterno?: string;
+  /** Só na 99Food: cupom que a loja bancou (0 = sem cupom). */
+  cupom99Centavos?: number;
   comprador?: { id: number; nome: string } | null;
   /** Códigos das etiquetas entregues (só no modo código por unidade). */
   etiquetas?: string[];
@@ -248,6 +252,7 @@ export async function registrarVendaRapida(venda: VendaRapida): Promise<Resultad
     chave_idempotencia: venda.chave,
   };
   if (venda.codigoExterno?.trim()) corpo.codigo_externo = venda.codigoExterno.trim();
+  if (venda.canal === '99food') corpo.cupom_99 = centavosParaTexto(venda.cupom99Centavos ?? 0);
   if (venda.comprador) corpo.customer_id = venda.comprador.id;
   const { data } = await api.post<{ repetido: boolean; pedido: PedidoDetalhe }>('/pedidos/venda-rapida', corpo);
   const { pedido } = data;

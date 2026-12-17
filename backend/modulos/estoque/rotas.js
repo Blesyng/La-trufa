@@ -135,6 +135,7 @@ function criarRotasEstoque({ pool } = {}) {
         fabricadoEm: corpo.fabricado_em,
         validadeDias: corpo.validade_dias,
         gerarEtiquetas: corpo.gerar_etiquetas,
+        minutosProducao: corpo.minutos_producao ?? null,
         usuarioId: req.user.id,
       });
       return res.status(201).json(resultado);

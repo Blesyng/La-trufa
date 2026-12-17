@@ -92,6 +92,8 @@ export interface ProdutoEstoque {
   estoque_minimo: number;
   saldo_unidades: number;
   estoque_baixo: boolean;
+  /** Minutos de trabalho por unidade, pela receita. */
+  minutos_unidade?: number | null;
   /** Dias sugeridos: os da receita ou 45. */
   validade_dias: number;
   /** O que vence primeiro vem primeiro. */
@@ -112,6 +114,8 @@ export interface CorpoMovimentoProduto {
   baixar_insumos?: boolean;
   fabricado_em?: string;
   validade_dias?: number;
+  /** Tempo real da produção. Sem ele, vale o da receita. */
+  minutos_producao?: number;
   /** Cria o lote e um código de fidelidade por unidade (até 300). */
   gerar_etiquetas?: boolean;
 }
@@ -190,6 +194,7 @@ function lerPagina(valor: unknown, parametros: ParametrosListagem): PaginaInsumo
 export function lerProdutoEstoque(valor: unknown): ProdutoEstoque {
   const dados = ehDicionario(valor) ? valor : {};
   return {
+    minutos_unidade: numeroOuNulo(dados.minutos_unidade),
     id: numero(dados.id),
     nome: texto(dados.nome),
     categoria: typeof dados.categoria === 'string' ? dados.categoria : null,

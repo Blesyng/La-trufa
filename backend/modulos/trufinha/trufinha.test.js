@@ -20,6 +20,8 @@ const chama = (...chamadas) => ({
   candidates: [{ content: { role: 'model', parts: chamadas.map(([name, args]) => ({ functionCall: { name, args } })) } }],
 });
 
+const erroHttp = (http, corpo = {}) => ({ http, corpo });
+
 describe('trufinha: assistente global', () => {
   let banco;
   let pool;
@@ -33,6 +35,7 @@ describe('trufinha: assistente global', () => {
     const corpo = JSON.parse(init.body);
     corposRecebidos.push({ corpo, chave: init.headers['x-goog-api-key'] });
     const proximo = fila.shift();
+    if (proximo?.http) return Promise.resolve({ ok: false, status: proximo.http, json: async () => proximo.corpo });
     const dados = typeof proximo === 'function' ? proximo(corpo) : proximo;
     if (!dados) return Promise.resolve({ ok: false, status: 500, json: async () => ({}) });
     return Promise.resolve({ ok: true, status: 200, json: async () => dados });
@@ -141,7 +144,7 @@ describe('trufinha: assistente global', () => {
 
     it('valida texto (400)', async () => {
       assert.equal((await api('POST', '/api/trufinha/mensagem', { corpo: { texto: '' } })).status, 400);
-      assert.equal((await api('POST', '/api/trufinha/mensagem', { corpo: { texto: 'x'.repeat(2001) } })).status, 400);
+      assert.equal((await api('POST', '/api/trufinha/mensagem', { corpo: { texto: 'x'.repeat(8001) } })).status, 400);
       assert.equal((await api('POST', '/api/trufinha/mensagem', { corpo: {} })).status, 400);
     });
   });
@@ -211,19 +214,43 @@ describe('trufinha: assistente global', () => {
       assert.ok(resposta.every((p) => /não permitida/i.test(p.functionResponse.response.resultado.erro)));
     });
 
-    it('limita a 6 chamadas de ferramenta por mensagem', async () => {
-      const sete = Array.from({ length: 7 }, () => ['listar_clientes', {}]);
-      const r = await dizer('muitas', [chama(...sete), fala('Ok.')]);
+    it('limita a 60 chamadas de ferramenta por mensagem e depois pede a resposta sem ferramentas', async () => {
+      const muitas = Array.from({ length: 61 }, () => ['listar_clientes', {}]);
+      const r = await dizer('muitas', [chama(...muitas), fala('Ok.')]);
       assert.equal(r.status, 200);
       const partes = corposRecebidos[1].corpo.contents.at(-1).parts;
-      assert.equal(partes.length, 7);
-      assert.ok(partes[6].functionResponse.response.resultado.erro.includes('Limite'));
-      assert.ok(partes[5].functionResponse.response.resultado.itens);
+      assert.equal(partes.length, 61);
+      assert.ok(partes[60].functionResponse.response.resultado.erro.includes('Limite'));
+      assert.ok(partes[59].functionResponse.response.resultado.itens);
+      assert.equal(corposRecebidos[1].corpo.toolConfig.functionCallingConfig.mode, 'NONE');
     });
 
-    it('falha do Gemini vira 502', async () => {
-      const r = await dizer('oi', [null]);
-      assert.equal(r.status, 502);
+    it('falha do Gemini: motivo claro, sem 502/503, e a pergunta não fica solta no histórico', async () => {
+      const conversas = await contar('trufinha_conversas');
+      const r = await dizer('oi', [erroHttp(400)]);
+      assert.equal(r.status, 500);
+      assert.match(r.json.error, /não conseguiu responder/);
+      assert.equal(await contar('trufinha_conversas'), conversas);
+
+      const cid = (await dizer('oi', [fala('Oi!')])).json.conversa_id;
+      const dia = await dizer('de novo', [erroHttp(429, { error: { details: [{ violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier' }] }] } })], { conversa_id: cid });
+      assert.equal(dia.status, 429);
+      assert.match(dia.json.error, /cota de hoje/);
+      assert.equal((await api('GET', `/api/trufinha/conversas/${cid}`)).json.mensagens.length, 2);
+    });
+
+    it('limite por minuto do Google: espera o que ele pede e continua', async () => {
+      const r = await dizer('oi', [erroHttp(429, { error: { details: [{ retryDelay: '0.01s' }] } }), fala('Oi!')]);
+      assert.equal(r.status, 200);
+      assert.equal(corposRecebidos.length, 2);
+    });
+
+    it('resposta vazia do modelo é repetida; falha depois da proposta não perde a proposta', async () => {
+      const r = await dizer('oi', [{ candidates: [{ finishReason: 'MALFORMED_FUNCTION_CALL' }] }, fala('Oi!')]);
+      assert.equal(r.status, 200);
+      const p = await dizer('gasto', [chama(['registrar_gasto', { data: '2026-12-10', descricao: 'Gás', valor_centavos: 9000 }]), erroHttp(400)]);
+      assert.equal(p.status, 200);
+      assert.equal(p.json.acoes.length, 1);
     });
 
     it('resumo_financeiro e consultar_fidelidade rodam sem erro', async () => {
@@ -447,6 +474,184 @@ describe('trufinha: assistente global', () => {
     });
   });
 
+  describe('lote e registro para restaurar', () => {
+    const acaoDe = async (id) => (await pool.query('SELECT * FROM trufinha_acoes WHERE id = $1', [id])).rows[0];
+    const preco = async (id) => Number((await pool.query('SELECT preco_centavos FROM products WHERE id = $1', [id])).rows[0].preco_centavos);
+    const criarSabor = async (nome, centavos, org = ids.orgA, extra = {}) => Number((await pool.query(
+      'INSERT INTO products (organization_id, nome, preco_centavos, categoria, ativo) VALUES ($1, $2, $3, COALESCE($4, \'Outros\'), $5) RETURNING id',
+      [org, nome, centavos, extra.categoria ?? null, extra.ativo ?? true])).rows[0].id);
+    const resposta = (i = 1) => corposRecebidos[i].corpo.contents.at(-1).parts[0].functionResponse.response.resultado;
+
+    it('sobe o preço de vários por filtro, com conta do servidor; desfazer volta todos', async () => {
+      const a = await criarSabor('Lote Um', 1000);
+      const b = await criarSabor('Lote Dois', 755);
+      const inativo = await criarSabor('Lote Parado', 500, ids.orgA, { ativo: false });
+      const outra = await criarSabor('Lote da Loja B', 1000, ids.orgB);
+      const { acaoId, proposta, confirmacao } = await proporEConfirmar('alterar_sabores_em_lote', {
+        filtro: { busca: 'lote' }, ajuste: { campo: 'preco_centavos', percentual: 10, arredondar_para_centavos: 50 },
+      });
+      assert.equal(proposta.ferramenta, 'lote');
+      assert.match(proposta.resumo, /Alterar 2 sabores \(\+10%/);
+      assert.deepEqual(proposta.detalhes, [
+        { rotulo: 'Lote Dois', antes: 'R$ 7,55', depois: 'R$ 8,50' },
+        { rotulo: 'Lote Um', antes: 'R$ 10,00', depois: 'R$ 11,00' },
+      ]);
+      assert.equal(confirmacao.status, 200, JSON.stringify(confirmacao.json));
+      assert.deepEqual([await preco(a), await preco(b), await preco(inativo), await preco(outra)], [1100, 850, 500, 1000]);
+      assert.equal(confirmacao.json.acao.itens.length, 2);
+      const log = (await acaoDe(acaoId)).efeito.itens;
+      assert.ok(log.every((i) => i.antes.preco_centavos && i.efeito.depois.preco_centavos), 'antes e depois de cada item');
+      const d = await api('POST', `/api/trufinha/acoes/${acaoId}/desfazer`);
+      assert.equal(d.status, 200, JSON.stringify(d.json));
+      assert.equal(d.json.acao.status, 'desfeita');
+      assert.deepEqual([await preco(a), await preco(b)], [1000, 755]);
+      await pool.query('DELETE FROM products WHERE id = $1', [outra]);
+    });
+
+    it('restaura um item só; o que foi mexido depois fica de fora, e forcar preserva a outra edição', async () => {
+      const a = await criarSabor('Parcial A', 1000);
+      const b = await criarSabor('Parcial B', 1000);
+      const c = await criarSabor('Parcial C', 1000);
+      const { acaoId } = await proporEConfirmar('alterar_sabores_em_lote', { filtro: { ids: [a, b, c] }, ajuste: { somar_centavos: 200 } });
+      const um = await api('POST', `/api/trufinha/acoes/${acaoId}/desfazer`, { corpo: { itens: [0] } });
+      assert.equal(um.status, 200, JSON.stringify(um.json));
+      assert.equal(um.json.acao.status, 'executada');
+      assert.deepEqual(um.json.acao.itens.map((i) => i.desfeita), [true, false, false]);
+      assert.deepEqual([await preco(a), await preco(b), await preco(c)], [1000, 1200, 1200]);
+
+      await pool.query("UPDATE products SET descricao = 'editada depois', updated_at = now() + interval '1 second' WHERE id = $1", [b]);
+      const resto = await api('POST', `/api/trufinha/acoes/${acaoId}/desfazer`);
+      assert.equal(resto.status, 200);
+      assert.equal(resto.json.pode_forcar, true);
+      assert.match(resto.json.mensagem.texto, /Parcial B/);
+      assert.deepEqual([await preco(b), await preco(c)], [1200, 1000]);
+
+      const semForcar = await api('POST', `/api/trufinha/acoes/${acaoId}/desfazer`);
+      assert.equal(semForcar.status, 409);
+      assert.equal(semForcar.json.codigo, 'mudou_depois');
+      const forcado = await api('POST', `/api/trufinha/acoes/${acaoId}/desfazer`, { corpo: { forcar: true } });
+      assert.equal(forcado.json.acao.status, 'desfeita');
+      const linha = (await pool.query('SELECT preco_centavos, descricao FROM products WHERE id = $1', [b])).rows[0];
+      assert.equal(Number(linha.preco_centavos), 1000);
+      assert.equal(linha.descricao, 'editada depois');
+    });
+
+    it('item recusado pela regra fica de fora com o motivo, e o resto muda', async () => {
+      const ok = await criarSabor('Margem Boa', 1000);
+      const ruim = await criarSabor('Margem Ruim', 1000);
+      await pool.query('UPDATE products SET custo_manual_centavos = 900 WHERE id = $1', [ruim]);
+      await pool.query('UPDATE products SET margem_minima_percentual = 5 WHERE id = $1', [ruim]);
+      const { proposta, confirmacao } = await proporEConfirmar('alterar_sabores_em_lote', { filtro: { busca: 'margem' }, ajuste: { percentual: -50 } });
+      assert.match(proposta.resumo, /Alterar 1 sabores/);
+      assert.ok(proposta.detalhes.some((d) => d.rotulo === 'Fica de fora: Margem Ruim' && d.depois));
+      assert.equal(confirmacao.status, 200);
+      assert.deepEqual([await preco(ok), await preco(ruim)], [500, 1000]);
+    });
+
+    it('filtro vazio, campo estranho e nada a mudar são recusados com explicação', async () => {
+      for (const [args, padrao] of [
+        [{ filtro: {}, ajuste: { percentual: 10 } }, /Diga quais/],
+        [{ filtro: { todos: true }, mudancas: { foto: 'x' } }, /Não dá para mudar em lote: foto/],
+        [{ filtro: { todos: true } }, /Diga o que mudar/],
+        [{ filtro: { busca: 'zzz' }, ajuste: { percentual: 10 } }, /Nenhum cadastro combina/],
+        [{ filtro: { todos: true }, ajuste: { percentual: -100 } }, /Percentual inválido/],
+      ]) {
+        corposRecebidos = [];
+        const r = await dizer('lote', [chama(['alterar_sabores_em_lote', args]), fala('Não deu.')]);
+        assert.deepEqual(r.json.acoes, []);
+        assert.match(resposta().erro, padrao);
+      }
+    });
+
+    it('várias propostas na mesma mensagem viram um cartão só, tudo confirmado e desfeito junto', async () => {
+      const total = await contar('ingredients');
+      const r = await dizer('cadastra', [chama(
+        ['criar_insumo', { nome: 'Vários A', quantidade_embalagem: 1, unidade_embalagem: 'kg', preco_centavos: 100 }],
+        ['criar_insumo', { nome: 'Vários B', quantidade_embalagem: 1, unidade_embalagem: 'kg', preco_centavos: 200 }],
+        ['registrar_gasto', { data: '2026-12-10', descricao: 'Feira', valor_centavos: 3000 }],
+      ), fala('Confira.')]);
+      assert.equal(r.json.acoes.length, 1);
+      const [a] = r.json.acoes;
+      assert.deepEqual([a.ferramenta, a.detalhes.length, a.resumo], ['lote', 3, '3 mudanças de uma vez']);
+      assert.deepEqual([...a.modulos_afetados].sort(), ['financeiro', 'insumos']);
+      assert.deepEqual(r.json.mensagens[1].acao_ids, [a.id]);
+      assert.equal((await api('POST', `/api/trufinha/acoes/${a.id}/confirmar`)).status, 200);
+      assert.equal(await contar('ingredients'), total + 2);
+      assert.equal((await api('POST', `/api/trufinha/acoes/${a.id}/desfazer`)).json.acao.status, 'desfeita');
+      assert.equal(await contar('ingredients'), total);
+    });
+
+    it('troca um ingrediente em todas as receitas que o usam, e volta', async () => {
+      const recs = [];
+      for (const nome of ['Troca Um', 'Troca Dois']) {
+        const { acaoId } = await proporEConfirmar('criar_receita', { nome, rendimento_unidades: 10, itens: [{ ingrediente_id: ids.leiteA, quantidade: 100, unidade: 'g' }] });
+        recs.push((await acaoDe(acaoId)).efeito.id);
+      }
+      const usados = async () => (await pool.query('SELECT DISTINCT ingredient_id FROM recipe_items WHERE recipe_id = ANY($1::bigint[])', [recs])).rows.map((x) => Number(x.ingredient_id));
+      const { acaoId, confirmacao } = await proporEConfirmar('alterar_receitas_em_lote', {
+        filtro: { com_insumo_id: ids.leiteA, busca: 'troca' }, mudancas: { trocar_insumo: { de_id: ids.leiteA, para_id: ids.chocoA }, validade_dias: 60 },
+      });
+      assert.equal(confirmacao.status, 200, JSON.stringify(confirmacao.json));
+      assert.deepEqual(await usados(), [ids.chocoA]);
+      // editada depois: forcar volta o ingrediente e mantém o rendimento novo
+      await pool.query("UPDATE recipes SET rendimento_unidades = 30, updated_at = now() + interval '1 second' WHERE id = $1", [recs[0]]);
+      assert.equal((await api('POST', `/api/trufinha/acoes/${acaoId}/desfazer`, { corpo: { forcar: true } })).json.acao.status, 'desfeita');
+      assert.deepEqual(await usados(), [ids.leiteA]);
+      assert.equal(Number((await pool.query('SELECT rendimento_unidades FROM recipes WHERE id = $1', [recs[0]])).rows[0].rendimento_unidades), 30);
+    });
+
+    it('insumos, clientes e gastos em lote; apagar gasto volta igual', async () => {
+      const i = await proporEConfirmar('alterar_insumos_em_lote', { filtro: { ids: [ids.leiteA, ids.chocoA] }, ajuste: { percentual: 10 }, mudancas: { estoque_minimo: { quantidade: 2, unidade: 'kg' } } });
+      assert.equal(i.confirmacao.status, 200, JSON.stringify(i.confirmacao.json));
+      const linha = (await pool.query('SELECT preco_embalagem_centavos, estoque_minimo_base FROM ingredients WHERE id = $1', [ids.leiteA])).rows[0];
+      assert.deepEqual([Number(linha.preco_embalagem_centavos), Number(linha.estoque_minimo_base)], [759, 2000]);
+      assert.equal((await api('POST', `/api/trufinha/acoes/${i.acaoId}/desfazer`)).status, 200);
+      const cli = await proporEConfirmar('alterar_clientes_em_lote', { filtro: { todos: true }, mudancas: { observacoes: 'Natal' } });
+      assert.equal(cli.confirmacao.status, 200, JSON.stringify(cli.confirmacao.json));
+      const gasto = await proporEConfirmar('registrar_gasto', { data: '2026-11-03', descricao: 'Aluguel', valor_centavos: 50000 });
+      const gid = (await acaoDe(gasto.acaoId)).efeito.id;
+      const g = await proporEConfirmar('alterar_gastos_em_lote', { filtro: { mes: '2026-11' }, mudancas: { categoria: 'contas' } });
+      assert.equal(g.confirmacao.status, 200, JSON.stringify(g.confirmacao.json));
+      const foto = async () => (await pool.query('SELECT to_jsonb(t) AS f FROM gastos_extras t WHERE id = $1', [gid])).rows[0]?.f;
+      const antes = await foto();
+      const ap = await proporEConfirmar('apagar_gasto', { id: gid });
+      assert.equal(await foto(), undefined);
+      assert.equal((await api('POST', `/api/trufinha/acoes/${ap.acaoId}/desfazer`)).status, 200);
+      assert.deepEqual(await foto(), antes);
+    });
+
+    it('contagem de estoque de insumo e sabor; desfazer tira só a diferença', async () => {
+      const saldo = async (tipo, id) => Number((await pool.query('SELECT COALESCE(SUM(delta_milesimos), 0) AS s FROM stock_movements WHERE item_tipo = $1 AND item_id = $2', [tipo, id])).rows[0].s) / 1000;
+      const a = await proporEConfirmar('contar_estoque', { item: 'insumo', id: ids.leiteA, saldo_contado: 2.5, unidade: 'kg' });
+      assert.equal(a.confirmacao.status, 200, JSON.stringify(a.confirmacao.json));
+      assert.equal(await saldo('insumo', ids.leiteA), 2500);
+      const b = await proporEConfirmar('contar_estoque', { item: 'sabor', id: ids.prodA, saldo_contado: 12 });
+      assert.equal(await saldo('produto', ids.prodA), 12);
+      const zero = await proporEConfirmar('contar_estoque', { item: 'sabor', id: ids.prodA, saldo_contado: 0 });
+      assert.equal(await saldo('produto', ids.prodA), 0);
+      for (const x of [zero, b, a]) assert.equal((await api('POST', `/api/trufinha/acoes/${x.acaoId}/desfazer`)).status, 200);
+      assert.deepEqual([await saldo('insumo', ids.leiteA), await saldo('produto', ids.prodA)], [0, 0]);
+      const r = await dizer('estoque', [chama(['consultar_estoque', { item: 'insumo' }], ['consultar_estoque', { item: 'sabor' }]), fala('Ok')]);
+      assert.equal(r.status, 200);
+      for (const p of corposRecebidos.at(-1).corpo.contents.at(-1).parts) assert.ok(p.functionResponse.response.resultado.itens.length > 0);
+    });
+
+    it('a dona vê e restaura o que o gerente fez; o gerente não vê o da dona', async () => {
+      const r = await dizer('gasto', [chama(['registrar_gasto', { data: '2026-12-10', descricao: 'Do gerente', valor_centavos: 100 }]), fala('ok')], { usuario: ids.gerenteA });
+      const id = r.json.acoes[0].id;
+      assert.equal((await api('POST', `/api/trufinha/acoes/${id}/confirmar`)).status, 404, 'confirmar continua só de quem pediu');
+      assert.equal((await api('POST', `/api/trufinha/acoes/${id}/confirmar`, { usuario: ids.gerenteA })).status, 200);
+      const daDona = (await api('GET', '/api/trufinha/acoes?status=executada,desfeita')).json;
+      assert.equal(daDona.find((x) => x.id === id).usuario, 'Gerente A');
+      const doGerente = (await api('GET', '/api/trufinha/acoes', { usuario: ids.gerenteA })).json;
+      assert.ok(doGerente.every((x) => x.usuario === 'Gerente A'));
+      assert.ok((await api('GET', `/api/trufinha/acoes?antes_de=${id}`)).json.every((x) => x.id < id));
+      const alheia = daDona.find((x) => x.usuario === 'Dona A' && x.status === 'executada');
+      assert.equal((await api('POST', `/api/trufinha/acoes/${alheia.id}/desfazer`, { usuario: ids.gerenteA })).status, 404);
+      assert.equal((await api('POST', `/api/trufinha/acoes/${id}/desfazer`)).status, 200);
+    });
+  });
+
   describe('áudio', () => {
     it('transcreve (sem ferramentas), usa a transcrição como mensagem e não guarda o áudio', async () => {
       fila = [fala('quanto custa a trufa de ninho'), chama(['listar_produtos', { busca: 'ninho' }]), fala('A Trufa de Ninho custa R$ 8,00.')];
@@ -462,12 +667,17 @@ describe('trufinha: assistente global', () => {
       assert.ok(!guardado.includes(AUDIO.toString('base64')));
     });
 
-    it('formato inválido 400, grande demais 413, falha do Gemini 502', async () => {
+    it('formato inválido 400, grande demais 413, falha do Gemini 500', async () => {
       assert.equal((await api('POST', '/api/trufinha/mensagem-audio', { mime: 'text/plain', bruto: AUDIO })).status, 400);
       const grande = await api('POST', '/api/trufinha/mensagem-audio', { mime: 'audio/webm', bruto: Buffer.alloc(1024 * 1024 + 10) });
       assert.equal(grande.status, 413);
-      fila = [null];
-      assert.equal((await api('POST', '/api/trufinha/mensagem-audio', { mime: 'audio/webm', bruto: AUDIO })).status, 502);
+      fila = [erroHttp(400)];
+      assert.equal((await api('POST', '/api/trufinha/mensagem-audio', { mime: 'audio/webm', bruto: AUDIO })).status, 500);
+      // Transcreveu mas a resposta falhou: devolve a transcrição para a pessoa não falar de novo.
+      fila = [fala('sobe os preços'), erroHttp(400)];
+      const meio = await api('POST', '/api/trufinha/mensagem-audio', { mime: 'audio/webm', bruto: AUDIO });
+      assert.equal(meio.status, 500);
+      assert.equal(meio.json.transcricao, 'sobe os preços');
     });
   });
 

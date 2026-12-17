@@ -115,6 +115,45 @@ describe('Trufinha', () => {
     window.removeEventListener('trufinha:dados-alterados', ouvinte);
   });
 
+  const LOTE = {
+    ...ACAO_FEITA, id: 8, ferramenta: 'lote', resumo: 'Alterar 10 sabores (+10%)', usuario: 'Camila',
+    detalhes: Array.from({ length: 10 }, (_, i) => ({ rotulo: `Sabor ${i}`, antes: 'R$ 8,00', depois: 'R$ 8,80' })),
+    itens: Array.from({ length: 10 }, (_, i) => ({ indice: i, nome: `Sabor ${i}`, desfeita: false })),
+  };
+
+  it('registro: mostra quem alterou, volta um item só e oferece restaurar mesmo assim', async () => {
+    const registro = await abrirPainel({
+      'GET /trufinha/conversas': { status: 200, corpo: [] },
+      'GET /trufinha/acoes': { status: 200, corpo: [LOTE] },
+      'POST /trufinha/acoes/8/desfazer': {
+        status: 200,
+        corpo: { acao: { ...LOTE, itens: LOTE.itens.map((x) => ({ ...x, desfeita: x.indice === 2 })) }, mensagem: null, pode_forcar: true },
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Histórico' }));
+    fireEvent.click(await screen.findByRole('tab', { name: /o que a trufinha alterou/i }));
+    expect(await screen.findByText(/Camila/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Ver o que mudou' }));
+    expect(screen.queryByText('Sabor 9')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /ver todas as 10 linhas/i }));
+    expect(screen.getByText('Sabor 9')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Desfazer só Sabor 2' }));
+    expect(await screen.findByText('(voltou)')).toBeInTheDocument();
+    expect(ultimoCorpo(registro, 'POST', '/trufinha/acoes/8/desfazer')).toEqual({ itens: [2] });
+    fireEvent.click(screen.getByRole('button', { name: 'Restaurar mesmo assim' }));
+    await waitFor(() => expect(ultimoCorpo(registro, 'POST', '/trufinha/acoes/8/desfazer')).toEqual({ forcar: true }));
+  });
+
+  it('se a resposta falhar, mostra o motivo e devolve o texto para reenviar', async () => {
+    await abrirPainel({ 'POST /trufinha/mensagem': { status: 429, corpo: { error: 'Espere um minuto e envie de novo.' } } });
+    const campo = screen.getByLabelText(/mensagem para a trufinha/i);
+    fireEvent.change(campo, { target: { value: 'sobe tudo 10%' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar' }));
+    expect(await screen.findByText('Espere um minuto e envie de novo.')).toBeInTheDocument();
+    await waitFor(() => expect(campo).toHaveValue('sobe tudo 10%'));
+    expect(campo).toBeEnabled();
+  });
+
   it('503 mostra o texto do servidor e desabilita o envio', async () => {
     await abrirPainel({ 'POST /trufinha/mensagem': { status: 503, corpo: { erro: 'A Trufinha ainda não foi ligada.' } } });
     fireEvent.change(screen.getByLabelText(/mensagem para a trufinha/i), { target: { value: 'oi' } });

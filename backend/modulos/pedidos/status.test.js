@@ -227,11 +227,13 @@ describe('cancelamento', () => {
     }
   });
 
-  it('cancelar entregue é 409', async () => {
+  it('venda já entregue pode ser cancelada pela gestão (registrada errada); atendente não', async () => {
     const id = await pedidoNoEstado('entregue');
-    const r = await amb.cancelar(amb.cookies.dona, id, 'Tarde demais');
-    assert.equal(r.status, 409);
+    assert.equal((await amb.cancelar(amb.cookies.atendente, id, 'Registrei errado')).status, 403);
     assert.equal(await amb.statusNoBanco(id), 'entregue');
+    const r = await amb.cancelar(amb.cookies.dona, id, 'Registrei errado');
+    assert.equal(r.status, 200, r.texto);
+    assert.equal(await amb.statusNoBanco(id), 'cancelado');
   });
 
   it('motivo obrigatório: ausente, com 2 caracteres, com 301 ou não-texto é 400', async () => {

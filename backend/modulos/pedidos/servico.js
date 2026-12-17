@@ -37,7 +37,7 @@ const TIPOS_ENTREGA = Object.freeze(['retirada', 'entrega']);
 
 const CAMPOS_PEDIDO = Object.freeze([
   'customer_id', 'customer_address_id', 'canal', 'tipo_entrega', 'entrega_em',
-  'observacoes', 'desconto', 'sinal_percentual', 'itens', 'codigo_externo',
+  'observacoes', 'desconto', 'sinal_percentual', 'itens', 'codigo_externo', 'cupom_99',
 ]);
 // preco_praticado: preço por unidade realmente cobrado (texto em reais), ex.: o preço da 99Food.
 const CAMPOS_ITEM = Object.freeze(['product_id', 'quantidade', 'opcoes', 'preco_praticado']);
@@ -91,6 +91,7 @@ const MAX_PRECO_PRATICADO = 1000000; // R$ 10 mil por unidade
 const MSG_PRECO_PRATICADO = 'Preço praticado inválido: informe em reais como texto (ex.: "6,50"), só em vendas de balcão, WhatsApp, 99Food, iFood ou manual.';
 const MSG_CODIGO_EXTERNO = 'Número do pedido externo inválido: use texto de até 60 caracteres.';
 const MAX_CODIGO_EXTERNO = 60;
+const MSG_CUPOM_99 = 'Cupom da 99 inválido: informe em reais como texto, sem passar do total, só em vendas da 99Food.';
 const MSG_OBSERVACOES = 'Observações inválidas: use texto de até 1000 caracteres.';
 const MSG_PERMISSAO = 'Permissão insuficiente';
 const MSG_SEM_CAMPOS = 'Nada para alterar.';
@@ -146,7 +147,6 @@ const MSG_USE_CANCELAMENTO = 'Para cancelar o pedido, use a opção de cancelame
 const MSG_PEDIDO_FINAL = 'Pedido finalizado não pode mudar de status.';
 const MSG_SINAL_PENDENTE = 'Sinal pendente';
 const MSG_PAGAMENTO_PENDENTE = 'Pagamento pendente';
-const MSG_CANCELAR_ENTREGUE = 'Pedido entregue não pode ser cancelado.';
 const MSG_ESTOQUE_FALTA = 'Estoque insuficiente para produzir:';
 const MSG_TRANSICAO = (de, para) => `Não é possível mudar de "${ROTULOS[de]}" para "${ROTULOS[para]}".`;
 
@@ -237,6 +237,24 @@ function parseCodigoExterno(valor) {
   const texto = valor.trim();
   if (texto.length > MAX_CODIGO_EXTERNO) throw regraDeNegocio(MSG_CODIGO_EXTERNO);
   return texto === '' ? null : texto;
+}
+
+/** Cupom que a loja bancou neste pedido da 99 (reais, texto). Ausente = null (não informado); '0,00' = sem cupom. */
+function parseCupom99(valor, canal) {
+  if (valor === undefined || valor === null) return null;
+  const centavos = typeof valor === 'string' ? precoParaCentavos(valor) : null;
+  if (centavos === null || canal !== '99food') throw regraDeNegocio(MSG_CUPOM_99);
+  return centavos;
+}
+
+/** Taxas em vigor agora, no formato de relatorios/calculo.js. Sem configuração: null (o relatório estima). */
+function fotoDasTaxas(config) {
+  if (!config) return null;
+  return {
+    taxaPagamentoBp: config.taxaPagamentoBp, entregaPropriaCentavos: config.entregaPropriaCentavos,
+    valorHoraCentavos: config.valorHoraCentavos, comissao99Bp: config.comissao99Bp,
+    pagamento99Bp: config.taxaPagamentoOnline99Bp, fixa99Centavos: config.taxaFixa99Centavos, cupom99Bp: config.cupom99Bp,
+  };
 }
 
 /** Preço por unidade cobrado de fato (reais, texto). Ausente/null = usa o preço do produto. */
@@ -464,11 +482,15 @@ function opcoesDoItem(item, produto, mapaOpcoes) {
   return escolhidas;
 }
 
-/** Custo exato de cada produto (receita via servicos/custo, ou custo manual). null = desconhecido. */
+/**
+ * Custo exato de cada produto (receita via servicos/custo, ou custo manual). null = desconhecido.
+ * `partes(id, quantidade)` separa embalagem, mão de obra, indireto e minutos (zero sem receita).
+ */
 async function custoDosProdutos(q, organizationId, produtos) {
   const receitaIds = [...produtos.values()].map((p) => p.receita_id).filter((id) => id !== null);
   const ctx = await custo.carregarContexto(q, organizationId, receitaIds);
   const cus = new Map();
+  const calculos = new Map();
   for (const [id, produto] of produtos) {
     if (produto.receita_id !== null) {
       const receita = ctx.receitas.get(Number(produto.receita_id));
@@ -480,6 +502,7 @@ async function custoDosProdutos(q, organizationId, produtos) {
           config: ctx.config,
         });
         cus.set(id, calculo.cuExato);
+        calculos.set(id, { calculo, receita });
       }
     } else if (produto.custo_manual_centavos !== null) {
       cus.set(id, racional.inteiroCentavos(Number(produto.custo_manual_centavos), 'Custo manual'));
@@ -487,7 +510,13 @@ async function custoDosProdutos(q, organizationId, produtos) {
       cus.set(id, null);
     }
   }
-  return cus;
+  const partes = (id, quantidade) => {
+    const c = calculos.get(id);
+    return c
+      ? custo.partesDoCusto(c.calculo, c.receita, quantidade)
+      : { embalagemCentavos: 0, maoObraCentavos: 0, indiretoCentavos: 0, minutos: 0 };
+  };
+  return { cus, partes, taxas: fotoDasTaxas(ctx.config) };
 }
 
 /** Centavos inteiros como texto em reais ('1350' vira '13.50'), o formato que o pagamento aceita. */
@@ -652,6 +681,7 @@ async function criarPedidoNaTransacao(cliente, organizationId, corpo, { usuarioI
     itens: parseItens(obj.itens),
     codigoExterno: parseCodigoExterno(obj.codigo_externo),
   };
+  const cupom99 = parseCupom99(obj.cupom_99, entrada.canal);
   // A loja pública nunca define preço: o preço praticado é de venda lançada pela dona.
   if (entrada.canal === 'loja' && entrada.itens.some((i) => i.precoPraticado !== null)) {
     throw regraDeNegocio(MSG_PRECO_PRATICADO);
@@ -661,7 +691,7 @@ async function criarPedidoNaTransacao(cliente, organizationId, corpo, { usuarioI
 
   const produtos = await carregarProdutos(cliente, organizationId, entrada.itens.map((i) => i.productId));
   const mapaOpcoes = await carregarOpcoes(cliente, organizationId, entrada.itens);
-  const cus = await custoDosProdutos(cliente, organizationId, produtos);
+  const { cus, partes, taxas } = await custoDosProdutos(cliente, organizationId, produtos);
 
   const linhas = entrada.itens.map((item) => {
     const produto = produtos.get(item.productId);
@@ -672,13 +702,15 @@ async function criarPedidoNaTransacao(cliente, organizationId, corpo, { usuarioI
       quantidade: item.quantidade,
       cu: cus.get(item.productId),
     });
-    return { item, produto, opcoes, ...valores };
+    const precoTabela = precoDoCanal(produto, entrada.canal) + opcoes.reduce((s, o) => s + o.preco_adicional_centavos, 0);
+    return { item, produto, opcoes, precoTabela, partes: partes(item.productId, item.quantidade), ...valores };
   });
 
   const subtotal = linhas.reduce((s, l) => s + l.total, 0);
   const custoTotal = linhas.reduce((s, l) => s + l.custoTotal, 0);
   exigirDescontoAteSubtotal(entrada.desconto, subtotal);
   const total = subtotal - entrada.desconto;
+  if (cupom99 !== null && cupom99 > total) throw regraDeNegocio(MSG_CUPOM_99);
   const exigido = sinalExigido(total, entrada.sinal);
   exigirPrazo(linhas.map((l) => ({
     tipo_venda: l.produto.tipo_venda,
@@ -691,13 +723,13 @@ async function criarPedidoNaTransacao(cliente, organizationId, corpo, { usuarioI
        (organization_id, numero, customer_id, customer_address_id, canal, status, tipo_entrega,
         entrega_em, observacoes, subtotal_centavos, desconto_centavos, total_centavos,
         sinal_percentual, sinal_exigido_centavos, pago_centavos, custo_total_centavos, criado_por,
-        codigo_externo)
-     VALUES ($1, $2, $3, $4, $5, 'recebido', $6, $7, $8, $9, $10, $11, $12, $13, 0, $14, $15, $16)
+        codigo_externo, taxas_venda, cupom_99_centavos)
+     VALUES ($1, $2, $3, $4, $5, 'recebido', $6, $7, $8, $9, $10, $11, $12, $13, 0, $14, $15, $16, $17::jsonb, $18)
      RETURNING id`,
     [
       organizationId, numero, entrada.clienteId, entrada.enderecoId, entrada.canal, entrada.tipoEntrega,
       entrada.entregaEm, entrada.observacoes, subtotal, entrada.desconto, total, entrada.sinal,
-      exigido, custoTotal, usuarioId, entrada.codigoExterno,
+      exigido, custoTotal, usuarioId, entrada.codigoExterno, taxas === null ? null : JSON.stringify(taxas), cupom99,
     ]
   );
   const pedidoId = Number(rows[0].id);
@@ -707,13 +739,15 @@ async function criarPedidoNaTransacao(cliente, organizationId, corpo, { usuarioI
       `INSERT INTO order_items
          (organization_id, order_id, product_id, nome_produto, quantidade, preco_unitario_centavos,
           custo_unitario_centavos, custo_total_centavos, total_centavos, custo_conhecido,
-          tipo_venda, antecedencia_horas)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+          tipo_venda, antecedencia_horas, preco_tabela_centavos, embalagem_centavos, mao_obra_centavos,
+          indireto_centavos, minutos_trabalho)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
        RETURNING id`,
       [
         organizationId, pedidoId, l.item.productId, l.produto.nome, l.item.quantidade, l.precoUnitario,
         l.custoUnitario, l.custoTotal, l.total, l.custoConhecido,
-        l.produto.tipo_venda, Number(l.produto.antecedencia_horas),
+        l.produto.tipo_venda, Number(l.produto.antecedencia_horas), l.precoTabela, l.partes.embalagemCentavos,
+        l.partes.maoObraCentavos, l.partes.indiretoCentavos, l.partes.minutos,
       ]
     );
     const itemId = Number(itemRows[0].id);
@@ -1395,7 +1429,7 @@ async function registrarVendaRapida(pool, organizationId, corpo, { usuarioId = n
 }
 
 /**
- * Cancela o pedido (owner e manager). Não reembolsa: devolve o pago líquido como
+ * Cancela o pedido (owner e manager), inclusive já entregue (venda registrada errada). Não reembolsa: devolve o pago líquido como
  * reembolso_pendente_centavos. Se o pedido chegou a produzir, estorna a baixa UMA vez.
  */
 async function cancelarPedido(pool, organizationId, pedidoId, corpo, { usuarioId = null, papel } = {}) {
@@ -1419,7 +1453,6 @@ async function cancelarPedido(pool, organizationId, pedidoId, corpo, { usuarioId
         pedido: await montarVisivel(cliente, organizationId, pedidoId, papel),
       };
     }
-    if (pedido.status === 'entregue') throw regraDeNegocio(MSG_CANCELAR_ENTREGUE, 409);
 
     if (await temBaixaDoPedido(cliente, organizationId, pedidoId)) {
       await estoque.estornarOrigem(cliente, organizationId, {

@@ -1,6 +1,6 @@
 import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Gift, Hash, MessageCircle, PenLine, Plus, Printer, RotateCcw, Tag } from 'lucide-react';
+import { Gift, Hash, MessageCircle, Minus, PenLine, Plus, TicketPercent, Printer, RotateCcw, Tag } from 'lucide-react';
 import { BotaoPilula, BrilhoDourado, CaixasCodigo, CampoPilula, CartaoMarca, Coracao, TituloMarca } from '../../componentes/marca';
 import { AuthContext } from '../../context/AuthContextValue';
 import { nomeDaLoja } from '../casca/perfil';
@@ -26,7 +26,7 @@ import {
   FORMAS,
   formatarDiaMes,
   formatarReais,
-  precoDaVenda,
+  linhasDoSabor,
   erroDoPrecoDigitado,
   precoNoCanal,
   ROTULO_CANAL,
@@ -41,6 +41,7 @@ import {
 import GradeSabores from './GradeSabores';
 import { linkDoCartao, linkWhatsApp, mensagemDoCodigo } from './mensagens';
 import Pilulas from './Pilulas';
+import UltimasVendas from './UltimasVendas';
 
 const OPCOES_CANAL = (Object.keys(ROTULO_CANAL) as Canal[]).map((valor) => ({ valor, rotulo: ROTULO_CANAL[valor] }));
 const OPCOES_FORMA = FORMAS.map((valor) => ({ valor, rotulo: ROTULO_FORMA[valor] }));
@@ -51,6 +52,9 @@ const VendaRapida: React.FC = () => {
   const [erroLista, setErroLista] = useState('');
   const [quantidades, setQuantidades] = useState<Quantidades>({});
   const [precos, setPrecos] = useState<Record<number, string>>({});
+  /** Quantas unidades do sabor saem pelo preço digitado (sem valor = 1). */
+  const [alteradas, setAlteradas] = useState<Record<number, number>>({});
+  const [cupom99, setCupom99] = useState('');
   const [canal, setCanal] = useState<Canal>('whatsapp');
   const [forma, setForma] = useState<FormaPagamento>('pix');
   const [pedido99, setPedido99] = useState('');
@@ -86,7 +90,8 @@ const VendaRapida: React.FC = () => {
 
   const lista = useMemo(() => produtos ?? [], [produtos]);
   const escolhidos = useMemo(() => lista.filter((p) => (quantidades[p.id] ?? 0) > 0), [lista, quantidades]);
-  const total = somarTotal(lista, quantidades, canal, precos);
+  const total = somarTotal(lista, quantidades, canal, precos, alteradas);
+  const descontoDaVenda = Math.max(0, somarTotal(lista, quantidades, canal) - total);
   const unidades = contarUnidades(quantidades);
   const algumAlterado = escolhidos.some((p) => {
     const texto = precos[p.id];
@@ -138,6 +143,12 @@ const VendaRapida: React.FC = () => {
       }
     }
 
+    const cupomCentavos = canal === '99food' && cupom99.trim() ? textoParaCentavos(cupom99) : 0;
+    if (cupomCentavos === null || cupomCentavos > total) {
+      setErro('Cupom da 99 inválido: use um valor como 2,00, até o total da venda.');
+      return;
+    }
+
     // Aceita os códigos separados por espaço, vírgula ou linha.
     const codigos = porUnidade ? [...new Set(etiquetas.toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean))] : [];
     if (codigos.some((c) => c.length !== 4)) {
@@ -156,20 +167,21 @@ const VendaRapida: React.FC = () => {
         quem = await acharOuCriarComprador(nomeComprador);
         setComprador(quem);
       }
-      const itens = escolhidos.map((p) => {
-        const item = { product_id: p.id, quantidade: quantidades[p.id] };
-        const preco = precoDaVenda(p, canal, precos[p.id]);
-        // Manda preco_praticado só quando o preço final difere do preço do canal escolhido.
-        return preco === precoNoCanal(p, canal)
-          ? item
-          : { ...item, preco_praticado: centavosParaTexto(preco) };
-      });
+      // Uma linha por preço: as unidades com preço alterado vão separadas, com preco_praticado.
+      const itens = escolhidos.flatMap((p) =>
+        linhasDoSabor(p, canal, quantidades[p.id], precos[p.id], alteradas[p.id]).map((l) => ({
+          product_id: p.id,
+          quantidade: l.quantidade,
+          ...(l.alterado ? { preco_praticado: centavosParaTexto(l.preco_centavos) } : {}),
+        }))
+      );
       const venda = {
         canal,
         forma,
         itens,
         entregue: canal === 'whatsapp' && entregue,
         codigoExterno: canal === '99food' ? pedido99 : undefined,
+        cupom99Centavos: cupomCentavos,
         comprador: quem,
         etiquetas: codigos,
       };
@@ -192,6 +204,8 @@ const VendaRapida: React.FC = () => {
     setQuantidades({});
     setPrecos({});
     setPedido99('');
+    setCupom99('');
+    setAlteradas({});
     setEntregue(false);
     setNomeComprador('');
     setComprador(null);
@@ -255,7 +269,12 @@ const VendaRapida: React.FC = () => {
                 textoAtual !== undefined && textoAtual.trim() !== '' ? textoParaCentavos(textoAtual) : null;
               const invalido = textoAtual !== undefined && textoAtual.trim() !== '' && editadoCentavos === null;
               const alterado = editadoCentavos !== null && editadoCentavos !== padraoCanal;
-              const precoFinal = editadoCentavos ?? padraoCanal;
+              const qtd = quantidades[p.id];
+              const linhas = linhasDoSabor(p, canal, qtd, textoAtual, alteradas[p.id]);
+              const comPreco = linhas.find((l) => l.alterado)?.quantidade ?? 0;
+              const mudarAlteradas = (n: number) => setAlteradas((a) => ({ ...a, [p.id]: Math.min(qtd, Math.max(1, n)) }));
+              const abaixoDoCusto =
+                alterado && typeof p.custo_unitario_centavos === 'number' && editadoCentavos < p.custo_unitario_centavos;
 
               return (
                 <div key={p.id} className="space-y-1.5">
@@ -294,9 +313,33 @@ const VendaRapida: React.FC = () => {
                       className="min-h-12 min-w-0 flex-1 bg-transparent text-base font-semibold text-text-main outline-none placeholder:text-text-muted"
                     />
                     <span className="shrink-0 text-sm font-bold text-titulo">
-                      {formatarReais(precoFinal * quantidades[p.id])}
+                      {formatarReais(linhas.reduce((s, l) => s + l.quantidade * l.preco_centavos, 0))}
                     </span>
                   </div>
+                  {alterado && qtd > 1 && (
+                    <div role="group" aria-label={`Unidades de ${p.nome} com o preço novo`} className="flex flex-wrap items-center gap-2 px-1 text-sm text-text-main">
+                      <button type="button" aria-label="Uma a menos com o preço novo" disabled={comPreco <= 1} onClick={() => mudarAlteradas(comPreco - 1)}
+                        className="flex h-12 w-12 items-center justify-center rounded-full border-2 border-coral-claro bg-surface text-titulo disabled:opacity-40">
+                        <Minus size={18} aria-hidden="true" />
+                      </button>
+                      <span aria-live="polite"><strong>{comPreco}</strong> de {qtd} com este preço</span>
+                      <button type="button" aria-label="Uma a mais com o preço novo" disabled={comPreco >= qtd} onClick={() => mudarAlteradas(comPreco + 1)}
+                        className="flex h-12 w-12 items-center justify-center rounded-full border-2 border-coral-claro bg-surface text-titulo disabled:opacity-40">
+                        <Plus size={18} aria-hidden="true" />
+                      </button>
+                      {comPreco < qtd && (
+                        <button type="button" onClick={() => mudarAlteradas(qtd)} className="min-h-12 px-2 font-bold text-vinho underline underline-offset-4">
+                          Todas
+                        </button>
+                      )}
+                      <span className="w-full px-2 text-xs text-text-muted">{linhas.map((l) => `${l.quantidade} × ${formatarReais(l.preco_centavos)}`).join(' + ')}</span>
+                    </div>
+                  )}
+                  {abaixoDoCusto && (
+                    <p role="status" className="px-3 text-xs font-semibold text-danger">
+                      Abaixo do custo de {formatarReais(p.custo_unitario_centavos ?? 0)} por unidade. Dá para vender assim mesmo.
+                    </p>
+                  )}
                   {invalido && (
                     <p role="alert" className="px-3 text-xs font-semibold text-danger">
                       Informe um valor válido, como 5,00.
@@ -325,6 +368,7 @@ const VendaRapida: React.FC = () => {
       )}
 
       {canal === '99food' && (
+        <>
         <CampoPilula
           id="pedido-99"
           rotulo="Nº do pedido na 99 (opcional)"
@@ -334,6 +378,18 @@ const VendaRapida: React.FC = () => {
           maxLength={60}
           onChange={(e) => setPedido99(e.target.value)}
         />
+        <CampoPilula
+          id="cupom-99"
+          rotulo="Cupom que você bancou (R$)"
+          rotuloVisivel
+          icone={<TicketPercent size={20} />}
+          inputMode="decimal"
+          placeholder="0,00"
+          value={cupom99}
+          ajuda="Está no pedido da 99. Em branco = sem cupom seu."
+          onChange={(e) => { setErro(''); setCupom99(e.target.value); }}
+        />
+        </>
       )}
 
       <section aria-labelledby="titulo-comprador" className="space-y-2">
@@ -360,6 +416,8 @@ const VendaRapida: React.FC = () => {
         </div>
       )}
 
+      {unidades === 0 && <UltimasVendas />}
+
       {unidades > 0 && (
         <div
           role="region"
@@ -370,6 +428,7 @@ const VendaRapida: React.FC = () => {
           <div className="mx-auto flex max-w-3xl items-center gap-3">
             <p className="min-w-0 flex-1 text-sm font-bold text-text-main">
               <span>{unidades} un</span> · <span className="font-marca text-xl text-titulo" data-testid="total-venda">{formatarReais(total)}</span>
+              {descontoDaVenda > 0 && <span className="block text-xs font-semibold text-text-muted" data-testid="desconto-venda">desconto de {formatarReais(descontoDaVenda)}</span>}
             </p>
             <BotaoPilula larguraTotal={false} seta={false} onClick={registrar} carregando={salvando} textoCarregando="Registrando…">
               Registrar

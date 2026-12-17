@@ -69,7 +69,7 @@ describe('Financeiro', () => {
       'GET /relatorios/financeiro': { status: 200, corpo: finComInsumos },
       'GET /financeiro/gastos': { status: 200, corpo: listaMista },
     });
-    expect(await screen.findByTestId('detalhamento-custos')).toHaveTextContent(/utensílios e contas da casa R\$ 148,00/);
+    expect(await screen.findByTestId('conta-do-lucro')).toHaveTextContent(/Contas da casa.*-R\$ 120,00/);
     expect(screen.getByTestId('aviso-producao-compras')).toHaveTextContent(
       'Não entram de novo no lucro: o custo delas já está no custo de produção das vendas.'
     );

@@ -2,8 +2,10 @@ import { describe, it, expect } from 'vitest';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { ultimaChamadaDe } from '../insumos/auxiliaresTeste';
 import type { Veredito } from './api';
-import { abrir, canal, relatorio, VEREDITO_WHATSAPP_GANHA } from './auxiliaresTeste';
+import { abrir, canal, relatorio, RESUMO, VEREDITO_WHATSAPP_GANHA } from './auxiliaresTeste';
 import { fraseDoVeredito } from './veredito';
+
+const COM_RESUMO = { 'GET /relatorios/resumo': { status: 200, corpo: RESUMO } };
 
 const base = (parcial: Partial<Veredito>): Veredito => ({ ...VEREDITO_WHATSAPP_GANHA, ...parcial });
 
@@ -40,9 +42,52 @@ describe('frase do veredito', () => {
   });
 });
 
+describe('Relatórios: dinheiro do período', () => {
+  const CANAIS = { 'GET /relatorios/canais': { status: 200, corpo: relatorio() } };
+
+  it('mostra quanto a 99 repassou, os descontos, as horas e os avisos', async () => {
+    abrir('/relatorios', { ...COM_RESUMO, ...CANAIS });
+    const repasse = await screen.findByRole('region', { name: 'Quanto a 99 repassou' });
+    expect(repasse).toHaveTextContent(/Total pago em taxasR\$ 4,72/);
+    expect(repasse).toHaveTextContent(/Repasse calculado.*R\$ 13,28/);
+    expect(repasse).toHaveTextContent(/Diferença.*-R\$ 0,28/);
+    expect(screen.getByTestId('total-descontos')).toHaveTextContent('R$ 2,00');
+    expect(screen.getByText('1x Ninho: de R$ 5,00 por R$ 3,00')).toBeInTheDocument();
+    const materiais = screen.getByRole('region', { name: 'Ingredientes e embalagens' });
+    expect(materiais).toHaveTextContent(/Comprado no períodoR\$ 80,00.*Usado no período.*R\$ 30,00.*Em estoque hoje.*R\$ 50,00/);
+    expect(materiais).toHaveTextContent(/Leite Ninho.*Usou R\$ 30,00 \(600 g\).*tem R\$ 50,00 \(1 kg\)/);
+    expect(materiais).toHaveTextContent('1 item está com estoque negativo');
+    expect(screen.getByTestId('horas-producao')).toHaveTextContent('2 h 30 min');
+    expect(screen.getByTestId('conta-do-lucro')).toHaveTextContent(/Quanto você ganhou.*R\$ 23,28/);
+    expect(screen.getByText(/falta o custo de Oreo/)).toBeInTheDocument();
+  });
+
+  it.each([7, 15, 30])('%i dias: consulta N dias contando hoje', async (dias) => {
+    const registro = abrir('/relatorios', { ...COM_RESUMO, ...CANAIS });
+    await screen.findByTestId('total-descontos');
+    fireEvent.click(screen.getByRole('radio', { name: `${dias} dias` }));
+    await waitFor(() => {
+      const p = ultimaChamadaDe(registro, 'GET', '/relatorios/resumo')?.params as { de: string; ate: string };
+      expect((Date.parse(p.ate) - Date.parse(p.de)) / 86_400_000).toBe(dias - 1);
+    });
+  });
+
+  it('informar depósito envia centavos e recarrega o resumo', async () => {
+    const registro = abrir('/relatorios', { ...COM_RESUMO, ...CANAIS, 'POST /financeiro/repasses-99': { status: 201, corpo: {} } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Informar depósito da 99' }));
+    const consultas = () => registro.filter((c) => c.url.endsWith('/relatorios/resumo')).length;
+    const antes = consultas();
+    fireEvent.change(screen.getByLabelText('Quanto caiu na conta'), { target: { value: '1300' } });
+    fireEvent.change(screen.getByLabelText('Dia do depósito'), { target: { value: '2026-11-30' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar depósito' }));
+    await waitFor(() => expect(ultimaChamadaDe(registro, 'POST', '/financeiro/repasses-99')?.corpo).toEqual({ data: '2026-11-30', valor_centavos: 1300 }));
+    await waitFor(() => expect(consultas()).toBe(antes + 1));
+  });
+});
+
 describe('Relatórios', () => {
-  it('mostra o veredito no topo, os cartões dos dois canais e a nota das taxas atuais', async () => {
-    abrir('/relatorios', { 'GET /relatorios/canais': { status: 200, corpo: relatorio() } });
+  it('mostra o veredito no topo, os cartões dos dois canais e a nota das taxas', async () => {
+    abrir('/relatorios', { ...COM_RESUMO, 'GET /relatorios/canais': { status: 200, corpo: relatorio() } });
     expect(await screen.findByTestId('veredito')).toHaveTextContent('Na 99 você ganhou R$ 1,10 por dindin; no WhatsApp e balcão, R$ 2,40.');
     expect(screen.getByTestId('veredito-detalhe')).toHaveTextContent('Para empatar, o dindin na 99 precisaria custar R$ 8,27.');
     const whatsapp = screen.getByRole('region', { name: 'WhatsApp' });
@@ -54,13 +99,13 @@ describe('Relatórios', () => {
     expect(balcao).toHaveTextContent('Taxa de cartão');
     expect(balcao).not.toHaveTextContent('Entrega própria');
     const noventa = screen.getByRole('region', { name: '99Food' });
-    expect(noventa).toHaveTextContent('Comissão e taxas da 99');
+    expect(noventa).toHaveTextContent('Taxas e cupom da 99');
     expect(noventa).toHaveTextContent('R$ 44,00');
-    expect(screen.getByText(/taxas ATUAIS/)).toBeInTheDocument();
+    expect(screen.getByText(/Cada venda usa as taxas do dia/)).toBeInTheDocument();
   });
 
   it('pede o mês atual por padrão e o mês passado ao trocar o período', async () => {
-    const registro = abrir('/relatorios', { 'GET /relatorios/canais': { status: 200, corpo: relatorio() } });
+    const registro = abrir('/relatorios', { ...COM_RESUMO, 'GET /relatorios/canais': { status: 200, corpo: relatorio() } });
     await screen.findByTestId('veredito');
     const primeira = ultimaChamadaDe(registro, 'GET', '/relatorios/canais');
     expect(primeira?.params?.de).toMatch(/^\d{4}-\d{2}-01$/);
@@ -69,7 +114,7 @@ describe('Relatórios', () => {
   });
 
   it('período escolhido: só consulta com datas válidas', async () => {
-    const registro = abrir('/relatorios', { 'GET /relatorios/canais': { status: 200, corpo: relatorio() } });
+    const registro = abrir('/relatorios', { ...COM_RESUMO, 'GET /relatorios/canais': { status: 200, corpo: relatorio() } });
     await screen.findByTestId('veredito');
     fireEvent.click(screen.getByRole('radio', { name: 'Escolher' }));
     fireEvent.change(screen.getByLabelText('De'), { target: { value: '2026-11-10' } });
@@ -80,7 +125,7 @@ describe('Relatórios', () => {
   });
 
   it('por sabor: lista os sabores do canal e troca para a 99', async () => {
-    abrir('/relatorios', { 'GET /relatorios/canais': { status: 200, corpo: relatorio() } });
+    abrir('/relatorios', { ...COM_RESUMO, 'GET /relatorios/canais': { status: 200, corpo: relatorio() } });
     await screen.findByTestId('veredito');
     expect(screen.getByText('Ninho')).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole('radio', { name: '99Food' })[0]);
@@ -90,14 +135,14 @@ describe('Relatórios', () => {
   it('sem vendas: mostra a frase de "sem vendas" e o simulador avisa que não há o que simular', async () => {
     const vazio = { ...relatorio(base({ tipo: 'sem_vendas', lucro_unidade_diretas_centavos: null, lucro_unidade_99_centavos: null })),
       canais: { whatsapp: canal(), balcao: canal(), '99food': canal() } };
-    abrir('/relatorios', { 'GET /relatorios/canais': { status: 200, corpo: vazio } });
+    abrir('/relatorios', { ...COM_RESUMO, 'GET /relatorios/canais': { status: 200, corpo: vazio } });
     expect(await screen.findByTestId('veredito')).toHaveTextContent('Ainda não há vendas neste período para comparar.');
     expect(screen.getAllByText('Nenhuma venda neste canal no período.').length).toBeGreaterThan(0);
     expect(screen.getByText(/não há o que simular/)).toBeInTheDocument();
   });
 
   it('erro da API aparece na tela', async () => {
-    abrir('/relatorios', { 'GET /relatorios/canais': { status: 500, corpo: { error: 'Falhou' } } });
+    abrir('/relatorios', { ...COM_RESUMO, 'GET /relatorios/canais': { status: 500, corpo: { error: 'Falhou' } } });
     expect(await screen.findByRole('alert')).toBeInTheDocument();
   });
 
@@ -107,6 +152,7 @@ describe('Relatórios', () => {
       total: { pedidos: 50, unidades: 100, faturamento_centavos: 64000, lucro_liquido_centavos: 21800 },
     };
     const registro = abrir('/relatorios', {
+      ...COM_RESUMO,
       'GET /relatorios/canais': { status: 200, corpo: relatorio() },
       'POST /relatorios/simular': { status: 200, corpo: simulacao },
     });
@@ -126,6 +172,7 @@ describe('Relatórios', () => {
 
   it('simulador: mudar o preço envia o preço em centavos', async () => {
     const registro = abrir('/relatorios', {
+      ...COM_RESUMO,
       'GET /relatorios/canais': { status: 200, corpo: relatorio() },
       'POST /relatorios/simular': { status: 200, corpo: { ...relatorio(), lucro_atual_centavos: 18800, lucro_99_atual_centavos: 4400, diferenca_lucro_centavos: 0 } },
     });

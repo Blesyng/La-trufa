@@ -33,6 +33,7 @@ const TABELAS = [
   ['fidelidade_movimentos', 'fidelidade_movimentos'],
   ['fidelidade_resgates', 'fidelidade_resgates'],
   ['gastos_extras', 'gastos_extras'],
+  ['repasses_99', 'repasses_99'],
   ['estoque_movimentos', 'stock_movements'],
   ['lotes_producao', 'lotes_producao'],
 ];

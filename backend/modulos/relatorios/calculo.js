@@ -7,7 +7,8 @@
  * o rateio por sabor distribui o total do pedido sem perder nem criar centavo.
  *
  * Regras (v1.2 §4.4):
- *  - 99Food: desconto da 99 = total x (comissão + pagamento online + cupom) + taxa fixa por pedido.
+ *  - 99Food: cupom bancado pela loja (o do pedido; se não foi informado, o % da configuração), comissão e
+ *    pagamento online sobre o que sobra do cupom, e taxa fixa por pedido.
  *  - WhatsApp, Balcão (balcao e loja) e demais canais: taxa de pagamento SÓ sobre pagamentos em cartão
  *    (líquidos de reembolso em cartão); Pix/dinheiro/transferência não pagam taxa. Entrega própria: um
  *    valor fixo por pedido do WhatsApp com tipo_entrega = 'entrega' (retirada e balcão não pagam).
@@ -15,7 +16,7 @@
  *  - Mensalidade da 99: entra no canal 99 uma vez por mês coberto pelo período, proporcional aos
  *    dias do mês cobertos (período de 15 dias de um mês de 30 = metade da mensalidade).
  *  - Lucro = receita - custo de produção - taxas/comissões - entrega própria - mensalidade.
- *  - Taxas são as ATUAIS da configuração (não há snapshot por pedido).
+ *  - Taxas são as do DIA da venda (orders.taxas_venda). Venda antiga, sem essa foto, usa as atuais.
  */
 
 /** Divisão com arredondamento meio para longe do zero. */
@@ -74,13 +75,19 @@ function grupoDoCanal(canal) {
   return 'outros';
 }
 
-/** Taxas de UM pedido segundo o grupo do canal. */
-function taxasDoPedido(pedido, grupo, cfg, receita) {
+/**
+ * Taxas de UM pedido segundo o grupo do canal. Vale a foto do dia da venda; `sobrepor` (simulador) ganha dela.
+ */
+function taxasDoPedido(pedido, grupo, atual, receita, sobrepor = {}) {
+  const cfg = pedido.taxas ? { ...atual, ...pedido.taxas, ...sobrepor } : atual;
   const t = { comissao: 0, pagamento_online: 0, cupom: 0, fixa: 0, cartao: 0, entrega: 0 };
   if (grupo === '99food') {
-    t.comissao = porBp(receita, cfg.comissao99Bp);
-    t.pagamento_online = porBp(receita, cfg.pagamento99Bp);
-    t.cupom = porBp(receita, cfg.cupom99Bp);
+    const informado = pedido.cupom_99_centavos ?? null;
+    t.cupom = informado !== null && sobrepor.cupom99Bp === undefined
+      ? Math.min(Math.max(0, receita), informado)
+      : porBp(receita, cfg.cupom99Bp);
+    t.comissao = porBp(receita - t.cupom, cfg.comissao99Bp);
+    t.pagamento_online = porBp(receita - t.cupom, cfg.pagamento99Bp);
     t.fixa = cfg.fixa99Centavos;
   } else {
     t.cartao = porBp(Math.max(0, pedido.cartao_centavos || 0), cfg.taxaPagamentoBp);
@@ -104,7 +111,7 @@ function novoAgregado() {
  * cartao_centavos, minutos_trabalho, itens: [{ nome, quantidade, total_centavos, custo_total_centavos }] }].
  * `preco99Centavos` (simulador): reprecifica cada unidade vendida na 99 (ignora desconto do pedido).
  */
-function calcularCanais(pedidos, cfg, { mensalidade99Centavos = cfg.mensalidade99Centavos, preco99Centavos = null } = {}) {
+function calcularCanais(pedidos, cfg, { mensalidade99Centavos = cfg.mensalidade99Centavos, preco99Centavos = null, sobrepor = {} } = {}) {
   const grupos = { whatsapp: novoAgregado(), balcao: novoAgregado(), '99food': novoAgregado(), outros: novoAgregado() };
   for (const pedido of pedidos) {
     const grupo = grupoDoCanal(pedido.canal);
@@ -115,7 +122,7 @@ function calcularCanais(pedidos, cfg, { mensalidade99Centavos = cfg.mensalidade9
       ? pedido.itens.map((i) => i.quantidade * preco99Centavos)
       : pedido.itens.map((i) => Number(i.total_centavos));
     const receita = reprecia ? unidades * preco99Centavos : Number(pedido.total_centavos);
-    const taxas = taxasDoPedido(pedido, grupo, cfg, receita);
+    const taxas = taxasDoPedido(pedido, grupo, cfg, receita, sobrepor);
 
     ag.pedidos += 1;
     ag.unidades += unidades;
@@ -206,13 +213,14 @@ function veredito(grupos, cfg) {
   if (w.unidades === 0) return { ...base, tipo: 'so_99' };
   const diferenca = w.lucro_por_unidade_centavos - n.lucro_por_unidade_centavos;
   base.diferenca_centavos = diferenca;
-  const pct = cfg.comissao99Bp + cfg.pagamento99Bp + cfg.cupom99Bp;
-  if (pct < 10000) {
+  // Fração que fica com a loja, em pontos-base: comissão e pagamento incidem depois do cupom.
+  const retido = ((10000 - cfg.cupom99Bp) * (10000 - cfg.comissao99Bp - cfg.pagamento99Bp)) / 10000;
+  if (retido > 0) {
     const custoMedio = n.custo_producao_centavos / n.unidades;
     const fixaPorUnidade = n.taxa_fixa_99_centavos / n.unidades;
     const mensalidadePorUnidade = n.mensalidade_99_centavos / n.unidades;
     const alvo = w.lucro_por_unidade_centavos + custoMedio + fixaPorUnidade + mensalidadePorUnidade;
-    base.preco_empate_99_centavos = Math.ceil((alvo * 10000) / (10000 - pct) - 1e-9);
+    base.preco_empate_99_centavos = Math.ceil((alvo * 10000) / retido - 1e-9);
   }
   const tipo = diferenca === 0 ? 'empate' : diferenca > 0 ? 'diretas_ganha' : '99_ganha';
   return { ...base, tipo };
@@ -315,32 +323,117 @@ function gastosVazios() {
   return { ingredientes: 0, utensilios: 0, contas: 0 };
 }
 
+/** Conta de gás, luz ou água lançada em Gastos: é ela que entra no lucro, no lugar do % da receita. */
+const CONTAS_DA_COZINHA = new Set(['gas', 'energia', 'luz', 'agua']);
+function ehContaDaCozinha(categoria) {
+  return CONTAS_DA_COZINHA.has(categoriaNormalizada(categoria));
+}
+
+/** Soma as partes do custo dos itens vendidos (centavos) e os avisos de qualidade do dado. */
+function partesDasVendas(pedidos) {
+  const t = { embalagem: 0, mao_obra: 0, indireto: 0, sem_custo: new Map(), estimadas: 0 };
+  for (const p of pedidos) {
+    if (!p.taxas) t.estimadas += 1;
+    for (const i of p.itens) {
+      t.embalagem += i.embalagem_centavos || 0;
+      t.mao_obra += i.mao_obra_centavos || 0;
+      t.indireto += i.indireto_centavos || 0;
+      if (i.custo_conhecido === false) t.sem_custo.set(i.nome, (t.sem_custo.get(i.nome) || 0) + i.quantidade);
+    }
+  }
+  return t;
+}
+
 /**
- * UMA conta de lucro do mês (Início, Financeiro e lucro por hora usam esta).
- * `total` = totalDosCanais; `gastos` = { ingredientes, utensilios, contas }.
- * lucro = faturamento - custo de produção - taxas/entrega/mensalidade - utensílios - contas.
- * Ingredientes/embalagens NÃO descontam (já estão no custo de produção).
+ * Descontos dados: preço de tabela do dia menos o cobrado (por unidade) + desconto lançado na encomenda.
+ * Já estão fora do faturamento: aqui só se conta quanto foi. Preço ACIMA da tabela não é desconto.
  */
-function resumoDoMes(total, gastos = gastosVazios()) {
+function descontosDasVendas(pedidos) {
+  const r = { total_centavos: 0, vendas: 0, unidades: 0, itens: [] };
+  for (const p of pedidos) {
+    let valor = Number(p.desconto_centavos || 0);
+    const detalhes = [];
+    for (const i of p.itens) {
+      const porUnidade = i.preco_tabela_centavos === null || i.preco_tabela_centavos === undefined
+        ? 0 : i.preco_tabela_centavos - i.preco_unitario_centavos;
+      if (porUnidade <= 0) continue;
+      valor += porUnidade * i.quantidade;
+      r.unidades += i.quantidade;
+      detalhes.push({ nome: i.nome, quantidade: i.quantidade, de_centavos: i.preco_tabela_centavos, por_centavos: i.preco_unitario_centavos });
+    }
+    if (valor <= 0) continue;
+    r.total_centavos += valor;
+    r.vendas += 1;
+    r.itens.push({ pedido_id: p.id, numero: p.numero, dia: p.dia, canal: p.canal, valor_centavos: valor, detalhes });
+  }
+  r.itens.sort((x, y) => y.dia.localeCompare(x.dia) || y.numero - x.numero);
+  return r;
+}
+
+/**
+ * UMA conta de lucro (Início, Financeiro e Relatórios usam esta).
+ * `total` = totalDosCanais; `gastos` = { ingredientes, utensilios, contas, cozinha }; `partes` = partesDasVendas;
+ * `baixas` = { perdas, premios } (ingredientes e embalagem do que saiu sem ser vendido).
+ *
+ * lucro = faturamento - (ingredientes + embalagem + mão de obra das vendas) - taxas/entrega/mensalidade
+ *         - utensílios - contas - perdas - prêmios.
+ * - O % de gás/luz/água da receita NÃO desconta (serve para formar o preço): quem desconta é a conta lançada.
+ * - Compra de ingrediente/embalagem NÃO desconta: já está no custo das vendas.
+ * - ganho_dona = lucro + mão de obra: a mão de obra é o trabalho dela.
+ */
+function resumoDoMes(total, gastos = gastosVazios(), partes = partesDasVendas([]), baixas = { perdas: 0, premios: 0 }) {
   const taxas = total.taxas_99_centavos + total.taxa_cartao_centavos + total.entrega_propria_centavos + total.mensalidade_99_centavos;
   const extras = gastos.utensilios + gastos.contas;
-  const custos = total.custo_producao_centavos + taxas + extras;
+  const producao = total.custo_producao_centavos - partes.indireto;
+  const custos = producao + taxas + extras + baixas.perdas + baixas.premios;
+  const lucro = total.faturamento_centavos - custos;
   return {
     pedidos: total.pedidos,
     faturamento_centavos: total.faturamento_centavos,
-    custo_producao_centavos: total.custo_producao_centavos,
+    custo_producao_centavos: producao,
+    ingredientes_centavos: producao - partes.embalagem - partes.mao_obra,
+    embalagem_centavos: partes.embalagem,
+    mao_obra_centavos: partes.mao_obra,
     taxas_centavos: taxas,
+    taxas_99_centavos: total.taxas_99_centavos,
+    mensalidade_99_centavos: total.mensalidade_99_centavos,
+    taxa_cartao_centavos: total.taxa_cartao_centavos,
+    entrega_propria_centavos: total.entrega_propria_centavos,
     gastos_extras_centavos: extras,
     utensilios_centavos: gastos.utensilios,
     contas_centavos: gastos.contas,
+    perdas_centavos: baixas.perdas,
+    premios_centavos: baixas.premios,
     compras_insumos_centavos: gastos.ingredientes,
     custos_centavos: custos,
-    lucro_centavos: total.faturamento_centavos - custos,
+    lucro_centavos: lucro,
+    ganho_dona_centavos: lucro + partes.mao_obra,
     horas_minutos: total.horas_minutos,
+    avisos: {
+      vendas_estimadas: partes.estimadas,
+      sabores_sem_custo: [...partes.sem_custo].map(([nome, unidades]) => ({ nome, unidades })),
+      // % de gás/luz/água das receitas, mostrado quando nenhuma conta de verdade foi lançada.
+      gas_luz_estimado_centavos: (gastos.cozinha || 0) === 0 ? partes.indireto : 0,
+    },
+  };
+}
+
+/** O que a 99 cobrou e quanto deveria repassar no período. `n` = grupo '99food' de calcularCanais. */
+function repasseDa99(n, depositos = []) {
+  const taxas = n.comissao_99_centavos + n.pagamento_online_99_centavos + n.taxa_fixa_99_centavos + n.mensalidade_99_centavos;
+  const repasse = n.faturamento_centavos - n.cupom_99_centavos - taxas;
+  const depositado = depositos.reduce((s, d) => s + d.valor_centavos, 0);
+  return {
+    pedidos: n.pedidos, vendas_centavos: n.faturamento_centavos, cupom_centavos: n.cupom_99_centavos,
+    comissao_centavos: n.comissao_99_centavos, pagamento_online_centavos: n.pagamento_online_99_centavos,
+    taxa_fixa_centavos: n.taxa_fixa_99_centavos, mensalidade_centavos: n.mensalidade_99_centavos,
+    taxas_centavos: taxas, repasse_calculado_centavos: repasse,
+    depositado_centavos: depositado, diferenca_centavos: depositado - repasse, depositos,
   };
 }
 
 module.exports = {
+  ehContaDaCozinha, partesDasVendas, descontosDasVendas, repasseDa99,
   ehCompraDeInsumo, grupoDoGasto, gastosVazios, resumoDoMes, vendasDiretas, GRUPOS_GASTO, divArredonda, porBp, ratear, configDe, grupoDoCanal, calcularCanais, totalDosCanais, veredito,
   diaValido, mesValido, limitesDoMes, ultimosMeses, mensalidadeDoPeriodo, diasNoMes,
 };

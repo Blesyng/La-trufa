@@ -288,8 +288,8 @@ async function inserirMovimento(cliente, organizationId, dados) {
   const { rows } = await cliente.query(
     `INSERT INTO stock_movements
        (organization_id, item_tipo, item_id, tipo, delta_milesimos,
-        origem_tipo, origem_id, estorna_id, motivo, criado_por, fabricado_em, validade_em)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::date, $11::date + $12::int)
+        origem_tipo, origem_id, estorna_id, motivo, criado_por, fabricado_em, validade_em, minutos_producao)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::date, $11::date + $12::int, $13)
      RETURNING ${COLUNAS_MOVIMENTO}`,
     [
       organizationId,
@@ -304,6 +304,7 @@ async function inserirMovimento(cliente, organizationId, dados) {
       dados.criadoPor,
       dados.fabricadoEm ?? null,
       dados.validadeDias ?? null,
+      dados.minutosProducao ?? null,
     ]
   );
   return montarMovimento(rows[0]);
@@ -762,6 +763,7 @@ async function registrarMovimentoProduto(pool, organizationId, {
   fabricadoEm = null,
   validadeDias = null,
   gerarEtiquetas = false,
+  minutosProducao = null,
   usuarioId = null,
 } = {}) {
   const prodId = productId !== undefined ? productId : product_id;
@@ -793,6 +795,9 @@ async function registrarMovimentoProduto(pool, organizationId, {
     const { rows } = await pool.query("SELECT $1::date > (now() AT TIME ZONE 'America/Sao_Paulo')::date AS futura", [fabricadoEm]);
     if (rows[0].futura) throw regraDeNegocio('A data de produção não pode ser no futuro.');
   }
+  if (minutosProducao !== null && (tipo !== 'producao' || !Number.isSafeInteger(minutosProducao) || minutosProducao < 1 || minutosProducao > 6000)) {
+    throw regraDeNegocio('Tempo de produção inválido: informe de 1 minuto a 100 horas, só em produção.');
+  }
   if (typeof gerarEtiquetas !== 'boolean') throw regraDeNegocio('Campo gerar_etiquetas inválido.');
   if (gerarEtiquetas && !temValidade) {
     throw regraDeNegocio('Para gerar etiquetas, informe a data de produção e a validade.');
@@ -821,6 +826,7 @@ async function registrarMovimentoProduto(pool, organizationId, {
       criadoPor: usuarioId,
       fabricadoEm,
       validadeDias,
+      minutosProducao,
     });
 
     if (deveBaixarInsumos && produto.receita_id !== null) {
@@ -997,6 +1003,7 @@ async function listarProdutosProntos(pool, organizationId) {
                  ELSE COALESCE(r.categoria, p.categoria)
             END AS categoria,
             p.preco_centavos, p.preco_99food_centavos, p.foto, p.receita_id, p.estoque_minimo, r.validade_dias,
+            (r.horas * 60 + r.minutos) / NULLIF(r.rendimento_unidades, 0) AS minutos_unidade,
             COALESCE(s.milesimos, 0)::text AS milesimos
        FROM products p
        LEFT JOIN recipes r ON r.id = p.receita_id AND r.organization_id = p.organization_id
@@ -1029,6 +1036,7 @@ async function listarProdutosProntos(pool, organizationId) {
     const estoqueMinimo = Number(linha.estoque_minimo);
     const saldoUnidades = Number(BigInt(linha.milesimos) / 1000n);
     return {
+      minutos_unidade: linha.minutos_unidade === null ? null : Number(linha.minutos_unidade),
       id: Number(linha.id),
       nome: linha.nome,
       categoria: linha.categoria,

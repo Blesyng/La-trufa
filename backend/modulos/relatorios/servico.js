@@ -6,18 +6,22 @@
  * pago e ainda não entregue NÃO entra (a venda ainda não se concretizou).
  * Data do pedido (competência): dia da entrega para encomenda (entrega_em), senão o dia de criação,
  * sempre no calendário de America/Sao_Paulo.
- * Horas trabalhadas: para cada item, tempo da receita do produto (horas*60+minutos) x quantidade
- * / rendimento da receita. Item sem receita (custo manual) não conta horas.
- * Lucro por hora = lucro líquido / horas trabalhadas (o lucro já desconta a hora valorizada na receita).
+ * Pedido entregue e depois reembolsado em parte fatura só o que ficou pago.
+ * Partes do custo, minutos e taxas: as gravadas no dia da venda (migração 0029). Venda antiga, sem elas,
+ * usa a proporção da receita ATUAL e as taxas atuais (estimativa, avisada na tela).
+ * Lucro por hora = lucro / horas das vendas (o lucro já desconta a hora valorizada na receita).
  */
 const { regraDeNegocio } = require('../../utils/http');
+const custo = require('../../servicos/custo');
+const racional = require('../../dominio/precificacao/racional');
 const calc = require('./calculo');
 
 const FUSO = 'America/Sao_Paulo';
 const DIA_LOCAL = `(COALESCE(o.entrega_em, o.created_at) AT TIME ZONE '${FUSO}')::date`;
 
 const SQL_PEDIDOS = `
-  SELECT o.id, o.canal, o.tipo_entrega, o.total_centavos, o.custo_total_centavos, ${DIA_LOCAL}::text AS dia,
+  SELECT o.id, o.numero, o.canal, o.tipo_entrega, o.custo_total_centavos, o.desconto_centavos, o.taxas_venda,
+         o.cupom_99_centavos, LEAST(o.total_centavos, o.pago_centavos) AS total_centavos, ${DIA_LOCAL}::text AS dia,
          COALESCE((SELECT SUM(CASE WHEN p.tipo = 'reembolso' THEN -p.valor_centavos ELSE p.valor_centavos END)
                      FROM payments p
                     WHERE p.organization_id = o.organization_id AND p.order_id = o.id AND p.forma = 'cartao'), 0) AS cartao_centavos
@@ -28,33 +32,80 @@ const SQL_PEDIDOS = `
      AND ${DIA_LOCAL} BETWEEN $2::date AND $3::date`;
 
 const SQL_ITENS = `
-  SELECT oi.order_id, oi.nome_produto, oi.quantidade, oi.total_centavos, oi.custo_total_centavos,
-         CASE WHEN r.id IS NULL THEN 0
-              ELSE (r.horas * 60 + r.minutos) * oi.quantidade / r.rendimento_unidades END AS minutos
+  SELECT oi.order_id, oi.product_id, oi.nome_produto, oi.quantidade, oi.total_centavos, oi.custo_total_centavos,
+         oi.custo_conhecido, oi.preco_unitario_centavos, oi.preco_tabela_centavos, oi.embalagem_centavos,
+         oi.mao_obra_centavos, oi.indireto_centavos, oi.minutos_trabalho, pr.receita_id
     FROM order_items oi
     LEFT JOIN products pr ON pr.id = oi.product_id AND pr.organization_id = oi.organization_id
-    LEFT JOIN recipes r ON r.id = pr.receita_id AND r.organization_id = oi.organization_id
    WHERE oi.organization_id = $1 AND oi.order_id = ANY($2::bigint[])
    ORDER BY oi.id`;
+
+/** Custo atual das receitas: Map id -> { calculo, receita }. Receita que não fecha a conta fica de fora. */
+async function custosDasReceitas(q, organizationId, ids) {
+  const mapa = new Map();
+  if (ids.length === 0) return mapa;
+  const ctx = await custo.carregarContexto(q, organizationId, ids);
+  for (const [id, receita] of ctx.receitas) {
+    try {
+      mapa.set(id, { receita, calculo: custo.calcularCustoReceita(receita, ctx.itens.get(id) ?? [], { config: ctx.config }) });
+    } catch {
+      // Insumo com unidade trocada depois da venda: sem estimativa das partes, o total gravado continua valendo.
+    }
+  }
+  return mapa;
+}
+
+/** Ingredientes + embalagem de uma unidade da receita, em centavos (com fração). */
+function materialDaUnidade(receitas, id) {
+  const r = receitas.get(id);
+  return r ? Number(racional.paraTexto(r.calculo.partes.receita.totalInsumos)) / Number(r.receita.rendimento_unidades) : 0;
+}
+
+/** Partes do custo de um item: as gravadas na venda ou, na venda antiga, a proporção da receita atual. */
+function partesDoItem(i, receitas) {
+  const p = (embalagem, maoObra, indireto, minutos) => ({
+    embalagem_centavos: embalagem, mao_obra_centavos: maoObra, indireto_centavos: indireto, minutos,
+  });
+  if (i.minutos_trabalho !== null) {
+    return p(Number(i.embalagem_centavos), Number(i.mao_obra_centavos), Number(i.indireto_centavos), Number(i.minutos_trabalho));
+  }
+  const r = receitas.get(Number(i.receita_id));
+  if (!r) return p(0, 0, 0, 0);
+  const atual = custo.partesDoCusto(r.calculo, r.receita, Number(i.quantidade));
+  const custoAtual = Number(racional.paraTexto(r.calculo.cuExato)) * Number(i.quantidade);
+  const fator = custoAtual > 0 ? Number(i.custo_total_centavos) / custoAtual : 0;
+  const emb = Math.floor(atual.embalagemCentavos * fator);
+  const mao = Math.floor(atual.maoObraCentavos * fator);
+  return p(emb, mao, Math.min(Math.floor(atual.indiretoCentavos * fator), Number(i.custo_total_centavos) - emb - mao), atual.minutos);
+}
 
 /** Pedidos do período (com itens, cartão líquido e minutos de trabalho), no formato de calculo.js. */
 async function carregarPedidos(q, organizationId, de, ate) {
   const { rows } = await q.query(SQL_PEDIDOS, [organizationId, de, ate]);
   const pedidos = rows.map((l) => ({
-    id: Number(l.id), canal: l.canal, tipo_entrega: l.tipo_entrega, dia: l.dia,
+    id: Number(l.id), numero: Number(l.numero), canal: l.canal, tipo_entrega: l.tipo_entrega, dia: l.dia,
+    taxas: l.taxas_venda, desconto_centavos: Number(l.desconto_centavos),
+    cupom_99_centavos: l.cupom_99_centavos === null ? null : Number(l.cupom_99_centavos),
     total_centavos: Number(l.total_centavos), custo_total_centavos: Number(l.custo_total_centavos),
     cartao_centavos: Number(l.cartao_centavos), minutos_trabalho: 0, itens: [],
   }));
   if (pedidos.length === 0) return pedidos;
   const porId = new Map(pedidos.map((p) => [p.id, p]));
   const itens = await q.query(SQL_ITENS, [organizationId, pedidos.map((p) => p.id)]);
+  const antigos = itens.rows.filter((i) => i.minutos_trabalho === null && i.receita_id !== null);
+  const receitas = await custosDasReceitas(q, organizationId, antigos.map((i) => Number(i.receita_id)));
   for (const i of itens.rows) {
     const p = porId.get(Number(i.order_id));
+    const partes = partesDoItem(i, receitas);
     p.itens.push({
+      produto_id: i.product_id === null ? null : Number(i.product_id),
       nome: i.nome_produto, quantidade: Number(i.quantidade),
       total_centavos: Number(i.total_centavos), custo_total_centavos: Number(i.custo_total_centavos),
+      custo_conhecido: i.custo_conhecido, preco_unitario_centavos: Number(i.preco_unitario_centavos),
+      preco_tabela_centavos: i.preco_tabela_centavos === null ? null : Number(i.preco_tabela_centavos),
+      ...partes,
     });
-    p.minutos_trabalho += Number(i.minutos);
+    p.minutos_trabalho += partes.minutos;
   }
   return pedidos;
 }
@@ -138,7 +189,7 @@ async function simular(q, organizationId, corpo) {
   const atual = calc.calcularCanais(pedidos, real, {
     mensalidade99Centavos: calc.mensalidadeDoPeriodo(real.mensalidade99Centavos, dados.de, dados.ate),
   });
-  const grupos = calc.calcularCanais(pedidos, hipotetica, { mensalidade99Centavos: mensalidade, preco99Centavos: preco99 });
+  const grupos = calc.calcularCanais(pedidos, hipotetica, { mensalidade99Centavos: mensalidade, preco99Centavos: preco99, sobrepor });
   const totalAtual = calc.totalDosCanais(atual);
   const total = calc.totalDosCanais(grupos);
   return {
@@ -216,24 +267,233 @@ async function gastosDoPeriodo(q, organizationId, de, ate) {
   );
   return rows.map((l) => ({
     id: Number(l.id), data: l.data, valor_centavos: Number(l.valor_centavos),
-    grupo: calc.grupoDoGasto(l.categoria, l.tipo_insumo),
+    grupo: calc.grupoDoGasto(l.categoria, l.tipo_insumo), cozinha: calc.ehContaDaCozinha(l.categoria),
   }));
 }
 
-/** Gastos do mês 'YYYY-MM' somados por grupo, a partir de gastosDoPeriodo. */
-function gastosDoMes(gastos, mes) {
-  const soma = calc.gastosVazios();
-  for (const g of gastos) if (g.data.startsWith(mes)) soma[g.grupo] += g.valor_centavos;
-  return soma;
+/**
+ * O que saiu do estoque sem ser vendido: perdas (Freezer e Despensa) e prêmios da fidelidade, por dia, em
+ * ingredientes + embalagem ao custo de hoje. A mão de obra não entra (não é dinheiro que saiu).
+ * O prêmio não guarda o sabor: vale a média dos sabores com receita. Perda com motivo de prêmio é ignorada,
+ * para o mesmo dindin não contar duas vezes.
+ */
+async function baixasDoPeriodo(q, organizationId, de, ate) {
+  const { rows } = await q.query(
+    `SELECT (sm.created_at AT TIME ZONE '${FUSO}')::date::text AS dia, sm.item_tipo, -sm.delta_milesimos / 1000.0 AS qtd, sm.motivo,
+            p.receita_id, p.custo_manual_centavos, i.preco_embalagem_centavos / NULLIF(i.tamanho_embalagem_base, 0) AS preco_base
+       FROM stock_movements sm
+       LEFT JOIN products p ON sm.item_tipo = 'produto' AND p.id = sm.item_id AND p.organization_id = sm.organization_id
+       LEFT JOIN ingredients i ON sm.item_tipo = 'insumo' AND i.id = sm.item_id AND i.organization_id = sm.organization_id
+      WHERE sm.organization_id = $1 AND sm.tipo = 'perda'
+        AND (sm.created_at AT TIME ZONE '${FUSO}')::date BETWEEN $2::date AND $3::date
+        AND NOT EXISTS (SELECT 1 FROM stock_movements e WHERE e.organization_id = sm.organization_id AND e.estorna_id = sm.id)`,
+    [organizationId, de, ate]
+  );
+  const { rows: premios } = await q.query(
+    `SELECT (usado_em AT TIME ZONE '${FUSO}')::date::text AS dia FROM fidelidade_resgates
+      WHERE organization_id = $1 AND (usado_em AT TIME ZONE '${FUSO}')::date BETWEEN $2::date AND $3::date`,
+    [organizationId, de, ate]
+  );
+  if (rows.length === 0 && premios.length === 0) return [];
+  const { rows: ativos } = await q.query(
+    'SELECT receita_id FROM products WHERE organization_id = $1 AND ativo AND receita_id IS NOT NULL', [organizationId]
+  );
+  const doCardapio = ativos.map((r) => Number(r.receita_id));
+  const receitas = await custosDasReceitas(q, organizationId, [
+    ...doCardapio, ...rows.filter((r) => r.receita_id !== null).map((r) => Number(r.receita_id)),
+  ]);
+  const material = (id) => materialDaUnidade(receitas, id);
+  const custosCardapio = doCardapio.map(material).filter((c) => c > 0);
+  const media = custosCardapio.length ? custosCardapio.reduce((a, b) => a + b, 0) / custosCardapio.length : 0;
+  const lista = [];
+  for (const r of rows) {
+    if (/pr[eê]mio|fidelidade/i.test(r.motivo || '')) continue;
+    const unitario = r.item_tipo === 'insumo' ? Number(r.preco_base || 0)
+      : r.receita_id !== null ? material(Number(r.receita_id)) : Number(r.custo_manual_centavos || 0);
+    lista.push({ dia: r.dia, tipo: 'perdas', valor_centavos: Math.round(Number(r.qtd) * unitario) });
+  }
+  for (const r of premios) lista.push({ dia: r.dia, tipo: 'premios', valor_centavos: Math.round(media) });
+  return lista;
 }
 
 /**
- * Resumo de UM mês (a mesma conta no Início e no Financeiro): faturamento, custos e lucro.
- * `pedidos` e `gastos` podem cobrir mais de um mês; filtramos pelo mês aqui.
+ * Horas na cozinha: produções lançadas no Freezer (tempo informado ou o da receita) + unidades vendidas que
+ * não saíram do freezer (feitas para aquela venda). O dia é o da produção.
  */
-function resumoDoMesDe(pedidos, gastos, cfg, mes) {
-  const grupos = calc.calcularCanais(pedidos.filter((p) => p.dia.startsWith(mes)), cfg);
-  return calc.resumoDoMes(calc.totalDosCanais(grupos), gastosDoMes(gastos, mes));
+async function horasDeProducao(q, organizationId, de, ate, pedidos, valorHoraCentavos) {
+  const { rows } = await q.query(
+    `SELECT sm.minutos_producao,
+            (sm.delta_milesimos / 1000.0) * (r.horas * 60 + r.minutos) / NULLIF(r.rendimento_unidades, 0) AS minutos_receita,
+            sm.delta_milesimos / 1000 AS unidades
+       FROM stock_movements sm
+       JOIN products p ON p.id = sm.item_id AND p.organization_id = sm.organization_id
+       LEFT JOIN recipes r ON r.id = p.receita_id AND r.organization_id = sm.organization_id
+      WHERE sm.organization_id = $1 AND sm.item_tipo = 'produto' AND sm.tipo = 'producao'
+        AND COALESCE(sm.fabricado_em, (sm.created_at AT TIME ZONE '${FUSO}')::date) BETWEEN $2::date AND $3::date
+        AND NOT EXISTS (SELECT 1 FROM stock_movements e WHERE e.organization_id = sm.organization_id AND e.estorna_id = sm.id)`,
+    [organizationId, de, ate]
+  );
+  let minutos = 0;
+  let previsto = 0;
+  let unidades = 0;
+  let informadas = 0;
+  for (const r of rows) {
+    const receita = Number(r.minutos_receita || 0);
+    minutos += r.minutos_producao === null ? receita : Number(r.minutos_producao);
+    previsto += receita;
+    unidades += Number(r.unidades);
+    if (r.minutos_producao !== null) informadas += 1;
+  }
+  if (pedidos.length > 0) {
+    const baixas = await q.query(
+      `SELECT origem_id, item_id, -SUM(delta_milesimos) / 1000 AS qtd FROM stock_movements
+        WHERE organization_id = $1 AND origem_tipo = 'pedido' AND item_tipo = 'produto' AND tipo = 'venda' AND origem_id = ANY($2::bigint[])
+        GROUP BY origem_id, item_id`,
+      [organizationId, pedidos.map((p) => p.id)]
+    );
+    const doFreezer = new Map(baixas.rows.map((b) => [`${b.origem_id}:${b.item_id}`, Number(b.qtd)]));
+    for (const p of pedidos) {
+      for (const i of p.itens) {
+        const chave = `${p.id}:${i.produto_id}`;
+        const pronto = Math.min(i.quantidade, doFreezer.get(chave) || 0);
+        doFreezer.set(chave, (doFreezer.get(chave) || 0) - pronto);
+        const feito = i.quantidade - pronto;
+        if (feito === 0 || !i.minutos) continue;
+        const m = (i.minutos * feito) / i.quantidade;
+        minutos += m;
+        previsto += m;
+        unidades += feito;
+      }
+    }
+  }
+  return {
+    minutos: Math.round(minutos), minutos_previstos: Math.round(previsto), unidades,
+    producoes: rows.length, producoes_com_tempo: informadas,
+    valor_centavos: Math.round((minutos * valorHoraCentavos) / 60),
+  };
+}
+
+const entre = (dia, de, ate) => dia >= de && dia <= ate;
+
+/**
+ * Resumo de um período (a mesma conta no Início, no Financeiro e nos Relatórios). `dados` pode cobrir mais
+ * dias que o período; filtramos aqui. Devolve também os grupos de canal, para o quadro da 99.
+ */
+function resumir({ pedidos, gastos, baixas, cfg }, de, ate) {
+  const doPeriodo = pedidos.filter((p) => entre(p.dia, de, ate));
+  const grupos = calc.calcularCanais(doPeriodo, cfg, {
+    mensalidade99Centavos: calc.mensalidadeDoPeriodo(cfg.mensalidade99Centavos, de, ate),
+  });
+  const somaGastos = { ...calc.gastosVazios(), cozinha: 0 };
+  for (const g of gastos) {
+    if (!entre(g.data, de, ate)) continue;
+    somaGastos[g.grupo] += g.valor_centavos;
+    if (g.cozinha) somaGastos.cozinha += g.valor_centavos;
+  }
+  const somaBaixas = { perdas: 0, premios: 0 };
+  for (const b of baixas) if (entre(b.dia, de, ate)) somaBaixas[b.tipo] += b.valor_centavos;
+  const resumo = calc.resumoDoMes(calc.totalDosCanais(grupos), somaGastos, calc.partesDasVendas(doPeriodo), somaBaixas);
+  return { resumo, grupos, pedidos: doPeriodo };
+}
+
+async function carregarDados(q, organizationId, de, ate) {
+  return {
+    cfg: calc.configDe(await carregarConfigLinha(q, organizationId)),
+    pedidos: await carregarPedidos(q, organizationId, de, ate),
+    gastos: await gastosDoPeriodo(q, organizationId, de, ate),
+    baixas: await baixasDoPeriodo(q, organizationId, de, ate),
+  };
+}
+
+/**
+ * Ingredientes e embalagens em dinheiro: comprado, usado e perdido no período, e o que há HOJE. Uso, perda e
+ * saldo valem o preço atual do item; a compra, o que foi pago. Movimento estornado não conta. Saldo negativo
+ * (venda sem baixa de compra) vale zero e é contado à parte. Dindins prontos: só o material, já usado.
+ */
+async function materiaisEmValor(q, organizationId, de, ate) {
+  const { rows } = await q.query(
+    `WITH mov AS (
+       SELECT sm.item_id, SUM(sm.delta_milesimos) AS saldo,
+              -SUM(sm.delta_milesimos) FILTER (WHERE v.vale AND sm.tipo IN ('venda', 'consumo')) AS usado,
+              -SUM(sm.delta_milesimos) FILTER (WHERE v.vale AND sm.tipo = 'perda') AS perdido
+         FROM stock_movements sm
+         CROSS JOIN LATERAL (SELECT (sm.created_at AT TIME ZONE '${FUSO}')::date BETWEEN $2::date AND $3::date
+                AND NOT EXISTS (SELECT 1 FROM stock_movements e WHERE e.organization_id = sm.organization_id AND e.estorna_id = sm.id) AS vale) v
+        WHERE sm.organization_id = $1 AND sm.item_tipo = 'insumo'
+        GROUP BY sm.item_id
+     ), compra AS (
+       SELECT COALESCE(sm.item_id, g.origem_id) AS item_id, SUM(g.valor_centavos) AS valor
+         FROM gastos_extras g
+         LEFT JOIN stock_movements sm ON g.origem_tipo = 'estoque_movimento' AND sm.id = g.origem_id
+              AND sm.organization_id = g.organization_id AND sm.item_tipo = 'insumo'
+        WHERE g.organization_id = $1 AND g.data BETWEEN $2::date AND $3::date
+          AND (g.origem_tipo = 'insumo' OR sm.id IS NOT NULL)
+        GROUP BY 1
+     )
+     SELECT i.id, i.nome, i.unidade_base, i.preco_embalagem_centavos,
+            i.preco_embalagem_centavos / i.tamanho_embalagem_base / 1000 AS preco_milesimo,
+            COALESCE(m.saldo, 0) AS saldo, COALESCE(m.usado, 0) AS usado, COALESCE(m.perdido, 0) AS perdido, COALESCE(c.valor, 0) AS comprado
+       FROM ingredients i
+       LEFT JOIN mov m ON m.item_id = i.id
+       LEFT JOIN compra c ON c.item_id = i.id
+      WHERE i.organization_id = $1 AND i.tipo IN ('ingrediente', 'embalagem')`,
+    [organizationId, de, ate]
+  );
+  const itens = rows.map((l) => {
+    const valor = (milesimos) => Math.round(Math.max(0, Number(milesimos)) * Number(l.preco_milesimo));
+    return {
+      id: Number(l.id), nome: l.nome, unidade_base: l.unidade_base,
+      comprado_centavos: Number(l.comprado), usado_centavos: valor(l.usado), usado_base: Number(l.usado) / 1000,
+      perdido_centavos: valor(l.perdido), estoque_centavos: valor(l.saldo), saldo_base: Number(l.saldo) / 1000,
+      sem_preco: Number(l.preco_embalagem_centavos) === 0,
+    };
+  }).filter((i) => i.comprado_centavos || i.usado_base || i.perdido_centavos || i.saldo_base)
+    .sort((a, b) => b.estoque_centavos - a.estoque_centavos || b.usado_centavos - a.usado_centavos || a.nome.localeCompare(b.nome, 'pt-BR'));
+  const soma = (campo) => itens.reduce((s, i) => s + i[campo], 0);
+
+  const { rows: prontos } = await q.query(
+    `SELECT p.receita_id, p.custo_manual_centavos, SUM(sm.delta_milesimos) / 1000.0 AS unidades
+       FROM stock_movements sm
+       JOIN products p ON p.id = sm.item_id AND p.organization_id = sm.organization_id
+      WHERE sm.organization_id = $1 AND sm.item_tipo = 'produto'
+      GROUP BY p.id, p.receita_id, p.custo_manual_centavos HAVING SUM(sm.delta_milesimos) > 0`,
+    [organizationId]
+  );
+  const receitas = await custosDasReceitas(q, organizationId, prontos.filter((p) => p.receita_id !== null).map((p) => Number(p.receita_id)));
+  const custoPronto = (p) => (p.receita_id !== null ? materialDaUnidade(receitas, Number(p.receita_id)) : Number(p.custo_manual_centavos || 0));
+  return {
+    usado_centavos: soma('usado_centavos'), perdido_centavos: soma('perdido_centavos'), estoque_centavos: soma('estoque_centavos'),
+    freezer_unidades: prontos.reduce((s, p) => s + Number(p.unidades), 0),
+    freezer_centavos: Math.round(prontos.reduce((s, p) => s + Number(p.unidades) * custoPronto(p), 0)),
+    itens_negativos: itens.filter((i) => i.saldo_base < 0).length,
+    itens,
+  };
+}
+
+const MAX_DESCONTOS_NA_LISTA = 100;
+
+/** GET /resumo: "para onde foi o dinheiro" no período, com descontos, horas e o repasse da 99. */
+async function resumoDoPeriodo(q, organizationId, de, ate) {
+  validarPeriodo(de, ate);
+  const dados = await carregarDados(q, organizationId, de, ate);
+  const { resumo: { horas_minutos: minutosVendas, ...resumo }, grupos, pedidos } = resumir(dados, de, ate);
+  const descontos = calc.descontosDasVendas(pedidos);
+  const { rows } = await q.query(
+    `SELECT id, data::text AS data, valor_centavos FROM repasses_99
+      WHERE organization_id = $1 AND data BETWEEN $2::date AND $3::date ORDER BY data DESC, id DESC`,
+    [organizationId, de, ate]
+  );
+  const depositos = rows.map((l) => ({ id: Number(l.id), data: l.data, valor_centavos: Number(l.valor_centavos) }));
+  return {
+    de, ate, resumo,
+    horas: {
+      ...await horasDeProducao(q, organizationId, de, ate, pedidos, dados.cfg.valorHoraCentavos),
+      minutos_das_vendas: Math.round(minutosVendas),
+    },
+    descontos: { ...descontos, itens: descontos.itens.slice(0, MAX_DESCONTOS_NA_LISTA) },
+    food99: calc.repasseDa99(grupos['99food'], depositos),
+    materiais: { comprado_centavos: resumo.compras_insumos_centavos, ...await materiaisEmValor(q, organizationId, de, ate) },
+  };
 }
 
 /** Encomendas de hoje e amanhã (não canceladas e não entregues): total e até 5 mais próximas. */
@@ -292,10 +552,11 @@ async function inicio(q, organizationId, papel, diaInformado) {
     restrito: papel === 'staff',
   };
   if (papel !== 'staff') {
-    const cfg = calc.configDe(await carregarConfigLinha(q, organizationId));
-    const gastos = await gastosDoPeriodo(q, organizationId, de, ate);
-    // Mesma conta do Financeiro: já desconta utensílios e contas da casa.
-    const r = resumoDoMesDe(pedidosMes, gastos, cfg, mes);
+    // Mesma conta do Financeiro e dos Relatórios.
+    const r = resumir({
+      cfg: calc.configDe(await carregarConfigLinha(q, organizationId)), pedidos: pedidosMes,
+      gastos: await gastosDoPeriodo(q, organizationId, de, ate), baixas: await baixasDoPeriodo(q, organizationId, de, ate),
+    }, de, ate).resumo;
     const horas = r.horas_minutos / 60;
     resposta.lucro_liquido_mes_centavos = r.lucro_centavos;
     resposta.horas_trabalhadas_mes = Math.round(horas * 100) / 100;
@@ -314,14 +575,13 @@ async function financeiro(q, organizationId, mesInformado, quantidade) {
   const meses = calc.ultimosMeses(mes, qtd);
   const de = calc.limitesDoMes(meses[0]).de;
   const ate = calc.limitesDoMes(mes).ate;
-  const cfg = calc.configDe(await carregarConfigLinha(q, organizationId));
-  const pedidos = await carregarPedidos(q, organizationId, de, ate);
-  const gastos = await gastosDoPeriodo(q, organizationId, de, ate);
+  const dados = await carregarDados(q, organizationId, de, ate);
   const serie = meses.map((m) => {
-    const { horas_minutos: _horas, ...resumo } = resumoDoMesDe(pedidos, gastos, cfg, m);
+    const limites = calc.limitesDoMes(m);
+    const { horas_minutos: _horas, ...resumo } = resumir(dados, limites.de, limites.ate).resumo;
     return { mes: m, ...resumo };
   });
   return { mes, resumo: serie[serie.length - 1], serie };
 }
 
-module.exports = { relatorioCanais, simular, inicio, financeiro, carregarPedidos, gastosDoPeriodo };
+module.exports = { resumoDoPeriodo, relatorioCanais, simular, inicio, financeiro, carregarPedidos, gastosDoPeriodo };

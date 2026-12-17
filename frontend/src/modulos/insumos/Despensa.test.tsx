@@ -298,7 +298,7 @@ describe('Freezer (/freezer)', () => {
     const registro = prepararTela({
       ...sessaoLogada(),
       'GET /insumos': paginaDe([FARINHA]),
-      'GET /estoque/produtos': { status: 200, corpo: { items: [DINDIN_NINHO, DINDIN_MORANGO], total: 2 } },
+      'GET /estoque/produtos': { status: 200, corpo: { items: [{ ...DINDIN_NINHO, minutos_unidade: 6 }, DINDIN_MORANGO], total: 2 } },
       'POST /estoque/produtos/movimentos': {
         status: 201,
         corpo: { movimento: { id: 50, tipo: 'producao', delta_base: 15 }, saldo_unidades: 27 },
@@ -317,9 +317,12 @@ describe('Freezer (/freezer)', () => {
     const checkboxBaixar = within(dialogo).getByRole('checkbox', { name: 'Baixar ingredientes da despensa' });
     expect(checkboxBaixar).toBeChecked();
     fireEvent.change(within(dialogo).getByLabelText('Quantas unidades produziu?'), { target: { value: '15' } });
+    expect(within(dialogo).getByText('Em branco, vale o tempo da receita: 90 min.')).toBeInTheDocument();
     expect(within(dialogo).getByLabelText('Dura (dias)')).toHaveValue('45');
     fireEvent.change(within(dialogo).getByLabelText('Produzido em'), { target: { value: '2026-01-10' } });
     expect(within(dialogo).getByText('24/02/2026')).toBeInTheDocument();
+    fireEvent.change(within(dialogo).getByLabelText('Horas'), { target: { value: '1' } });
+    fireEvent.change(within(dialogo).getByLabelText('Minutos'), { target: { value: '20' } });
     fireEvent.click(within(dialogo).getByRole('button', { name: 'Registrar produção' }));
 
     await waitFor(() => expect(ultimaChamadaDe(registro, 'POST', '/estoque/produtos/movimentos')).toBeDefined());
@@ -328,6 +331,7 @@ describe('Freezer (/freezer)', () => {
       product_id: 10,
       tipo: 'producao',
       quantidade: 15,
+      minutos_producao: 80,
       fabricado_em: '2026-01-10',
       validade_dias: 45,
       baixar_insumos: true,

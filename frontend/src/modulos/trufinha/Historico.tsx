@@ -14,30 +14,39 @@ type Aba = 'conversas' | 'alteracoes';
 
 /** Histórico de conversas e lista do que a Trufinha alterou (com Desfazer). */
 export const Historico: React.FC<{ aoEscolher: () => void }> = ({ aoEscolher }) => {
-  const { abrirConversa, conversaId, novaConversa, acoes, ocupadas } = useTrufinha();
+  const { abrirConversa, conversaId, novaConversa, acoes } = useTrufinha();
   const [aba, setAba] = useState<Aba>('conversas');
   const [conversas, setConversas] = useState<api.ResumoConversa[] | null>(null);
   const [alteradas, setAlteradas] = useState<api.Acao[] | null>(null);
+  const [temMais, setTemMais] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
 
   const carregarConversas = useCallback(() => {
     api.listarConversas().then(setConversas).catch((e) => setErro(mensagemDeErro(e, 'Não consegui carregar o histórico.')));
   }, []);
   const carregarAlteradas = useCallback(() => {
-    api.listarAcoesExecutadas().then(setAlteradas).catch((e) => setErro(mensagemDeErro(e, 'Não consegui carregar as alterações.')));
+    api.listarAlteracoes()
+      .then((l) => {
+        setAlteradas(l);
+        setTemMais(l.length >= api.ACOES_POR_PAGINA);
+      })
+      .catch((e) => setErro(mensagemDeErro(e, 'Não consegui carregar as alterações.')));
   }, []);
+  const carregarMais = () => {
+    const ultima = alteradas?.at(-1);
+    if (!ultima) return;
+    api.listarAlteracoes(ultima.id)
+      .then((l) => {
+        setAlteradas((atual) => [...(atual ?? []), ...l]);
+        setTemMais(l.length >= api.ACOES_POR_PAGINA);
+      })
+      .catch((e) => setErro(mensagemDeErro(e, 'Não consegui carregar as alterações.')));
+  };
 
   useEffect(() => {
     if (aba === 'conversas') carregarConversas();
     else carregarAlteradas();
   }, [aba, carregarConversas, carregarAlteradas]);
-
-  // Depois de desfazer (estado da ação muda no contexto), recarrega a lista.
-  const desfeitas = Object.values(acoes).filter((a) => a.status === 'desfeita').length;
-  const emAndamento = Object.values(ocupadas).some(Boolean);
-  useEffect(() => {
-    if (aba === 'alteracoes' && !emAndamento) carregarAlteradas();
-  }, [desfeitas, emAndamento, aba, carregarAlteradas]);
 
   const apagar = async (id: number) => {
     try {
@@ -100,13 +109,24 @@ export const Historico: React.FC<{ aoEscolher: () => void }> = ({ aoEscolher }) 
 
       {aba === 'alteracoes' && (
         <>
+          <p className="text-xs text-text-muted">Cada alteração fica guardada por 30 dias, com o valor de antes. Dá para voltar tudo ou só um item.</p>
           {alteradas === null && !erro && <p className="text-sm text-text-muted">Carregando…</p>}
           {alteradas?.length === 0 && <p className="text-sm text-text-muted">A Trufinha ainda não alterou nada.</p>}
           <div className="space-y-3">
             {alteradas?.map((a) => (
-              <CartaoAcao key={a.id} acao={acoes[a.id] ?? a} compacto />
+              <div key={a.id}>
+                <p className="mb-1 px-1 text-xs font-bold text-text-muted">
+                  {[dataCurta(a.executada_em ?? a.criada_em), a.usuario].filter(Boolean).join(' · ')}
+                </p>
+                <CartaoAcao acao={acoes[a.id] ?? a} compacto />
+              </div>
             ))}
           </div>
+          {temMais && (
+            <button type="button" onClick={carregarMais} className="min-h-12 w-full rounded-pilula border-2 border-coral-claro bg-background px-4 text-sm font-bold text-text-main">
+              Ver mais antigas
+            </button>
+          )}
         </>
       )}
     </div>

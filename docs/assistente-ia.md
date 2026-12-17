@@ -33,8 +33,12 @@ No plano grátis do Google o conteúdo enviado pode ser usado para melhorar os p
 ## Trufinha (assistente global, `/api/trufinha`)
 Conversa em texto ou áudio, lê os dados da loja e **propõe** criações e alterações. Nada é gravado até a
 usuária confirmar; tudo que foi confirmado pode ser desfeito. Usa a mesma chave e o mesmo modelo do
-assistente de preenchimento (`GEMINI_API_KEY`, `GEMINI_MODEL`), mas com *function calling*: até 6 chamadas
-de ferramenta por mensagem. Só owner e manager (staff 403); limite de ~20 mensagens por minuto.
+assistente de preenchimento (`GEMINI_API_KEY`, `GEMINI_MODEL`), mas com *function calling*: até 60 chamadas
+de ferramenta e 75 s por mensagem. Só owner e manager (staff 403); limite de ~40 mensagens por minuto.
+
+**Quando o Google limita (429):** espera o tempo que ele pede e tenta de novo (até 3 vezes). Se não der, a tela diz se
+foi o limite por minuto ou a cota do dia, e devolve o texto para reenviar. O log `Falha ao consultar a Trufinha no
+Gemini.` traz `status` e `cota` (nome do limite; `FreeTier` = plano grátis).
 
 **Rotas:** `GET /status`, `POST /mensagem`, `POST /mensagem-audio` (mesmos mimes e limite de 1 MB do
 `/api/ia/preencher-audio`; o áudio é transcrito num primeiro passo e só a transcrição é guardada),
@@ -44,13 +48,23 @@ Sem a chave: 503 "A Trufinha ainda não foi ligada: falta a chave do Gemini."
 **Leitura (executa direto, sempre com o `organization_id` da sessão):** insumos, receitas (com ingredientes e
 custo), sabores/produtos, pedidos e encomendas, clientes, fidelidade (só consulta), lotes do freezer, gastos,
 resumo financeiro e painel do dia (mesma regra de "venda que conta": não cancelada E entregue OU totalmente
-paga). Máximo de 50 linhas por consulta. Nunca vai ao modelo: hash de senha, tokens, segredos, usuários do
+paga). Máximo de 100 linhas por página (`pagina`). Nunca vai ao modelo: hash de senha, tokens, segredos, usuários do
 sistema, logs de acesso/LGPD (filtro por nome de campo em `modulos/trufinha/util.js`).
 
 **Escrita (whitelist, sempre proposta):** criar/alterar insumo, receita (com ingredientes), sabor/produto,
-cliente e gasto; criar encomenda; alterar encomenda não paga e não entregue (data, observação, desconto).
-Ficam **fora**: cancelar pedido, pagamentos e reembolsos, selos/códigos/resgates, apagar de forma definitiva,
+cliente e gasto; apagar gasto; acertar estoque por contagem; criar encomenda; alterar encomenda não paga e não entregue (data, observação, desconto).
+Ficam **fora**: cancelar pedido, pagamentos e reembolsos, selos/códigos/resgates,
 usuários, plano e segurança; a Trufinha explica e indica a tela. Dinheiro sempre em centavos inteiros.
+
+**Lote (`lote.js`):** `alterar_{insumos,sabores,receitas,clientes,gastos}_em_lote` recebem filtro (todos, busca, categoria,
+ids...) e mudança (valor fixo, percentual, soma, arredondamento, troca de ingrediente); o servidor escolhe os cadastros e faz
+a conta, até 500 por vez. Várias propostas na mesma mensagem também viram um cartão só. Antes de propor, tudo é ensaiado
+numa transação que volta atrás: o que a regra recusa fica de fora, com o motivo no cartão.
+
+**Registro para restaurar:** cada ação guarda em `trufinha_acoes.efeito` o antes e o depois de cada item, por 30 dias. A dona
+(owner) vê e desfaz o que qualquer pessoa da loja fez; gerente, só o próprio. `POST /acoes/:id/desfazer` aceita
+`{ itens: [índices] }` (só alguns do lote) e `{ forcar: true }` (cadastro editado depois: volta só os campos que a ação mudou).
+A imagem do produto não entra no registro (a Trufinha não mexe nela).
 
 **Fluxo:** a ferramenta grava uma linha em `trufinha_acoes` (`proposta`, com `detalhes` antes/depois e snapshot
 `antes`). A proposta vale 30 minutos (depois, confirmar responde 409 "Proposta expirada"). Confirmar roda os

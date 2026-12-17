@@ -68,10 +68,10 @@ describe('preço sugerido na 99 (mesmo lucro por unidade do WhatsApp)', () => {
     assert.equal(comFixa, 319);
     assert.ok(comFixa > base);
   });
-  test('comissão + pagamento online + cupom entram juntos: 23% + 3,5% + 5% = 31,5%', () => {
-    // (45,04 + 100) / 0,685 = 211,74 -> 212
+  test('comissão e pagamento online incidem depois do cupom: 0,95 x (1 - 26,5%) = 69,825% fica com a loja', () => {
+    // (45,04 + 100) / 0,69825 = 207,72 -> 208
     const config = { ...CONFIG, taxaPagamentoOnline99Bp: 350, cupom99Bp: 500 };
-    assert.equal(canais.precoSugerido99(cu(100), config), 212);
+    assert.equal(canais.precoSugerido99(cu(100), config), 208);
   });
   test('sem taxas da 99 o preço sugerido na 99 é igual ao do WhatsApp', () => {
     const config = { margemDesejadaBp: 3000, taxaPagamentoBp: 0 };

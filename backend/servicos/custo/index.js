@@ -8,6 +8,7 @@
  * (um insumo ou receita de outra loja nunca entra no cálculo).
  */
 const motor = require('../../dominio/precificacao');
+const racional = require('../../dominio/precificacao/racional');
 const { regraDeNegocio } = require('../../utils/http');
 
 const MSG_CALCULO_PADRAO = 'Não foi possível calcular a ficha: confira quantidades, unidades e valores.';
@@ -154,7 +155,24 @@ function calcularCustoReceita(receita, itens, { mensagemErro = MSG_CALCULO_PADRA
   }
 }
 
+/**
+ * Partes do custo de `quantidade` unidades, em centavos inteiros, e os minutos de trabalho.
+ * Os ingredientes são o que sobra do custo total (assim a soma das partes sempre fecha com ele).
+ */
+function partesDoCusto(calculo, receita, quantidade) {
+  const fator = racional.divide(racional.criar(BigInt(quantidade)), racional.positivo(String(receita.rendimento_unidades), 'Rendimento'));
+  const parte = (valor) => motor.arredondarPreco(racional.multiplica(valor, fator));
+  const minutos = (Number(receita.horas) * 60 + Number(receita.minutos)) * quantidade / Number(receita.rendimento_unidades);
+  return {
+    embalagemCentavos: parte(calculo.partes.receita.embalagem),
+    maoObraCentavos: parte(calculo.partes.producao.maoDeObra),
+    indiretoCentavos: parte(calculo.partes.producao.indiretos),
+    minutos: Math.round(minutos * 1000) / 1000,
+  };
+}
+
 module.exports = {
+  partesDoCusto,
   MSG_CALCULO_PADRAO,
   carregarReceitas,
   carregarItens,

@@ -6,7 +6,8 @@
  *  - executar(tx, ctx, entrada): roda na transação da confirmação (tx = adaptador de pool sobre a
  *    MESMA conexão) e devolve { antes, efeito }.
  *  - desfazer(tx, ctx, acao): volta ao estado anterior, ou recusa (409) se algo mudou/depende.
- * Fora da lista: cancelar pedido, pagamentos, fidelidade, apagar de forma definitiva, usuários,
+ * ctx.forcar no desfazer: volta só os campos que a ação mudou, mesmo com alteração posterior.
+ * Alterações em lote: ver lote.js. Fora da lista: cancelar pedido, pagamentos, fidelidade, usuários,
  * plano e segurança. Dinheiro sempre em centavos inteiros.
  */
 const { regraDeNegocio } = require('../../utils/http');
@@ -17,10 +18,11 @@ const CATEGORIAS_RECEITA = receitas.CATEGORIAS;
 const produtos = require('../produtos/servico');
 const clientes = require('../clientes/servico');
 const pedidos = require('../pedidos/servico');
+const estoque = require('../estoque/servico');
 const { validarGasto } = require('../financeiro/rotas');
 const {
   centavosParaReais, dinheiro, fotoDaLinha, restaurarLinha, mesmoInstante, apagarCriado,
-  MSG_MUDOU_DEPOIS,
+  erroMudouDepois,
 } = require('./util');
 
 const S = { type: 'string' };
@@ -55,7 +57,35 @@ async function tempo(q, tabela, org, id) {
 async function exigirInalterado(q, tabela, org, id, efeito) {
   const atual = await fotoDaLinha(q, tabela, org, id, { travar: true });
   if (!atual) throw regraDeNegocio('Não dá para desfazer: esse cadastro não existe mais.', 409);
-  if (!mesmoInstante(atual.updated_at, efeito.updated_at)) throw regraDeNegocio(MSG_MUDOU_DEPOIS, 409);
+  if (!mesmoInstante(atual.updated_at, efeito.updated_at)) throw erroMudouDepois();
+  return atual;
+}
+
+/** Depois de alterar: carimbo e retrato novo (o retrato permite restaurar só o que a ação mudou). */
+async function efeitoDaAlteracao(tx, tabela, org, id) {
+  const depois = await fotoDaLinha(tx, tabela, org, id);
+  return { id, updated_at: depois.updated_at, depois };
+}
+
+/**
+ * Volta a linha ao retrato de antes. Se alguém mexeu depois, recusa; com ctx.forcar volta só as
+ * colunas que a ação mudou e preserva o resto do que foi editado. Devolve a linha como estava.
+ */
+async function voltarLinha(tx, ctx, tabela, acao) {
+  const org = ctx.organizationId;
+  const { id, depois, updated_at: carimbo } = acao.efeito;
+  const atual = await fotoDaLinha(tx, tabela, org, id, { travar: true });
+  if (!atual) throw regraDeNegocio('Não dá para desfazer: esse cadastro não existe mais.', 409);
+  if (mesmoInstante(atual.updated_at, carimbo)) {
+    await restaurarLinha(tx, tabela, org, id, acao.antes);
+    return atual;
+  }
+  if (!ctx.forcar || !depois) throw erroMudouDepois();
+  const mudadas = Object.keys(acao.antes).filter((c) => c !== 'updated_at' && JSON.stringify(acao.antes[c]) !== JSON.stringify(depois[c]));
+  await restaurarLinha(tx, tabela, org, id, {
+    ...Object.fromEntries(mudadas.map((c) => [c, acao.antes[c]])),
+    updated_at: new Date().toISOString(),
+  });
   return atual;
 }
 
@@ -83,6 +113,7 @@ const PARAMS_INSUMO = {
   unidade_embalagem: { type: 'string', enum: ['g', 'kg', 'ml', 'L', 'un'] },
   preco_centavos: N,
   alergenos: { type: 'array', items: S },
+  estoque_minimo: { ...obj({ quantidade: NUM, unidade: { type: 'string', enum: ['g', 'kg', 'ml', 'L', 'un'] } }, ['quantidade', 'unidade']), description: 'Avisar quando o saldo ficar abaixo disto.' },
 };
 
 function corpoInsumo(a, criacao) {
@@ -95,6 +126,7 @@ function corpoInsumo(a, criacao) {
   }
   if (tem(a.preco_centavos)) c.preco = centavosParaReais(a.preco_centavos, 'Preço');
   if (tem(a.alergenos)) c.alergenos = a.alergenos;
+  if (tem(a.estoque_minimo)) c.estoque_minimo = { quantidade: String(a.estoque_minimo.quantidade), unidade: a.estoque_minimo.unidade };
   if (!criacao && tem(a.ativo)) c.ativo = a.ativo;
   return c;
 }
@@ -145,6 +177,7 @@ const alterarInsumo = {
     if (corpo.embalagem) detalhes.push(det('Embalagem', `${Number(antes.tamanho_embalagem_base)} ${antes.unidade_base}`, `${a.quantidade_embalagem} ${a.unidade_embalagem}`));
     if (tem(a.preco_centavos)) detalhes.push(det('Preço da embalagem', dinheiro(antes.preco_embalagem_centavos), dinheiro(a.preco_centavos)));
     if (corpo.alergenos) detalhes.push(det('Alérgenos', (antes.alergenos || []).join(', ') || 'nenhum', corpo.alergenos.join(', ') || 'nenhum'));
+    if (corpo.estoque_minimo) detalhes.push(det('Estoque mínimo', `${qtd(antes.estoque_minimo_base)} ${antes.unidade_base}`, `${qtd(a.estoque_minimo.quantidade)} ${a.estoque_minimo.unidade}`));
     if (tem(corpo.ativo)) detalhes.push(det('Ativo', sim(antes.ativo), sim(corpo.ativo)));
     return { resumo: `Alterar insumo ${antes.nome}`, detalhes, antes, entrada: { id, corpo } };
   },
@@ -152,18 +185,19 @@ const alterarInsumo = {
     const antes = await fotoDaLinha(tx, 'ingredients', organizationId, entrada.id, { travar: true });
     if (!antes) throw regraDeNegocio('Insumo não encontrado.', 404);
     await insumos.atualizarInsumo(tx, organizationId, entrada.id, entrada.corpo, userId);
-    return { antes, efeito: { id: entrada.id, updated_at: await tempo(tx, 'ingredients', organizationId, entrada.id) } };
+    return { antes, efeito: await efeitoDaAlteracao(tx, 'ingredients', organizationId, entrada.id) };
   },
-  async desfazer(tx, { organizationId, userId }, acao) {
+  async desfazer(tx, ctx, acao) {
+    const { organizationId, userId } = ctx;
     const id = acao.efeito.id;
-    const atual = await exigirInalterado(tx, 'ingredients', organizationId, id, acao.efeito);
-    await restaurarLinha(tx, 'ingredients', organizationId, id, acao.antes);
-    if (String(atual.preco_embalagem_centavos) !== String(acao.antes.preco_embalagem_centavos)
-      || Number(atual.tamanho_embalagem_base) !== Number(acao.antes.tamanho_embalagem_base)) {
+    const atual = await voltarLinha(tx, ctx, 'ingredients', acao);
+    const ficou = await fotoDaLinha(tx, 'ingredients', organizationId, id);
+    if (String(atual.preco_embalagem_centavos) !== String(ficou.preco_embalagem_centavos)
+      || Number(atual.tamanho_embalagem_base) !== Number(ficou.tamanho_embalagem_base)) {
       await tx.query(
         `INSERT INTO ingredient_price_history (organization_id, ingredient_id, preco_embalagem_centavos, tamanho_embalagem_base, alterado_por)
          VALUES ($1, $2, $3, $4, $5)`,
-        [organizationId, id, acao.antes.preco_embalagem_centavos, acao.antes.tamanho_embalagem_base, userId]
+        [organizationId, id, ficou.preco_embalagem_centavos, ficou.tamanho_embalagem_base, userId]
       );
     }
   },
@@ -188,6 +222,11 @@ const PARAMS_RECEITA = {
     description: 'Lista COMPLETA de ingredientes (substitui a anterior).',
     items: obj({ ingrediente_id: N, quantidade: NUM, unidade: { type: 'string', enum: ['g', 'kg', 'ml', 'L', 'un'] }, perda_percentual: NUM }, ['ingrediente_id', 'quantidade', 'unidade']),
   },
+};
+
+const TROCAR_INSUMO = {
+  ...obj({ de_id: N, para_id: N }, ['de_id', 'para_id']),
+  description: 'Troca um ingrediente por outro, mantendo quantidade e unidade.',
 };
 
 async function carregarReceitaFotos(q, org, id, travar = false) {
@@ -233,6 +272,12 @@ function corpoReceitaDe(base, a) {
       unidade: i && i.unidade,
       perda_percentual: i && tem(i.perda_percentual) ? String(i.perda_percentual) : undefined,
     }));
+  }
+  if (tem(a.trocar_insumo)) {
+    const de = exigirId(a.trocar_insumo.de_id, 'trocar_insumo.de_id');
+    const para = exigirId(a.trocar_insumo.para_id, 'trocar_insumo.para_id');
+    if (!corpo.itens.some((i) => i.ingrediente_id === de)) throw regraDeNegocio('Esta receita não usa o ingrediente a trocar.');
+    corpo.itens = corpo.itens.map((i) => (i.ingrediente_id === de ? { ...i, ingrediente_id: para } : i));
   }
   return corpo;
 }
@@ -282,8 +327,8 @@ const criarReceita = {
 
 const alterarReceita = {
   modulos: ['receitas', 'produtos'],
-  descricao: 'PROPÕE alterar uma receita (nome, rendimento, categoria, tempo, valores, ingredientes). Informe só o que muda; se enviar itens, envie a lista completa. Só executa após confirmação.',
-  parametros: obj({ id: N, ...PARAMS_RECEITA }, ['id']),
+  descricao: 'PROPÕE alterar uma receita (nome, rendimento, categoria, tempo, valores, ingredientes, ativo=false para desativar). Informe só o que muda; se enviar itens, envie a lista completa. Para trocar um ingrediente por outro use trocar_insumo. Só executa após confirmação.',
+  parametros: obj({ id: N, ...PARAMS_RECEITA, trocar_insumo: TROCAR_INSUMO, ativo: B }, ['id']),
   async propor({ pool, organizationId }, a) {
     const id = exigirId(a.id);
     const base = await carregarReceitaFotos(pool, organizationId, id);
@@ -305,21 +350,41 @@ const alterarReceita = {
     if (tem(a.markup_percentual)) detalhes.push(det('Markup', `${Number(r.markup_percentual)}%`, `${a.markup_percentual}%`));
     if (tem(a.peso_por_unidade_g)) detalhes.push(det('Peso por unidade', r.peso_por_unidade_g === null ? null : `${Number(r.peso_por_unidade_g)} g`, `${a.peso_por_unidade_g} g`));
     if (tem(a.validade_dias)) detalhes.push(det('Validade', r.validade_dias === null ? null : `${r.validade_dias} dias`, `${a.validade_dias} dias`));
-    if (tem(a.itens)) {
+    if (a.ativo === true && !r.ativo) throw regraDeNegocio('Para reativar uma receita, use a tela de Receitas.');
+    if (a.ativo === false) detalhes.push(det('Ativa', sim(r.ativo), 'não'));
+    if (tem(a.itens) || tem(a.trocar_insumo)) {
       const nomes = await nomesDeInsumos(pool, organizationId, [...dados.itens, ...base.itens.map((i) => ({ ingrediente_id: Number(i.ingredient_id) }))]);
       const antigos = base.itens.map((i) => ({ ingrediente_id: Number(i.ingredient_id), quantidade: Number(i.quantidade), unidade: i.unidade }));
       detalhes.push(det('Ingredientes', textoItens(antigos, nomes), textoItens(dados.itens.map((i) => ({ ...i, quantidade: Number(i.quantidade) })), nomes)));
     }
-    return { resumo: `Alterar receita ${r.nome}`, detalhes, antes: base, entrada: { id, corpo } };
+    return { resumo: `Alterar receita ${r.nome}`, detalhes, antes: base, entrada: { id, corpo, args: Object.fromEntries(campos.map((c) => [c, a[c]])) } };
   },
   async executar(tx, { organizationId, userId }, entrada) {
     const antes = await carregarReceitaFotos(tx, organizationId, entrada.id, true);
     if (!antes) throw regraDeNegocio('Receita não encontrada.', 404);
-    await receitas.atualizarReceita(tx, organizationId, entrada.id, entrada.corpo, userId);
-    return { antes, efeito: { id: entrada.id, updated_at: await tempo(tx, 'recipes', organizationId, entrada.id) } };
+    // Refeito sobre o estado atual: duas mudanças seguidas na mesma receita se somam em vez de a última apagar a primeira.
+    const corpo = entrada.args ? corpoReceitaDe(antes, entrada.args) : entrada.corpo;
+    await receitas.atualizarReceita(tx, organizationId, entrada.id, corpo, userId);
+    if (entrada.args?.ativo === false) await receitas.desativarReceita(tx, organizationId, entrada.id, userId);
+    const depois = await carregarReceitaFotos(tx, organizationId, entrada.id);
+    return { antes, efeito: { id: entrada.id, updated_at: depois.receita.updated_at, depois } };
   },
-  async desfazer(tx, { organizationId }, acao) {
+  async desfazer(tx, ctx, acao) {
+    const { organizationId, userId } = ctx;
     const id = acao.efeito.id;
+    if (ctx.forcar && acao.efeito.depois) {
+      const atual = await carregarReceitaFotos(tx, organizationId, id, true);
+      if (!atual) throw regraDeNegocio('Não dá para desfazer: esse cadastro não existe mais.', 409);
+      if (!mesmoInstante(atual.receita.updated_at, acao.efeito.updated_at)) {
+        const [antes, depois, corpo] = [acao.antes, acao.efeito.depois, atual].map((f) => corpoReceitaDe(f, {}));
+        for (const c of Object.keys(antes)) if (JSON.stringify(antes[c]) !== JSON.stringify(depois[c])) corpo[c] = antes[c];
+        await receitas.atualizarReceita(tx, organizationId, id, corpo, userId);
+        if (acao.antes.receita.ativo && !acao.efeito.depois.receita.ativo) {
+          await tx.query('UPDATE recipes SET ativo = true WHERE id = $1 AND organization_id = $2', [id, organizationId]);
+        }
+        return;
+      }
+    }
     await exigirInalterado(tx, 'recipes', organizationId, id, acao.efeito);
     await restaurarLinha(tx, 'recipes', organizationId, id, acao.antes.receita);
     await tx.query('DELETE FROM recipe_options WHERE organization_id = $1 AND recipe_id = $2', [organizationId, id]);
@@ -338,7 +403,11 @@ const alterarReceita = {
 // ---------------------------------------------------------------------------
 const PARAMS_PRODUTO = {
   nome: S,
-  preco_centavos: N,
+  preco_centavos: { ...N, description: 'Preço no WhatsApp/balcão.' },
+  preco_99food_centavos: { ...N, description: 'Preço na 99Food.' },
+  custo_manual_centavos: N,
+  margem_minima_percentual: NUM,
+  estoque_minimo: N,
   receita_id: N,
   descricao: S,
   tipo_venda: { type: 'string', enum: ['pronta_entrega', 'encomenda'] },
@@ -350,15 +419,18 @@ const PARAMS_PRODUTO = {
 
 function corpoProduto(a, criacao) {
   const c = {};
-  for (const k of ['nome', 'descricao', 'receita_id', 'tipo_venda', 'antecedencia_horas', 'publicado_loja', 'publicado_pdv', 'publicado_delivery']) {
+  for (const k of ['nome', 'descricao', 'receita_id', 'tipo_venda', 'antecedencia_horas', 'estoque_minimo', 'publicado_loja', 'publicado_pdv', 'publicado_delivery']) {
     if (tem(a[k])) c[k] = a[k];
   }
+  if (tem(a.margem_minima_percentual)) c.margem_minima_percentual = String(a.margem_minima_percentual);
+  if (tem(a.preco_99food_centavos)) c.preco_99food = centavosParaReais(a.preco_99food_centavos, 'Preço na 99Food');
+  if (tem(a.custo_manual_centavos)) c.custo_manual = centavosParaReais(a.custo_manual_centavos, 'Custo manual');
   if (tem(a.preco_centavos)) c.preco = centavosParaReais(a.preco_centavos, 'Preço');
   if (!criacao && tem(a.ativo)) c.ativo = a.ativo;
   return c;
 }
 
-const ROTULOS_PRODUTO = { nome: 'Nome', descricao: 'Descrição', receita_id: 'Receita (id)', tipo_venda: 'Tipo de venda', antecedencia_horas: 'Antecedência (h)', publicado_loja: 'Na loja', publicado_pdv: 'No balcão', publicado_delivery: 'No delivery', ativo: 'Ativo' };
+const ROTULOS_PRODUTO = { nome: 'Nome', descricao: 'Descrição', receita_id: 'Receita (id)', tipo_venda: 'Tipo de venda', antecedencia_horas: 'Antecedência (h)', estoque_minimo: 'Estoque mínimo', publicado_loja: 'Na loja', publicado_pdv: 'No balcão', publicado_delivery: 'No delivery', ativo: 'Ativo' };
 
 const criarProduto = {
   modulos: ['produtos'],
@@ -390,7 +462,7 @@ const criarProduto = {
 
 const alterarProduto = {
   modulos: ['produtos'],
-  descricao: 'PROPÕE alterar um sabor/produto (nome, preço em centavos, ativo, canais publicados). Informe só o que muda. Só executa após confirmação.',
+  descricao: 'PROPÕE alterar um sabor/produto (nome, preço do WhatsApp, preço da 99Food, custo manual, margem e estoque mínimos, ativo, canais publicados). Informe só o que muda. Só executa após confirmação.',
   parametros: obj({ id: N, ...PARAMS_PRODUTO, ativo: B }, ['id']),
   async propor({ pool, organizationId }, a) {
     const id = exigirId(a.id);
@@ -407,18 +479,19 @@ const alterarProduto = {
       detalhes.push(det(rotulo, fmt(antes[k]), fmt(corpo[k])));
     }
     if (corpo.preco) detalhes.push(det('Preço', dinheiro(antes.preco_centavos), dinheiro(a.preco_centavos)));
+    if (corpo.preco_99food) detalhes.push(det('Preço na 99Food', dinheiro(antes.preco_99food_centavos), dinheiro(a.preco_99food_centavos)));
+    if (corpo.custo_manual) detalhes.push(det('Custo manual', dinheiro(antes.custo_manual_centavos), dinheiro(a.custo_manual_centavos)));
+    if (corpo.margem_minima_percentual) detalhes.push(det('Margem mínima', `${Number(antes.margem_minima_percentual)}%`, `${Number(a.margem_minima_percentual)}%`));
     return { resumo: `Alterar sabor ${antes.nome}`, detalhes, antes, entrada: { id, corpo } };
   },
   async executar(tx, { organizationId, userId }, entrada) {
     const antes = await fotoDaLinha(tx, 'products', organizationId, entrada.id, { travar: true });
     if (!antes) throw regraDeNegocio('Produto não encontrado.', 404);
     await produtos.atualizarProduto(tx, organizationId, entrada.id, entrada.corpo, userId);
-    return { antes, efeito: { id: entrada.id, updated_at: await tempo(tx, 'products', organizationId, entrada.id) } };
+    return { antes, efeito: await efeitoDaAlteracao(tx, 'products', organizationId, entrada.id) };
   },
-  async desfazer(tx, { organizationId }, acao) {
-    const id = acao.efeito.id;
-    await exigirInalterado(tx, 'products', organizationId, id, acao.efeito);
-    await restaurarLinha(tx, 'products', organizationId, id, acao.antes);
+  async desfazer(tx, ctx, acao) {
+    await voltarLinha(tx, ctx, 'products', acao);
   },
 };
 
@@ -477,12 +550,10 @@ const alterarCliente = {
     const antes = await fotoDaLinha(tx, 'customers', organizationId, entrada.id, { travar: true });
     if (!antes) throw regraDeNegocio('Cliente não encontrada.', 404);
     await clientes.atualizarCliente(tx, organizationId, entrada.id, entrada.corpo, userId);
-    return { antes, efeito: { id: entrada.id, updated_at: await tempo(tx, 'customers', organizationId, entrada.id) } };
+    return { antes, efeito: await efeitoDaAlteracao(tx, 'customers', organizationId, entrada.id) };
   },
-  async desfazer(tx, { organizationId }, acao) {
-    const id = acao.efeito.id;
-    await exigirInalterado(tx, 'customers', organizationId, id, acao.efeito);
-    await restaurarLinha(tx, 'customers', organizationId, id, acao.antes);
+  async desfazer(tx, ctx, acao) {
+    await voltarLinha(tx, ctx, 'customers', acao);
   },
 };
 
@@ -551,12 +622,99 @@ const alterarGasto = {
         WHERE organization_id = $1 AND id = $2 AND origem_tipo IS NULL`,
       [organizationId, entrada.id, ...campos.map((c) => d[c])]
     );
-    return { antes, efeito: { id: entrada.id, updated_at: await tempo(tx, 'gastos_extras', organizationId, entrada.id) } };
+    return { antes, efeito: await efeitoDaAlteracao(tx, 'gastos_extras', organizationId, entrada.id) };
+  },
+  async desfazer(tx, ctx, acao) {
+    await voltarLinha(tx, ctx, 'gastos_extras', acao);
+  },
+};
+
+const apagarGasto = {
+  modulos: ['financeiro'],
+  descricao: 'PROPÕE apagar um gasto lançado à mão (pode ser desfeito). Gastos vindos da Despensa não. Só executa após confirmação.',
+  parametros: obj({ id: N }, ['id']),
+  async propor({ pool, organizationId }, a) {
+    const id = exigirId(a.id);
+    const antes = await carregarFoto(pool, 'gastos_extras', organizationId, id, 'Gasto não encontrado.');
+    return {
+      resumo: `Apagar gasto ${antes.descricao} de ${dinheiro(antes.valor_centavos)} (${antes.data})`,
+      detalhes: [det(antes.descricao, dinheiro(antes.valor_centavos), 'apagado')],
+      antes,
+      entrada: { id },
+    };
+  },
+  async executar(tx, { organizationId }, entrada) {
+    const antes = await fotoDaLinha(tx, 'gastos_extras', organizationId, entrada.id, { travar: true });
+    if (!antes) throw regraDeNegocio('Gasto não encontrado.', 404);
+    if (antes.origem_tipo) throw regraDeNegocio('Este lançamento veio da Despensa. Para corrigir, ajuste pela Despensa.', 409);
+    await tx.query('DELETE FROM gastos_extras WHERE organization_id = $1 AND id = $2', [organizationId, entrada.id]);
+    return { antes, efeito: { id: entrada.id } };
   },
   async desfazer(tx, { organizationId }, acao) {
-    const id = acao.efeito.id;
-    await exigirInalterado(tx, 'gastos_extras', organizationId, id, acao.efeito);
-    await restaurarLinha(tx, 'gastos_extras', organizationId, id, acao.antes);
+    if (Number(acao.antes.organization_id) !== Number(organizationId)) throw regraDeNegocio('Não encontrado.', 404);
+    await tx.query('INSERT INTO gastos_extras SELECT * FROM jsonb_populate_record(NULL::gastos_extras, $1::jsonb)', [JSON.stringify(acao.antes)]);
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Estoque (contagem): vira um ajuste no livro de movimentos, que é imutável
+// ---------------------------------------------------------------------------
+const ITENS_ESTOQUE = {
+  insumo: { tabela: 'ingredients', itemTipo: 'insumo', msg: 'Insumo não encontrado.' },
+  sabor: { tabela: 'products', itemTipo: 'produto', msg: 'Produto não encontrado.' },
+};
+
+/** Lança o ajuste da diferença (milésimos, com sinal). */
+async function ajustarSaldo(tx, { organizationId, userId }, { item, id, delta, motivo }) {
+  const sentido = delta > 0n ? 'acrescimo' : 'reducao';
+  const tamanho = delta > 0n ? delta : -delta;
+  if (item === 'sabor') {
+    await estoque.registrarMovimentoProduto(tx, organizationId, { productId: id, tipo: 'ajuste', sentido, quantidade: Number(tamanho / 1000n), motivo, usuarioId: userId });
+    return;
+  }
+  const linha = await fotoDaLinha(tx, 'ingredients', organizationId, id);
+  await estoque.registrarManual(tx, organizationId, {
+    itemId: id, tipo: 'ajuste', sentido, quantidade: estoque.formatarMilesimos(tamanho), unidade: linha.unidade_base, motivo, usuarioId: userId,
+  });
+}
+
+const contarEstoque = {
+  modulos: ['estoque', 'insumos', 'produtos'],
+  descricao: 'PROPÕE acertar o saldo de estoque de um insumo ou sabor para a quantidade CONTADA (saldo final, não a diferença). Para insumo informe a unidade. Não lança compra no financeiro. Só executa após confirmação.',
+  parametros: obj({
+    item: { type: 'string', enum: ['insumo', 'sabor'] }, id: N, saldo_contado: NUM,
+    unidade: { type: 'string', enum: ['g', 'kg', 'ml', 'L', 'un'] },
+  }, ['item', 'id', 'saldo_contado']),
+  async propor({ pool, organizationId }, a) {
+    const id = exigirId(a.id);
+    const tipo = Object.hasOwn(ITENS_ESTOQUE, String(a.item)) ? ITENS_ESTOQUE[a.item] : null;
+    if (!tipo) throw regraDeNegocio('Informe item: insumo ou sabor.');
+    if (typeof a.saldo_contado !== 'number' || !(a.saldo_contado >= 0)) throw regraDeNegocio('Saldo contado inválido.');
+    const linha = await carregarFoto(pool, tipo.tabela, organizationId, id, tipo.msg);
+    const base = a.item === 'sabor' ? 'un' : linha.unidade_base;
+    if (a.item === 'insumo' && !a.unidade) throw regraDeNegocio('Informe a unidade da contagem.');
+    if (a.item === 'sabor' && !Number.isSafeInteger(a.saldo_contado)) throw regraDeNegocio('A contagem de sabor é em unidades inteiras.');
+    const alvo = a.saldo_contado === 0 ? 0n : estoque.milesimosDaBase(String(a.saldo_contado), a.item === 'sabor' ? 'un' : a.unidade, base);
+    const saldo = await estoque.saldoDe(pool, organizationId, tipo.itemTipo, id);
+    return {
+      resumo: `Acertar estoque de ${linha.nome}`,
+      detalhes: [det('Saldo', `${qtd(Number(saldo) / 1000)} ${base}`, `${qtd(Number(alvo) / 1000)} ${base}`)],
+      antes: null,
+      entrada: { item: a.item, id, alvo: String(alvo) },
+    };
+  },
+  async executar(tx, ctx, entrada) {
+    const tipo = ITENS_ESTOQUE[entrada.item];
+    const linha = await fotoDaLinha(tx, tipo.tabela, ctx.organizationId, entrada.id, { travar: true });
+    if (!linha) throw regraDeNegocio(tipo.msg, 404);
+    const delta = BigInt(entrada.alvo) - await estoque.saldoDe(tx, ctx.organizationId, tipo.itemTipo, entrada.id);
+    if (delta !== 0n) await ajustarSaldo(tx, ctx, { item: entrada.item, id: entrada.id, delta, motivo: 'Contagem pela Trufinha' });
+    return { antes: null, efeito: { item: entrada.item, id: entrada.id, delta: String(delta) } };
+  },
+  /** Tira só a diferença lançada: vendas e compras feitas depois continuam valendo. */
+  async desfazer(tx, ctx, acao) {
+    const delta = -BigInt(acao.efeito.delta);
+    if (delta !== 0n) await ajustarSaldo(tx, ctx, { item: acao.efeito.item, id: acao.efeito.id, delta, motivo: 'Desfeito pela Trufinha' });
   },
 };
 
@@ -688,6 +846,8 @@ const ESCRITAS = {
   alterar_encomenda: alterarEncomenda,
   registrar_gasto: criarGasto,
   alterar_gasto: alterarGasto,
+  apagar_gasto: apagarGasto,
+  contar_estoque: contarEstoque,
 };
 
-module.exports = { ESCRITAS };
+module.exports = { ESCRITAS, PARAMS_INSUMO, PARAMS_RECEITA, PARAMS_PRODUTO, PARAMS_CLIENTE, PARAMS_GASTO, TROCAR_INSUMO };

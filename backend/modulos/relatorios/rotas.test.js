@@ -7,9 +7,10 @@
  *
  *  WhatsApp: 3 pedidos, 6 un. Faturamento 3700, custo 835, cartão 3% x 1200 = 36, entrega 3 x 500 = 1500
  *            lucro 3700 - 835 - 36 - 1500 = 1329; por unidade 221,5 => 222; margem 35,92%.
- *  99Food:   2 pedidos, 3 un. Faturamento 2500, custo 424, taxas 31,2%: 499 + 281 = 780, fixa 2 x 100 = 200,
- *            mensalidade do mês cheio 3100: lucro 2500 - 424 - 780 - 200 - 3100 = -2004; por unidade -668.
- *  Empate: preço da 99 que iguala 222/un = ceil((222 + 424/3 + 200/3 + 3100/3) / 0,688) = 2127.
+ *  99Food:   2 pedidos, 3 un. Faturamento 2500, custo 424. Cupom 5% (80 + 45); comissão e pagamento sobre o que sobra:
+ *            1520 => 350 + 49; 855 => 197 + 27. Soma 748, fixa 2 x 100 = 200, mensalidade do mês cheio 3100:
+ *            lucro 2500 - 424 - 748 - 200 - 3100 = -1972; por unidade -657.
+ *  Empate: preço da 99 que iguala 222/un = ceil((222 + 424/3 + 200/3 + 3100/3) / (0,95 x 0,738)) = 2088.
  */
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
@@ -158,16 +159,16 @@ describe('relatórios, financeiro (gastos) e backup', () => {
       assert.equal(n.pedidos, 2);
       assert.equal(n.unidades, 3);
       assert.equal(n.faturamento_centavos, 2500);
-      assert.equal(n.comissao_99_centavos, 368 + 207);
-      assert.equal(n.pagamento_online_99_centavos, 51 + 29);
+      assert.equal(n.comissao_99_centavos, 350 + 197);
+      assert.equal(n.pagamento_online_99_centavos, 49 + 27);
       assert.equal(n.cupom_99_centavos, 80 + 45);
       assert.equal(n.taxa_fixa_99_centavos, 200);
-      assert.equal(n.taxas_99_centavos, 780 + 200);
+      assert.equal(n.taxas_99_centavos, 748 + 200);
       assert.equal(n.taxa_cartao_centavos, 0);
       assert.equal(n.entrega_propria_centavos, 0);
       assert.equal(n.mensalidade_99_centavos, 3100);
-      assert.equal(n.lucro_liquido_centavos, -2004);
-      assert.equal(n.lucro_por_unidade_centavos, -668);
+      assert.equal(n.lucro_liquido_centavos, -1972);
+      assert.equal(n.lucro_por_unidade_centavos, -657);
     });
 
     it('não conta cancelado, não pago, fora do período nem pedido de outra loja', async () => {
@@ -188,7 +189,7 @@ describe('relatórios, financeiro (gastos) e backup', () => {
       assert.equal(wNinho.taxas_centavos, 500 + 500 + 36);
       assert.equal(wNinho.lucro_liquido_centavos, 3000 - 685 - 1036);
       const somaTaxas = r.json.canais['99food'].sabores.reduce((s, x) => s + x.taxas_centavos, 0);
-      assert.equal(somaTaxas, 980);
+      assert.equal(somaTaxas, 948);
     });
 
     it('mensalidade da 99 é proporcional aos dias do mês cobertos', async () => {
@@ -201,8 +202,8 @@ describe('relatórios, financeiro (gastos) e backup', () => {
     it('veredito com números para o front: WhatsApp ganha e preço de empate na 99', async () => {
       const r = await chamar(base, 'GET', MARCO, { cookies: dona() });
       assert.deepEqual(r.json.veredito, {
-        tipo: 'diretas_ganha', lucro_unidade_diretas_centavos: 222, lucro_unidade_99_centavos: -668,
-        diferenca_centavos: 890, preco_medio_99_centavos: 833, preco_empate_99_centavos: 2127,
+        tipo: 'diretas_ganha', lucro_unidade_diretas_centavos: 222, lucro_unidade_99_centavos: -657,
+        diferenca_centavos: 879, preco_medio_99_centavos: 833, preco_empate_99_centavos: 2088,
       });
     });
 
@@ -275,18 +276,18 @@ describe('relatórios, financeiro (gastos) e backup', () => {
 
     it('veredito compara a 99Food com WhatsApp + Balcão juntos', async () => {
       const r = await chamar(base, 'GET', MAIO, { cookies: dona() });
-      // 99Food: 2 un. a R$ 8,00 = 1600; custo 274; taxas 368+51+80+100 = 599; mensalidade 3100 => -2373 (-1187 por un.).
+      // 99Food: 2 un. a R$ 8,00 = 1600; custo 274; taxas 80+350+49+100 = 579; mensalidade 3100 => -2353 (-1177 por un.).
       const n = r.json.canais['99food'];
-      assert.equal(n.taxas_99_centavos, 599);
-      assert.equal(n.lucro_liquido_centavos, 1600 - 274 - 599 - 3100);
-      assert.equal(n.lucro_por_unidade_centavos, -1187);
+      assert.equal(n.taxas_99_centavos, 579);
+      assert.equal(n.lucro_liquido_centavos, 1600 - 274 - 579 - 3100);
+      assert.equal(n.lucro_por_unidade_centavos, -1177);
       // Diretas: (1440 + -37) = 1403 em 4 un. = 350,75 => 351 por un.
       assert.equal(r.json.veredito.tipo, 'diretas_ganha');
       assert.equal(r.json.veredito.lucro_unidade_diretas_centavos, 351);
-      assert.equal(r.json.veredito.lucro_unidade_99_centavos, -1187);
-      assert.equal(r.json.veredito.diferenca_centavos, 351 + 1187);
-      // Empate: (351 + custo médio 137 + fixa 50 + mensalidade 1550) = 2088 / (1 - 31,2%) = 3034,88 => 3035.
-      assert.equal(r.json.veredito.preco_empate_99_centavos, 3035);
+      assert.equal(r.json.veredito.lucro_unidade_99_centavos, -1177);
+      assert.equal(r.json.veredito.diferenca_centavos, 351 + 1177);
+      // Empate: (351 + custo médio 137 + fixa 50 + mensalidade 1550) = 2088 / (0,95 x 0,738) = 2978,2 => 2979.
+      assert.equal(r.json.veredito.preco_empate_99_centavos, 2979);
     });
 
     it('só Balcão no período já é "só vendas diretas"', async () => {
@@ -302,7 +303,7 @@ describe('relatórios, financeiro (gastos) e backup', () => {
     it('sem sobrepor nada, repete o resultado real e não grava', async () => {
       const r = await simular({ de: '2026-03-01', ate: '2026-03-31' });
       assert.equal(r.status, 200, r.texto);
-      assert.equal(r.json.canais['99food'].lucro_liquido_centavos, -2004);
+      assert.equal(r.json.canais['99food'].lucro_liquido_centavos, -1972);
       assert.equal(r.json.diferenca_lucro_centavos, 0);
     });
 
@@ -314,16 +315,16 @@ describe('relatórios, financeiro (gastos) e backup', () => {
       assert.equal(r.json.canais['99food'].faturamento_centavos, 3000);
       assert.equal(r.json.canais['99food'].lucro_liquido_centavos, 2576);
       assert.equal(r.json.total.lucro_liquido_centavos, 3905);
-      assert.equal(r.json.lucro_atual_centavos, -675);
-      assert.equal(r.json.diferenca_lucro_centavos, 4580);
+      assert.equal(r.json.lucro_atual_centavos, -643);
+      assert.equal(r.json.diferenca_lucro_centavos, 4548);
       const real = await chamar(base, 'GET', MARCO, { cookies: dona() });
-      assert.equal(real.json.canais['99food'].lucro_liquido_centavos, -2004);
+      assert.equal(real.json.canais['99food'].lucro_liquido_centavos, -1972);
     });
 
     it('só a comissão muda: o resto continua da configuração', async () => {
       const r = await simular({ de: '2026-03-01', ate: '2026-03-31', comissao_bp: 1000 });
-      // 18,2%: 1600 -> 291 (291,2) + 900 -> 164 (163,8) = 455; fixa 200; mensalidade 3100.
-      assert.equal(r.json.canais['99food'].lucro_liquido_centavos, 2500 - 424 - 455 - 200 - 3100);
+      // 1600: 80 + 152 + 49 = 281; 900: 45 + 86 + 27 = 158; soma 439; fixa 200; mensalidade 3100.
+      assert.equal(r.json.canais['99food'].lucro_liquido_centavos, 2500 - 424 - 439 - 200 - 3100);
     });
 
     it('valida entrada e exige gestão', async () => {
@@ -344,10 +345,10 @@ describe('relatórios, financeiro (gastos) e backup', () => {
       assert.equal(r.status, 200, r.texto);
       assert.deepEqual(r.json.vendas_hoje, { pedidos: 2, unidades: 5, faturamento_centavos: 3400 });
       assert.deepEqual(r.json.vendas_mes, { pedidos: 5, unidades: 9, faturamento_centavos: 6200 });
-      assert.equal(r.json.lucro_liquido_mes_centavos, 1329 - 2004);
-      // Ninho: 7 un. x 6 min = 42 min = 0,7 h; -675 / 0,7 = -964,28 => -964.
+      assert.equal(r.json.lucro_liquido_mes_centavos, 1329 - 1972);
+      // Ninho: 7 un. x 6 min = 42 min = 0,7 h; -643 / 0,7 = -918,57 => -919.
       assert.equal(r.json.horas_trabalhadas_mes, 0.7);
-      assert.equal(r.json.lucro_por_hora_centavos, -964);
+      assert.equal(r.json.lucro_por_hora_centavos, -919);
       assert.deepEqual(r.json.sabor_campeao, { nome: 'Ninho', unidades: 7 });
       assert.deepEqual(r.json.fidelidade, { gerados: 3, validados: 2 });
       assert.equal(r.json.alertas_estoque.length, 1);
@@ -473,13 +474,13 @@ describe('relatórios, financeiro (gastos) e backup', () => {
       assert.equal(mar.mes, '2026-03');
       assert.equal(mar.faturamento_centavos, 6200);
       assert.equal(mar.custo_producao_centavos, 1259);
-      assert.equal(mar.taxas_centavos, 780 + 200 + 36 + 1500 + 3100);
+      assert.equal(mar.taxas_centavos, 748 + 200 + 36 + 1500 + 3100);
       assert.equal(mar.gastos_extras_centavos, 5000);
       assert.equal(mar.compras_insumos_centavos, 0);
       assert.equal('gastos_insumos_centavos' in mar, false);
       assert.equal('gastos_outros_centavos' in mar, false);
-      assert.equal(mar.custos_centavos, 1259 + 5616 + 5000);
-      assert.equal(mar.lucro_centavos, 6200 - 11875);
+      assert.equal(mar.custos_centavos, 1259 + 5584 + 5000);
+      assert.equal(mar.lucro_centavos, 6200 - 11843);
       const fev = r.json.serie[1];
       assert.equal(fev.gastos_extras_centavos, 1000);
       assert.equal(fev.compras_insumos_centavos, 0);

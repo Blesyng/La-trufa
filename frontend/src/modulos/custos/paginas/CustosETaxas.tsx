@@ -116,7 +116,7 @@ const Formulario: React.FC<{ inicial: ConfigCustos; podeEscrever: boolean }> = (
           onChange={trocar('gas')}
           erro={erros.gas}
           disabled={!podeEscrever}
-          ajuda="Somado em cima de ingredientes, embalagem e mão de obra. Ex.: 10."
+          ajuda="Serve para formar o preço. No lucro do mês entra a conta de verdade, lançada no Financeiro. Ex.: 10."
         />
       </CartaoMarca>
 
@@ -124,12 +124,12 @@ const Formulario: React.FC<{ inicial: ConfigCustos; podeEscrever: boolean }> = (
         <TituloMarca como="h2" tamanho="md" id="custos-whats">Vendas pelo WhatsApp</TituloMarca>
         <CampoPercentual
           id="custos-pagamento"
-          rotulo="Taxa de pagamento (%)"
+          rotulo="Taxa do cartão (%)"
           texto={textos.pagamento}
           onChange={trocar('pagamento')}
           erro={erros.pagamento}
           disabled={!podeEscrever}
-          ajuda="Pix, cartão ou maquininha: quanto sai de cada venda. Ex.: 2."
+          ajuda="O que a maquininha cobra. O preço sugerido já conta com ela; no lucro, só desconta venda no cartão. Ex.: 2."
         />
         <CampoDinheiro
           id="custos-entrega"
@@ -174,7 +174,7 @@ const Formulario: React.FC<{ inicial: ConfigCustos; podeEscrever: boolean }> = (
           onChange={trocar('comissao99')}
           erro={erros.comissao99}
           disabled={!podeEscrever}
-          ajuda="Porcentagem que a 99 fica de cada pedido."
+          ajuda="Porcentagem que a 99 fica de cada pedido, depois do cupom. Confira no seu extrato da 99."
         />
         <CampoPercentual
           id="custos-pagamento99"
@@ -206,6 +206,7 @@ const Formulario: React.FC<{ inicial: ConfigCustos; podeEscrever: boolean }> = (
           onChange={trocar('cupom99')}
           erro={erros.cupom99}
           disabled={!podeEscrever}
+          ajuda="Serve para formar o preço. Em cada venda da 99 você informa o cupom daquele pedido."
         />
       </CartaoMarca>
 
@@ -242,7 +243,7 @@ const CustosETaxas: React.FC = () => {
       <header className="space-y-1">
         <TituloMarca>Custos e taxas</TituloMarca>
         <p className="text-sm text-text-muted">
-          Preencha uma vez. O sistema usa para calcular quanto cobrar e quanto sobra em cada sabor, no WhatsApp e na 99.
+          Preencha uma vez. Mudar aqui vale das próximas vendas em diante. O sistema usa para calcular quanto cobrar e quanto sobra em cada sabor, no WhatsApp e na 99.
         </p>
       </header>
       {config === null && !falhou && <SkeletonList count={3} />}

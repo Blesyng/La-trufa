@@ -6,14 +6,20 @@ import { reais, percentual } from '../custos/moeda';
 import Pilulas from '../vendas/Pilulas';
 import { buscarCanais, type CanalRelatorio, type RelatorioCanais } from './api';
 import { dataParaExibir, periodoDe, type TipoPeriodo } from './periodo';
+import PainelDinheiro from './PainelDinheiro';
 import Simulador from './Simulador';
 import { fraseDoVeredito } from './veredito';
 
 // "A 99 compensa?": compara a 99Food com as vendas diretas (WhatsApp e balcão) no período, com veredito em linguagem simples,
-// números por canal, por sabor e um simulador. Taxas são as ATUAIS da tela Custos e taxas.
+// números por canal, por sabor e um simulador. Taxas são as do dia de cada venda.
 
 type CanalSabor = 'whatsapp' | 'balcao' | '99food';
 
+const DIAS: { valor: TipoPeriodo; rotulo: string }[] = [
+  { valor: '7', rotulo: '7 dias' },
+  { valor: '15', rotulo: '15 dias' },
+  { valor: '30', rotulo: '30 dias' },
+];
 const PERIODOS: { valor: TipoPeriodo; rotulo: string }[] = [
   { valor: 'mes', rotulo: 'Este mês' },
   { valor: 'passado', rotulo: 'Mês passado' },
@@ -56,10 +62,13 @@ const Relatorios: React.FC = () => {
     <div className="space-y-6">
       <header className="space-y-1">
         <TituloMarca>Relatórios</TituloMarca>
-        <p className="text-sm text-text-muted">A 99 compensa? Veja quanto sobra de verdade em cada canal.</p>
+        <p className="text-sm text-text-muted">Para onde foi o dinheiro, descontos, taxas da 99 e quanto sobra em cada canal.</p>
       </header>
 
-      <Pilulas rotulo="Período" opcoes={PERIODOS} valor={tipo} onChange={setTipo} />
+      <div className="space-y-2">
+        <Pilulas rotulo="Últimos dias" opcoes={DIAS} valor={tipo} onChange={setTipo} />
+        <Pilulas rotulo="Período" opcoes={PERIODOS} valor={tipo} onChange={setTipo} />
+      </div>
 
       {tipo === 'personalizado' && (
         <div className="grid grid-cols-1 gap-3">
@@ -68,6 +77,8 @@ const Relatorios: React.FC = () => {
           {de && ate && de > ate && <p role="alert" className="px-4 text-sm font-bold text-danger">A data inicial é depois da final.</p>}
         </div>
       )}
+
+      {periodo && <PainelDinheiro de={periodo.de} ate={periodo.ate} />}
 
       {!periodo ? (
         <p className="text-sm text-text-muted">Escolha a data inicial e a final para ver o relatório.</p>
@@ -138,8 +149,8 @@ const Conteudo: React.FC<{
       <Simulador key={`${relatorio.de}-${relatorio.ate}`} relatorio={relatorio} />
 
       <p className="px-2 text-xs text-text-muted">
-        Os cálculos usam as taxas ATUAIS de "Custos e taxas" (o sistema não guarda as taxas de cada pedido). Só entram pedidos entregues ou
-        totalmente pagos, sem os cancelados. Lucro = faturamento - custo de produção - taxas - entrega própria - mensalidade da 99.
+        Cada venda usa as taxas do dia em que foi feita. Só entram pedidos entregues ou totalmente pagos, sem os cancelados. Por canal, o custo
+        de produção inclui a sua mão de obra e o % de gás e luz da receita; contas da casa, perdas e prêmios ficam só no quadro do topo.
       </p>
     </>
   );
@@ -177,7 +188,7 @@ const CartaoCanal: React.FC<{ titulo: string; canal: CanalRelatorio; tipo: Canal
             <Linha rotulo="Custo de produção" valor={`-${reais(canal.custo_producao_centavos)}`} />
             {tipo === '99food' ? (
               <>
-                <Linha rotulo="Comissão e taxas da 99" valor={`-${reais(canal.taxas_99_centavos)}`} />
+                <Linha rotulo="Taxas e cupom da 99" valor={`-${reais(canal.taxas_99_centavos)}`} />
                 <Linha rotulo="Mensalidade da 99" valor={`-${reais(canal.mensalidade_99_centavos)}`} />
               </>
             ) : (

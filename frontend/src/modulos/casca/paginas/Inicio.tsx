@@ -131,7 +131,7 @@ const Painel: React.FC<{ dados: InicioDados }> = ({ dados }) => {
           </span>
           <span className="block font-marca text-4xl leading-tight text-dourado" data-testid="lucro-mes">{reais(lucro)}</span>
           <span className="block text-xs text-creme">
-            {lucro < 0 ? 'No vermelho: o que entrou ainda não cobriu os custos e taxas.' : 'Depois de ingredientes, taxas, entrega, utensílios e contas. Toque para ver a conta.'}
+            {lucro < 0 ? 'No vermelho: o que entrou ainda não cobriu os custos e taxas.' : 'Depois de ingredientes, sua mão de obra, taxas e contas. Toque para ver a conta.'}
           </span>
         </Link>
       )}

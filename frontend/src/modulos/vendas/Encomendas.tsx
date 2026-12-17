@@ -237,9 +237,12 @@ const CartaoEncomenda: React.FC<CartaoProps> = ({ pedido, podeCancelar, onMudou,
                   </BotaoPilula>
                 )}
               </div>
-              {podeCancelar && pedido.status !== 'cancelado' && pedido.status !== 'entregue' && (
+              {podeCancelar && pedido.status !== 'cancelado' && (
                 cancelando ? (
                   <div className="space-y-2 rounded-card border border-border-subtle p-3">
+                    {pedido.status === 'entregue' && (
+                      <p className="text-sm text-text-main">Já foi entregue: ela sai do faturamento e o estoque volta. Se o cliente pagou, devolva o dinheiro.</p>
+                    )}
                     <CampoPilula id={`motivo-${pedido.id}`} rotulo="Motivo do cancelamento" placeholder="Motivo do cancelamento" value={motivo} maxLength={300} onChange={(e) => setMotivo(e.target.value)} />
                     <BotaoPilula variante="secundaria" seta={false} onClick={cancelar} carregando={ocupado} textoCarregando="Cancelando…">
                       Confirmar cancelamento
